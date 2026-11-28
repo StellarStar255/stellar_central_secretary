@@ -438,10 +438,23 @@ class Mobile:
             def send(self,status,value):
                 if status>=400:self.close_connection=True
                 data=json.dumps(value,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Connection','close' if self.close_connection else 'keep-alive');self.end_headers()
-                try:self.wfile.write(data)
+                try:
+                    self.wfile.write(data)
+                    if status>=400 and self.command=='POST' and getattr(self,'upload_body_pending',False):
+                        # Deliver the rejection before closing over incoming TLS records.
+                        self.wfile.flush()
+                        self.connection.shutdown(socket.SHUT_WR)
+                        deadline=time.monotonic()+0.25
+                        remaining=64*1024
+                        while remaining and (wait:=deadline-time.monotonic())>0:
+                            self.connection.settimeout(wait)
+                            chunk=self.connection.recv(min(16384,remaining))
+                            if not chunk:break
+                            remaining-=len(chunk)
                 except OSError:pass
             def do_GET(self):self.route(False)
             def do_POST(self):
+                self.upload_body_pending=True
                 if not manager.service.enter_post():
                     return self.send(503,{'error':'程序正在重启，请稍后重试。'})
                 try:
@@ -488,6 +501,7 @@ class Mobile:
                                 with manager.upload_lock:manager.upload_progress[key]=(len(raw),length)
                         else:
                             raw=self.rfile.read(length)
+                        self.upload_body_pending=False
                         if len(raw)!=length:raise ValueError('上传中断')
                         body=decode_binary_upload(raw) if binary else json.loads(raw)
                         if not isinstance(body,dict):raise ValueError('请求格式无效')

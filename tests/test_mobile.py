@@ -72,6 +72,22 @@ class MobileTest(unittest.TestCase):
   self.assertEqual(self.request('/items/'+ident,credential=self.credential)[1]['item']['text'],body['content']['text'])
   self.s.trash_item(ident);self.assertEqual(self.request('/items/'+ident,credential=self.credential)[0],400)
 
+ def test_binary_upload_rejection_arrives_before_body(self):
+  from http.client import HTTPSConnection
+  from secretary.mobile import BINARY_UPLOAD_TYPE
+  context=ssl.create_default_context(cafile=str(self.m.root/'certificate.pem'));context.check_hostname=False
+  connection=HTTPSConnection('127.0.0.1',self.m.server.server_port,context=context,timeout=3)
+  try:
+   connection.putrequest('POST','/privacy-v1/ingest')
+   connection.putheader('Content-Type',BINARY_UPLOAD_TYPE)
+   connection.putheader('Content-Length',str(8*1024*1024))
+   connection.endheaders()
+   response=connection.getresponse()
+   self.assertEqual(response.status,401)
+   self.assertIn('error',json.loads(response.read()))
+   self.assertFalse(self.s.archive.list())
+  finally:connection.close()
+
  def test_binary_capture_replays_across_json_and_rejects_incomplete_body(self):
   from secretary.mobile import BINARY_UPLOAD_TYPE
   self.approve()
