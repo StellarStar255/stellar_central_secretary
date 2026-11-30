@@ -8,6 +8,7 @@ import math
 import re
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -116,11 +117,13 @@ def unit(vector):
     return [v/norm for v in vector]
 
 
-def embed(value,inputs,timeout=15):
-    value=normalize(value)
+class _ContextLimit(RuntimeError):
+    pass
+
+
+def _embed_request(value,inputs,opener,timeout):
     payload=json.dumps({'model':value['model'],'input':inputs,'truncate':False},ensure_ascii=False).encode()
     request=urllib.request.Request(value['base_url']+'/api/embed',data=payload,headers={'Content-Type':'application/json'})
-    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     try:
         with opener.open(request,timeout=timeout) as response:raw=response.read(8_000_001)
         if len(raw)>8_000_000:raise ValueError('嵌入模型返回内容过大')
@@ -130,11 +133,42 @@ def embed(value,inputs,timeout=15):
         if len({len(v) for v in vectors})!=1:raise ValueError('嵌入模型返回的向量维度不一致')
         return vectors
     except urllib.error.HTTPError as exc:
+        with exc:
+            message=exc.read(4096).decode('utf-8','replace').lower()
+        if exc.code in (400,413,500) and 'context length' in message and 'exceed' in message:
+            raise _ContextLimit('输入超过本机嵌入模型的上下文长度') from None
         raise RuntimeError('本机嵌入服务请求失败，请确认模型已下载且支持嵌入（HTTP '+str(exc.code)+'）') from None
     except (urllib.error.URLError,OSError,TimeoutError):
         raise RuntimeError('无法连接本机嵌入服务，请启动 Ollama 并检查地址') from None
     except (KeyError,TypeError,AttributeError,json.JSONDecodeError):
         raise ValueError('嵌入模型返回了无效向量') from None
+
+
+def embed(value,inputs,timeout=15):
+    value=normalize(value)
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    deadline=time.monotonic()+timeout
+
+    def request(batch):
+        remaining=deadline-time.monotonic()
+        if remaining<=0:raise RuntimeError('本机嵌入服务请求超时')
+        try:
+            return _embed_request(value,batch,opener,remaining)
+        except _ContextLimit:
+            if len(batch)==1 and len(batch[0])<2:raise
+        if len(batch)>1:
+            middle=len(batch)//2
+            vectors=request(batch[:middle])+request(batch[middle:])
+            if len({len(v) for v in vectors})!=1:raise ValueError('嵌入模型返回的向量维度不一致')
+            return vectors
+
+        # Keep both parts of the passage, including evidence near its end.
+        passage=batch[0]
+        middle=len(passage)//2
+        left,right=request([passage[:middle],passage[middle:]])
+        return [unit([a*middle+b*(len(passage)-middle) for a,b in zip(left,right)])]
+
+    return request(inputs)
 
 
 class SemanticIndex:

@@ -1300,6 +1300,8 @@
   "语义相似度阈值需在 0 到 1 之间": "The similarity threshold must be between 0 and 1",
   "嵌入模型返回了无效向量": "The embedding model returned invalid vectors",
   "嵌入模型返回内容过大": "The embedding model response is too large",
+  "输入超过本机嵌入模型的上下文长度": "The input exceeds the local embedding model’s context length",
+  "本机嵌入服务请求超时": "The local embedding service timed out",
   "嵌入模型返回的向量数量不正确": "The embedding model returned the wrong number of vectors",
   "嵌入模型返回的向量维度不一致": "The embedding model returned inconsistent vector dimensions",
   "无法连接本机嵌入服务，请启动 Ollama 并检查地址": "Cannot connect to the local embedding service. Start Ollama and check its URL.",

@@ -1,8 +1,10 @@
+import io
 import json
 import sqlite3
 import threading
 import tempfile
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 from secretary import semantic,knowledge_chat,company_ai
 from secretary.core import Archive
@@ -231,6 +233,34 @@ class SemanticTest(unittest.TestCase):
             for invalid in ({'embeddings':[]},{'embeddings':[[0.,0.]]},{'embeddings':[[float('nan')]]},{'embeddings':'bad'}):
                 response.read.return_value=json.dumps(invalid).encode()
                 with self.assertRaises(ValueError):semantic.embed(semantic.DEFAULT,['sample'])
+
+    def test_context_overflow_preserves_order_and_both_ends(self):
+        accepted=[]
+        def respond(req,timeout):
+            body=json.loads(req.data)
+            self.assertFalse(body['truncate'])
+            batch=body['input']
+            if any(len(part)>3 for part in batch):
+                raise HTTPError(req.full_url,400,'Bad Request',{},io.BytesIO(b'{"error":"input length exceeds the context length"}'))
+            accepted.extend(batch)
+            vectors=[[part.count('a'),part.count('b')] for part in batch]
+            return io.BytesIO(json.dumps({'embeddings':vectors}).encode())
+        with patch('secretary.semantic.urllib.request.build_opener') as builder:
+            builder.return_value.open.side_effect=respond
+            first,middle,last=semantic.embed(semantic.DEFAULT,['a','aaaabbbb','b'])
+        self.assertEqual(accepted,['a','aa','aa','bb','bb','b'])
+        self.assertEqual(first,[1.,0.])
+        self.assertEqual(last,[0.,1.])
+        self.assertAlmostEqual(middle[0],2**-.5)
+        self.assertAlmostEqual(middle[1],2**-.5)
+
+    def test_model_configuration_errors_do_not_split_the_request(self):
+        with patch('secretary.semantic.urllib.request.build_opener') as builder:
+            sender=builder.return_value.open
+            sender.side_effect=HTTPError('http://localhost',404,'Not Found',{},io.BytesIO(b'model not found'))
+            with self.assertRaisesRegex(RuntimeError,'404'):
+                semantic.embed(semantic.DEFAULT,['a','b'])
+            sender.assert_called_once()
 
     def test_source_page_metadata_survives_vector_retrieval(self):
         item,_=self.archive.add('Pages','astronomy')
