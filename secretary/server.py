@@ -518,11 +518,12 @@ class Service:
                     self.summary_jobs.check(item_id)
                     item=self.archive.get(item_id);batch=additions.find(item,batch_id)
                     additions.update(self.archive,item_id,batch_id,state='processing',error='')
-                source,images,scope=bundles.model_material((self.archive.root/'files'/batch_id),batch['text'],batch.get('links',[]))
+                backend=self.model_backend(item_ids=[item_id])
+                source,images,scope=bundles.model_material((self.archive.root/'files'/batch_id),batch['text'],batch.get('links',[]),backend=backend)
                 new_source=source;context_limit=1000 if not images and len(source)<=4000 else 8000
                 source='本次仅总结新追加资料，不重述旧摘要；旧摘要仅供理解背景。\n旧摘要：\n'+item['summary'][:context_limit]+'\n\n本次新增：\n'+source
                 source,scope=service_pdf_material(self.archive,item,source,scope)
-                fields,_=ai.analyze_material(source,item['title'],self.model_backend(item_ids=[item_id]),images,'【追加资料概览】'+scope,summary_text=new_source)
+                fields,_=ai.analyze_material(source,item['title'],backend,images,'【追加资料概览】'+scope,summary_text=new_source)
                 with self.lock:
                     self.summary_jobs.check(item_id)
                     additions.update(self.archive,item_id,batch_id,summary=fields['summary'][:60000],vision_text=fields.get('vision_text',batch.get('vision_text','')),state='ready',error='');self.summary_jobs.commit(item_id)
@@ -530,10 +531,16 @@ class Service:
             self.summary_failed(item_id,error,batch_id)
         finally:
             with self.lock:self.busy.discard(item_id);self.summary_futures.pop(item_id,None);self.trash_cancellations.discard(item_id)
+    @staticmethod
+    def scan_summary_available(item):
+        return (item['filename'].lower().endswith('.pdf') and not item['text'].strip()
+                and (item['error'] in pdf_preview.SCAN_WARNINGS
+                     or item['state'] in ('saved','error','pending','processing','ready')))
+
     def queue(self, item_id, force=False, full_pdf=False, pdf_new=False):
         item = self.archive.get(item_id)
         if self.stopping:return
-        if not (item['text'].strip() or item.get('user_context','').strip() or image_formats.is_image(item['filename']) or pdf_reading.index_text(item.get('pdf_reads',{})).strip()) or (not force and not self.archive.settings()['auto_ai']): return
+        if not (item['text'].strip() or item.get('user_context','').strip() or image_formats.is_image(item['filename']) or self.scan_summary_available(item) or pdf_reading.index_text(item.get('pdf_reads',{})).strip()) or (not force and not self.archive.settings()['auto_ai']): return
         if company_ai.restricted(item):
             try:self.model_backend(item_ids=[item_id])
             except company_ai.ApprovalRequired:
@@ -574,9 +581,19 @@ class Service:
                     if len(combined)>60000:raise ValueError('摘要已达到容量上限，请另建档案总结新增页')
                     fields={'summary':combined,'state':'ready','error':'','pdf_reads':pdf_reading.mark_summary(item,used,True)}
                 elif bundles.is_bundle(item['filename']):
-                    source,images,scope=bundles.model_material((self.archive.root/'files'/item_id),item['text'],item['group_links'])
+                    backend=self.model_backend(item_ids=[item_id])
+                    source,images,scope=bundles.model_material((self.archive.root/'files'/item_id),item['text'],item['group_links'],backend=backend)
                     source,scope=service_pdf_material(self.archive,item,source,scope)
-                    fields,_=ai.analyze_material(source,item['title'],self.model_backend(item_ids=[item_id]),images,scope)
+                    fields,_=ai.analyze_material(source,item['title'],backend,images,scope)
+                elif item['filename'].lower().endswith('.pdf') and not item['text'].strip():
+                    if full_pdf:
+                        raise ValueError('扫描 PDF 默认概览前 5 页。可按页读取 / OCR 后总结新增页。')
+                    backend=self.model_backend(item_ids=[item_id])
+                    selected,scope=service_pdf_material(self.archive,item,'','')
+                    images=[]
+                    if not selected:
+                        selected,images,scope=pdf_preview.scanned_material(self.archive.root/'files'/item_id,item['filename'],backend)
+                    fields,_=ai.analyze_material(selected,item['title'],backend,images,scope)
                 elif image_formats.is_image(item['filename']):
                     original=self.archive.root/'files'/item_id
                     if original.stat().st_size>bundles.INLINE_MAX:raise ValueError('图片原件超过 50 MB，无法生成预览')
@@ -847,6 +864,10 @@ class Service:
                 self.archive.replace_capture(item_id,item['title'],text)
                 self.archive.update(item_id,state='ready' if self.archive.get(item_id)['summary'] else 'pending',error=warning)
                 parsed=True
+            elif warning==pdf_preview.SCAN_WARNING and not item['text'].strip():
+                state='ready' if item['summary'] else ('pending' if self.archive.settings()['auto_ai'] else 'saved')
+                self.archive.update(item_id,state=state,error=warning)
+                parsed=True
             else:
                 self.archive.update(item_id,state='ready' if item['text'] else 'needs_content',error=warning or '未提取到正文，原文件已保留。')
         except Exception as exc:
@@ -944,13 +965,18 @@ class Service:
             contextual=self.archive.save_context(item_id,context) if url else False
         item = self.archive.get(item_id)
         enriched = not created and bool(text.strip()) and item['state']=='pending' and item['text']==text
-        if archive_only:
-            if (created or enriched or contextual) and (item["text"].strip() or self.archive.get(item_id)["user_context"].strip()) and item_id not in self.busy:self.archive.update(item_id,state="saved" if not item["summary"] else "ready")
+        if not created and warning==pdf_preview.SCAN_WARNING and item['state']=='needs_content' and not item['text'].strip():
+            self.archive.update(item_id,state='pending',error=warning)
+            enriched=True
+        if archive_only or (warning==pdf_preview.SCAN_WARNING and not self.archive.settings()['auto_ai']):
+            if (created or enriched or contextual) and (item["text"].strip() or warning==pdf_preview.SCAN_WARNING or self.archive.get(item_id)["user_context"].strip()) and item_id not in self.busy:self.archive.update(item_id,state="saved" if not item["summary"] else "ready")
         elif created or enriched or contextual: self.queue(item_id)
         if not archive_only and not item['text'].strip() and not item['user_context'].strip() and url and '请下载文件后拖入知识库' not in warning:
             try: self.start_capture(item_id)
             except (ValueError, OSError): pass
-        return {'item': self.archive.get(item_id), 'created': created, 'updated': enriched or contextual}
+        item=self.archive.get(item_id)
+        if self.scan_summary_available(item):item['scan_summary_available']=True
+        return {'item':item,'created':created,'updated':enriched or contextual}
     def item_detail(self,item_id):
         # A worker updates content before clearing busy under this same lock.
         # Capture both together so a stale body cannot look like a finished job.
@@ -958,6 +984,7 @@ class Service:
             item=self.archive.get(item_id)
             item['append_busy']=item_id in self.busy or item_id in self.captures
         item=self.with_progress(item)
+        if self.scan_summary_available(item):item['scan_summary_available']=True
         item['pdf_coverage']=pdf_reading.coverage(item)
         item['company_data']=company_ai.restricted(item)
         item['local_paths']=local_paths.extract(item['text']);item['local_path_target']=local_paths.target(item['text']) if item['kind']=='note' else ''
@@ -1061,7 +1088,8 @@ class Service:
             with self.summary_jobs.session(item_id,len(item["text"]),short=True,cancel_event=cancel), summary_language.preferences(self.archive.settings()):
                 if mobile_privacy.active.get() is None:self.archive.update(item_id,state='processing',error='')
                 pdf_pages=[]
-                source,images,scope=bundles.model_material((self.archive.root/'files'/item_id),item['text'],item['group_links'],pdf_pages=pdf_pages)
+                backend=self.model_backend(item_ids=[item_id])
+                source,images,scope=bundles.model_material((self.archive.root/'files'/item_id),item['text'],item['group_links'],pdf_pages=pdf_pages,backend=backend)
                 source,scope=service_pdf_material(self.archive,item,source,scope)
                 for token,pages in item['_pdf_used'].items():
                     batch,attachment=token.split(':')
@@ -1070,7 +1098,7 @@ class Service:
                                       'attachment_id':attachment if attachment!='original' else '',
                                       'page':int(page)} for page in pages)
                 references=[dict(hit,number=index+1) for index,hit in enumerate([hit for hit in self.archive.retrieve(question,12) if hit['item_id']==item_id and hit.get('origin')])]
-                fields,answer=ai.analyze_material(source,item['title'],self.model_backend(item_ids=[item_id]),images,scope,question=question,**({'source_references':references} if references else {}))
+                fields,answer=ai.analyze_material(source,item['title'],backend,images,scope,question=question,**({'source_references':references} if references else {}))
                 with self.lock:
                     self.summary_jobs.check(item_id)
                     self.archive.update(item_id,**fields);self.summary_jobs.commit(item_id)

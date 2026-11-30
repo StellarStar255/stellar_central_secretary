@@ -72,6 +72,37 @@ class PdfExtractionTest(unittest.TestCase):
         text,error=extract('scan.pdf',pdf_bytes(pages=10))
         self.assertEqual(text,'');self.assertIn('OCR',error)
 
+    def test_scanned_pdf_retries_existing_archive_using_first_five_page_images(self):
+        from secretary import pdf_preview
+        with tempfile.TemporaryDirectory() as temp:
+            service=Service(temp)
+            service.archive.configure('codex',False)
+            data=pdf_bytes(pages=7)
+            item_id,_=service.archive.add(filename='scan.pdf',data=data,warning=pdf_preview.EMPTY)
+            try:
+                item=service.ingest({'filename':'scan.pdf','data':base64.b64encode(data).decode(),'archive_only':True})['item']
+                self.assertEqual((item['id'],item['state']),(item_id,'saved'))
+                with patch.object(ai,'run',return_value='{"summary":"Document overview","vision_text":"Visible steps"}') as model:
+                    service.process(item_id)
+                images=model.call_args.kwargs['images']
+                self.assertEqual([image['name'] for image in images],[f'scan.pdf · p.{n}' for n in range(1,6)])
+                self.assertTrue(all(image['data'].startswith(b'\xff\xd8') for image in images))
+                saved=service.archive.get(item_id)
+                self.assertIn('5',saved['summary'])
+                self.assertEqual(saved['vision_text'],'Visible steps')
+                self.assertEqual((service.archive.root/'files'/item_id).read_bytes(),data)
+            finally:service.close()
+
+    def test_scanned_bundle_uses_local_ocr_for_text_only_model(self):
+        from secretary import bundles
+        data=pdf_bytes(pages=7)
+        bundle,text=bundles.create('',[{'name':'scan.pdf','data':base64.b64encode(data).decode()}])
+        with patch('secretary.local_ocr.recognize',side_effect=[f'Scan {i}' for i in range(1,6)]):
+            source,images,scope=bundles.model_material(bundle,text,backend={'vision':False})
+        self.assertEqual(images,[])
+        self.assertIn('[第 5 页]\nScan 5',source)
+        self.assertIn('第 1–5 页 / 共 7 页',scope)
+
     def test_reextract_repairs_existing_item_without_changing_original(self):
         with tempfile.TemporaryDirectory() as temp:
             service=Service(temp);service.archive.configure('codex',False)

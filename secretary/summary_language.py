@@ -79,6 +79,8 @@ def scope_text(text, language):
     if text.startswith('【网页已加载内容归档】'):
         timestamp = re.search(r'文字快照时间：([^。]+)', text)
         return '[Loaded webpage capture] Covers the visible text at capture time.' + (f' Captured at {timestamp[1]}.' if timestamp else '')
+    text = re.sub(r'【PDF (图像|OCR)概览：第 ([\d–-]+) 页 / 共 (\d+) 页】',
+                  lambda m:f"[PDF {'image' if m[1]=='图像' else 'OCR'} overview: pages {m[2]} of {m[3]}]",text)
     text = re.sub(r'【(?:大 )?PDF 前部概览：第 ([\d–-]+) 页 / 共 (\d+) 页】', r'[PDF overview: pages \1 of \2]', text)
     text = re.sub(r' 本组 (\d+) 个链接，已读取 (\d+) 个；未读取来源仅保存链接，不推断正文。',
                   r' Captured \2 of \1 links. Unread links were saved as bookmarks.', text)

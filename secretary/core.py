@@ -95,7 +95,8 @@ def extract(name, data):
             from .pdf_preview import read
             return read(data,reason='常规 PDF 解析未完成，已自动切换为前部限量读取。')
         if sum(len(text) for text in pages)<20:
-            return '', '此 PDF 没有足够的可读取文字，可能是扫描件，需要先做 OCR。'
+            from .pdf_preview import SCAN_WARNING
+            return '', SCAN_WARNING
         return '\n\n'.join(f'[第 {i+1} 页]\n{text}' for i,text in enumerate(pages) if text), ''
     if suffix in ('.docx', '.pptx', '.xlsx', '.odt'):
         with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -328,7 +329,8 @@ class Archive:
                     self._index(db, old['id'], text)
                 return old['id'], False
             if data is not None: bundles.copy_data(data,self.root / 'files' / item_id)
-            state = 'pending' if text.strip() else 'needs_content'
+            from .pdf_preview import SCAN_WARNING
+            state = 'pending' if text.strip() or warning==SCAN_WARNING else 'needs_content'
             db.execute('INSERT INTO items(id,title,kind,url,filename,digest,text,state,error,created,updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                        (item_id, title or filename or url or '未命名笔记', 'file' if filename else ('link' if url else 'note'), url, filename, digest, text, state, warning, now, now))
             self._index(db, item_id, text)

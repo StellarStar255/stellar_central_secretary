@@ -9,6 +9,34 @@ CHARS_PER_PAGE=8000
 SCOPE='大 PDF 仅概览前 5 页可读取文字，未覆盖后续页面；原件完整保留。'
 EMPTY='PDF 前部页面没有可读取文字，可能是扫描件；可补充文字或使用 OCR。'
 
+SCAN_WARNING='扫描 PDF 已保存，可读取前 5 页图像生成摘要，纯文字模型使用本机 OCR。'
+SCAN_WARNINGS=(SCAN_WARNING, EMPTY, '此 PDF 没有足够的可读取文字，可能是扫描件，需要先做 OCR。')
+
+def scanned_material(source,name,backend,limit=PAGES):
+    from .ai import check_cancelled
+    check_cancelled()
+    total=info(source)
+    count=min(total,PAGES,limit)
+    if not count:
+        raise ValueError('PDF 没有可供分析的页面。')
+    images=[]
+    text=''
+    if isinstance(backend,dict) and not backend.get('vision'):
+        result=inspect(source,1,count,ocr=True,cancel=check_cancelled)
+        text='\n\n'.join(f"[第 {page['page']} 页]\n{page['text']}" for page in result['pages'] if page['text'])
+        if not text:
+            raise ValueError('本机 OCR 未识别到文字。请启用支持图片输入的模型后重试。')
+        method='OCR'
+    else:
+        for number in range(1,count+1):
+            check_cancelled()
+            data=page_image(source,number,jpeg=True)
+            images.append({'name':f'{name} · p.{number}','media':'image/jpeg','data':data})
+        method='图像'
+    check_cancelled()
+    scope=f'【PDF {method}概览：第 1–{count} 页 / 共 {total} 页】'
+    return text,images,scope
+
 def read(source,*,reason=''):
     import pypdfium2 as pdfium
     try:
@@ -23,7 +51,7 @@ def read(source,*,reason=''):
                         text=textpage.get_text_range(count=min(size,CHARS_PER_PAGE)).replace('\r\n','\n').strip() if size else ''
                         if text:parts.append(f'[第 {index+1} 页]\n'+text[:CHARS_PER_PAGE])
                 except Exception:failed=True
-            if not parts:return '',EMPTY
+            if not parts:return '',SCAN_WARNING if count else EMPTY
             label='PDF 前部概览' if reason else '大 PDF 前部概览'
             scope=f'【{label}：第 1–{count} 页 / 共 {total} 页】'
             warning=(reason+' '+SCOPE.removeprefix('大 ')) if reason else SCOPE
@@ -74,7 +102,7 @@ def inspect(source,start=1,end=5,ocr=False,cancel=None,progress=None):
             with LOCK:doc.close()
 
 
-def page_image(source,number):
+def page_image(source,number,*,jpeg=False):
     import pypdfium2 as pdfium
     import io
     if type(number) is not int or number<1:raise ValueError('页码无效')
@@ -85,4 +113,14 @@ def page_image(source,number):
         with closing(doc[number-1]) as page:
             width,height=page.get_size()
             with closing(page.render(scale=min(2,1600/max(width,height)))) as bitmap:
-                output=io.BytesIO();bitmap.to_pil().save(output,'PNG');return output.getvalue()
+                output=io.BytesIO()
+                if jpeg:
+                    with bitmap.to_pil().convert('RGB') as image:
+                        image.save(output,'JPEG',quality=82)
+                        if output.tell()>700000:
+                            image.thumbnail((1000,1000))
+                            output=io.BytesIO()
+                            image.save(output,'JPEG',quality=75)
+                else:
+                    bitmap.to_pil().save(output,'PNG')
+                return output.getvalue()

@@ -206,21 +206,46 @@ def member(data,key):
         if file is None:raise KeyError('组合附件不存在')
         return file,Member(data,file)
 
-def model_material(data,current_text,link_values=None,*,pdf_pages=None):
+def model_material(data,current_text,link_values=None,*,pdf_pages=None,backend=None):
+    from . import pdf_preview
     archive,value=load(data);images=[];parts=[];limited=False;pdf_scopes=[]
     allowance=max(1000,100000//max(1,len(value['files'])))
+    reserved=sum(1 for file in value['files'] if file['media'].startswith('image/') or image_formats.is_heif(file['name']))
+    text_only=isinstance(backend,dict) and not backend.get('vision')
+    scan_budget=8-reserved
+    scan_errors=[]
+    has_file_text=False
     with archive:
         for file in value['files']:
             source=file['text']
+            warning=file['warning']
             if file['name'].lower().endswith('.pdf'):
-                if file['size']>INLINE_MAX or source.startswith(('【大 PDF 前部概览','【PDF 前部概览')):pdf_scopes.append(file['name']+'：'+file['warning'])
+                if not source and warning in pdf_preview.SCAN_WARNINGS:
+                    if text_only or scan_budget>0:
+                        member_source=Member(data,file) if isinstance(data,Path) else archive.read(file['path'])
+                        try:
+                            limit=pdf_preview.PAGES if text_only else scan_budget
+                            source,pages,warning=pdf_preview.scanned_material(member_source,file['name'],backend,limit)
+                        except (ValueError,OSError) as error:
+                            pages=[]
+                            warning=str(error)
+                            scan_errors.append(file['name']+'：'+warning)
+                        images.extend(pages)
+                        scan_budget-=len(pages)
+                        if pdf_pages is not None:
+                            pdf_pages.extend({'name':file['name'],'attachment_id':file['id'],'page':n} for n in range(1,len(pages)+1))
+                    else:
+                        warning='图片数量达到上限，本次未读取此 PDF。'
+                    pdf_scopes.append(file['name']+'：'+warning)
+                elif file['size']>INLINE_MAX or source.startswith(('【大 PDF 前部概览','【PDF 前部概览')):pdf_scopes.append(file['name']+'：'+file['warning'])
                 later=re.search(r'^\[第 (?:[6-9]|[1-9][0-9]+) 页\]$',source,re.M)
                 if later:source=source[:later.start()];limited=True
             if len(source)>allowance:source=source[:allowance];limited=True
             if pdf_pages is not None and file['name'].lower().endswith('.pdf'):
                 for page,body in re.findall(r'^\[第 (\d+) 页\]\n(.*?)(?=^\[第 \d+ 页\]|\Z)',source,re.M|re.S):
                     if body.strip():pdf_pages.append({'name':file['name'],'attachment_id':file['id'],'page':int(page)})
-            parts.append(file['name']+'\n'+source+('\n'+file['warning'] if file['warning'] else ''))
+            has_file_text=has_file_text or bool(source.strip())
+            parts.append(file['name']+'\n'+source+('\n'+warning if warning else ''))
             if (file['media'].startswith('image/') or image_formats.is_heif(file['name'])) and file['size']<=INLINE_MAX:
                 if len(images)>=8:raise ValueError('每份组合资料最多分析 8 张图片')
                 with Image.open(io.BytesIO(archive.read(file['path']))) as original:
@@ -234,8 +259,11 @@ def model_material(data,current_text,link_values=None,*,pdf_pages=None):
                         image.thumbnail((1200,1200));output=io.BytesIO();image.save(output,format='JPEG',quality=78)
                     images.append({'name':file['name'],'media':'image/jpeg','data':output.getvalue()})
     # Keep user edits to the archived text in scope as well as attachment order.
-    source=(value['text'] if current_text==assemble(value) else current_text)[:20000]+'\n\n附件文字概览：\n'+'\n\n'.join(parts)
+    annotation=value['text'] if current_text==assemble(value) else current_text
+    source=annotation[:20000]+'\n\n附件文字概览：\n'+'\n\n'.join(parts)
     link_values=links.records(value.get('links',[]) if link_values is None else link_values)
+    if scan_errors and not (has_file_text or annotation.strip() or (images and not text_only) or any(link.get('text','').strip() for link in link_values)):
+        raise ValueError('\n'.join(scan_errors))
     if link_values:
         budget=max(1000,100000//len(link_values));selected=[dict(link,text=link['text'][:budget]) for link in link_values]
         source+='\n\n'+links.source(selected)
