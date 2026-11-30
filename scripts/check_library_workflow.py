@@ -451,6 +451,12 @@ with tempfile.TemporaryDirectory() as folder:
     second.locator('#library-search-toggle').click()
     expect(second_history.get_by_role('option')).to_have_count(1)
     expect(second_history.get_by_role('option')).to_have_attribute('title','fresh cross-window search')
+    search.fill('robot telescope')
+    suggestions=page.locator('#library-single-terms')
+    expect(suggestions.get_by_role('button')).to_have_count(2)
+    suggestions.get_by_role('button',name='robot',exact=True).click()
+    expect(search).to_have_value('robot')
+    expect(page.locator('#result-count')).to_have_text('106 items')
     second.close()
     assert not errors,errors
     print('PASS: search history and one-click removal of all active filters with query and sort preserved')

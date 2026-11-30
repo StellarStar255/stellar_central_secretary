@@ -63,6 +63,8 @@ Company mode blocks access. Your MCP client may send retrieved text to its confi
 
 ## Local semantic search
 
+In the Library, a query with up to five keyword matches offers **Search by meaning**. This runs on demand, keeps the current filters and lists up to ten related items in similarity order. Each item shows the indexed text or summary that produced the match. A page link appears when the evidence comes from a known PDF page. Existing summaries are indexed in the background when local semantic search is enabled.
+
 Enable **Models & settings → Local semantic search** to combine keyword retrieval with locally generated embeddings. Answers continue to use the selected CLI/API model and existing company-data confirmation.
 
 Install and start [Ollama](https://ollama.com/download), then run `ollama pull bge-m3`. This multilingual embedding model is about 1.2 GB; see the [model page](https://ollama.com/library/bge-m3). The app does not download models automatically. Keep `http://127.0.0.1:11434` and `bge-m3`, test the embedding service, enable it and save. Other local models exposing [Ollama's embedding API](https://docs.ollama.com/api/embed) can also be configured.

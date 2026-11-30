@@ -487,8 +487,8 @@ function libraryPresentation(item){
  let source=item.filename||t('本机笔记');try{if(item.url)source=new URL(item.url).hostname}catch{}
  return {summary:summary||item.error_hint?.message||item.error||t('正文已保存，可随时查阅。'),scope,partial,source};
 }
-function highlightMatches(value,aliases=[]){const text=String(value||''),words=[...new Set([...$('#search').value.trim().split(/\s+/).filter(Boolean),...aliases])].slice(0,20).sort((a,b)=>b.length-a.length);if(!words.length)return esc(text);const pattern=new RegExp(words.map(word=>word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'giu');let html='',end=0;for(const match of text.matchAll(pattern)){html+=esc(text.slice(end,match.index))+'<mark>'+esc(match[0])+'</mark>';end=match.index+match[0].length}return html+esc(text.slice(end))}
-function libraryRow(item){const view=libraryPresentation(item);return `<article class="library-result" data-result-id="${item.id}"><button class="library-row" data-id="${item.id}"><span class="file-icon">${item.kind==='file'?'▧':item.kind==='link'?'↗':'✎'}</span><div class="library-info"><strong>${highlightMatches(item.title,item.matched_aliases)}</strong><div class="library-meta"><span>${esc(view.source)}</span><span>${esc(displayCategory(item.category))}</span>${view.partial?`<span class="coverage-badge" title="${esc(view.scope||t('仅整理了部分内容'))}">${t('部分内容')}</span>`:''}</div><p>${highlightMatches(item.search_snippet||view.summary,item.matched_aliases)}</p></div><small class="library-state">${itemState(item)}<br>${date(item.created)}</small></button><div class="source-matches">${(item.source_matches||[]).map(hit=>`<button type="button" class="secondary" data-origin-item="${item.id}" data-source-snippet="${esc(hit.text)}" data-origin="${esc(JSON.stringify(hit.origin))}">${esc(hit.origin.name)}${hit.origin.page?' · p.'+hit.origin.page:''}</button>`).join('')}</div><div class="library-flags">${['favorite','pinned'].map(flag=>`<button class="secondary" data-flag="${flag}" data-item="${item.id}" data-active="${Boolean(item[flag])}" aria-pressed="${Boolean(item[flag])}" title="${t(flag==='favorite'?(item[flag]?'取消收藏':'收藏'):(item[flag]?'取消置顶':'置顶'))}">${t(flag==='favorite'?(item[flag]?'★ 已收藏':'☆ 收藏'):(item[flag]?'已置顶':'置顶'))}</button>`).join('')}</div>${view.scope||item.summary_progress?`<details class="library-extra"><summary>${t('采集与处理详情')}</summary>${view.scope?`<p>${esc(view.scope)}</p>`:''}${item.summary_progress?`<div class="summary-progress" data-summary-id="${item.id}"></div>`:''}</details>`:''}</article>`}
+function highlightMatches(value){const text=String(value||''),words=[...new Set($('#search').value.trim().split(/\s+/).filter(Boolean))].slice(0,20).sort((a,b)=>b.length-a.length);if(!words.length)return esc(text);const pattern=new RegExp(words.map(word=>word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'giu');let html='',end=0;for(const match of text.matchAll(pattern)){html+=esc(text.slice(end,match.index))+'<mark>'+esc(match[0])+'</mark>';end=match.index+match[0].length}return html+esc(text.slice(end))}
+function libraryRow(item){const view=libraryPresentation(item);return `<article class="library-result" data-result-id="${item.id}"><button class="library-row" data-id="${item.id}"><span class="file-icon">${item.kind==='file'?'▧':item.kind==='link'?'↗':'✎'}</span><div class="library-info"><strong>${highlightMatches(item.title)}</strong><div class="library-meta"><span>${esc(view.source)}</span><span>${esc(displayCategory(item.category))}</span>${view.partial?`<span class="coverage-badge" title="${esc(view.scope||t('仅整理了部分内容'))}">${t('部分内容')}</span>`:''}</div><p>${highlightMatches(item.search_snippet||view.summary)}</p></div><small class="library-state">${itemState(item)}<br>${date(item.created)}</small></button><div class="source-matches">${(item.source_matches||[]).map(hit=>`<button type="button" class="secondary" data-origin-item="${item.id}" data-source-snippet="${esc(hit.text)}" data-origin="${esc(JSON.stringify(hit.origin))}">${esc(hit.origin.name)}${hit.origin.page?' · p.'+hit.origin.page:''}</button>`).join('')}</div><div class="library-flags">${['favorite','pinned'].map(flag=>`<button class="secondary" data-flag="${flag}" data-item="${item.id}" data-active="${Boolean(item[flag])}" aria-pressed="${Boolean(item[flag])}" title="${t(flag==='favorite'?(item[flag]?'取消收藏':'收藏'):(item[flag]?'取消置顶':'置顶'))}">${t(flag==='favorite'?(item[flag]?'★ 已收藏':'☆ 收藏'):(item[flag]?'已置顶':'置顶'))}</button>`).join('')}</div>${view.scope||item.summary_progress?`<details class="library-extra"><summary>${t('采集与处理详情')}</summary>${view.scope?`<p>${esc(view.scope)}</p>`:''}${item.summary_progress?`<div class="summary-progress" data-summary-id="${item.id}"></div>`:''}</details>`:''}</article>`}
 let libraryRequestRevision=0;let lastLibraryMarkup='',libraryOffset=0,libraryQueryKey='',libraryResults=[],lastRenderedLibraryKey='',lastRenderedLibraryOffset=0;
 const libraryFacets={kind:$('#kind-filter'),category:$('#category-filter'),favorite:$('#favorite-filter'),state:$('#state-filter'),days:$('#date-filter')};
 let librarySearchComposing=false;
@@ -664,16 +664,66 @@ function bindLibrarySearchHistory(){
   if(submit||document.activeElement!==input)commit();
  }};
 }
+let meaningRevision=0,meaningSnapshot=null;
+function resetMeaning(){
+ ++meaningRevision;meaningSnapshot=null;
+ $('#library-meaning').hidden=true;
+ $('#library-meaning-search').disabled=false;
+ $('#library-meaning-settings').hidden=true;
+ $('#library-meaning-status').textContent='';
+ $('#library-meaning-hits').replaceChildren();
+}
+$('#library-meaning-settings').onclick=()=>{
+ $('#settings-open').click();
+ $('#semantic-enabled').focus();
+};
+$('#library-meaning-search').onclick=async()=>{
+ const filters=JSON.parse(libraryQueryKey),revision=++meaningRevision,button=$('#library-meaning-search');
+ if(filters.q!==$('#search').value.trim()||!filters.q)return;
+ const hits=$('#library-meaning-hits'),status=$('#library-meaning-status');
+ meaningSnapshot=null;button.disabled=true;hits.replaceChildren();$('#library-meaning-settings').hidden=true;
+ status.textContent=t('正在按意思查找…');
+ try{
+  const data=await api('/api/library/meaning?'+new URLSearchParams(filters));
+  if(revision!==meaningRevision)return;
+  const items=data.items.filter(item=>!globalThis.StellarArchiveActions?.isDeleted(item.id));
+  meaningSnapshot={generation:data.meaning_generation,items:items.map(({id,revision})=>({id,revision}))};
+  status.textContent=[items.length?t('语义相关资料'):data.notice?'':t('未找到达到相似度阈值的资料。'),data.notice?StellarI18n.message(data.notice):''].filter(Boolean).join(' · ');
+  $('#library-meaning-settings').hidden=!data.notice;
+  for(const item of items){
+   const article=document.createElement('article');article.className='library-result';
+   const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent=item.title;
+   open.onclick=()=>detail(item.id,true).catch(error=>toast(error.message));
+   const evidence=document.createElement('p');evidence.textContent=t(item.source==='summary'?'摘要':item.source==='title'?'标题':'索引片段')+' · '+item.text;
+   article.append(open,evidence);
+   if(item.origin.page){
+    const page=document.createElement('button');page.type='button';page.className='secondary';
+    page.dataset.originItem=item.id;page.dataset.origin=JSON.stringify(item.origin);
+    page.textContent=item.origin.name+' · p.'+item.origin.page;article.append(page);
+   }
+   hits.append(article);
+  }
+ }catch(error){
+  if(revision===meaningRevision){status.textContent=error.message;$('#library-meaning-settings').hidden=false}
+ }finally{if(revision===meaningRevision)button.disabled=false}
+};
+$('#library-dialog').addEventListener('close',resetMeaning);
 async function renderLibrary(){
  if(librarySearchComposing)return;
  const filters={q:$('#search').value.trim(),sort:$('#sort-filter').value};
  for(const [name,select] of Object.entries(libraryFacets))filters[name]=select.value;
- const key=JSON.stringify(filters);if(key!==libraryQueryKey){libraryQueryKey=key;libraryOffset=0}
+ const key=JSON.stringify(filters);if(key!==libraryQueryKey){resetMeaning();libraryQueryKey=key;libraryOffset=0}
  if(key!==lastRenderedLibraryKey||libraryOffset!==lastRenderedLibraryOffset)librarySearchHistory?.invalidateTitles(filters.q);
- const revision=++libraryRequestRevision,offset=libraryOffset,data=await api('/api/library?'+new URLSearchParams({...filters,offset,limit:100}));
+ const revision=++libraryRequestRevision,offset=libraryOffset,snapshot=meaningSnapshot;
+ const params=new URLSearchParams({...filters,offset,limit:100});
+ for(const item of snapshot?.items||[])params.append('meaning_id',item.id);
+ const data=await api('/api/library?'+params);
  if(librarySearchComposing||filters.q!==$('#search').value.trim()||revision!==libraryRequestRevision||key!==libraryQueryKey||offset!==libraryOffset)return;
  if(data.total&&offset>=data.total){libraryOffset=Math.floor((data.total-1)/100)*100;return renderLibrary()}
  const items=data.items.filter(item=>!globalThis.StellarArchiveActions?.isDeleted(item.id));libraryResults=items;
+ if(snapshot&&snapshot===meaningSnapshot&&(snapshot.generation!==data.meaning_generation||snapshot.items.some(item=>data.meaning_revisions?.[item.id]!==item.revision)))resetMeaning();
+ if(filters.q&&data.total<=5)$('#library-meaning').hidden=false;
+ else if(!$('#library-meaning').hidden)resetMeaning();
  librarySearchHistory?.accept(filters.q,items);
  const cats=libraryCategories;$('#category-filter').innerHTML=t('<option value="">全部主题</option>')+cats.map(category=>`<option value="${esc(category)}" ${category===filters.category?'selected':''}>${esc(displayCategory(category))}</option>`).join('');
  $('#result-count').textContent=StellarI18n.count(data.total,'份资料','item','items');$('#empty').hidden=items.length>0;
@@ -682,6 +732,17 @@ async function renderLibrary(){
  resultFilters.hidden=!items.length||!activeFacets.length;
  if(!resultFilters.hidden)$('#library-filter-count').textContent=StellarI18n.count(activeFacets.length,'项筛选','active filter','active filters');
  if(!items.length){
+  const terms=[...new Set(filters.q.split(/\s+/).filter(Boolean))];
+  const suggestions=$('#library-single-terms');
+  suggestions.replaceChildren();
+  if(terms.length>1){
+   suggestions.append(t('试试单个关键词'));
+   for(const term of terms){
+    const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=term;
+    button.onclick=()=>{const input=$('#search');input.value=term;input.focus();input.dispatchEvent(new Event('input',{bubbles:true}))};
+    suggestions.append(' ',button);
+   }
+  }
   $('#library-empty-default').hidden=activeFacets.length>0;
   $('#library-empty-filters').hidden=activeFacets.length===0;
   $('#library-active-filters').textContent=activeFacets.map(([name,select])=>
@@ -713,6 +774,7 @@ async function toggleLibrary(){
 }
 $('#library-open').onclick=$('#library-shortcut').onclick=()=>openLibrary().catch(e=>toast(e.message));
 function queueLibrarySearch(event){
+ resetMeaning();
  if(librarySearchComposing||event.isComposing)return;
  clearTimeout(searchTimer);searchTimer=setTimeout(()=>renderLibrary().catch(e=>toast(e.message)),180);
 }

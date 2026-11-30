@@ -15,6 +15,11 @@ from urllib.parse import urlsplit
 DEFAULT={'enabled':False,'base_url':'http://127.0.0.1:11434','model':'bge-m3','min_score':0.45}
 KEY='semantic_search'
 
+PASSAGES="""WITH semantic_passages AS (
+    SELECT id,item_id,position,text,origin FROM chunks
+    UNION ALL SELECT -id,item_id,-2,text,'{}' FROM semantic_summaries
+) """
+
 
 def initialize(db):
     db.executescript('''CREATE TABLE IF NOT EXISTS semantic_vectors(
@@ -29,6 +34,38 @@ def initialize(db):
         CREATE TRIGGER IF NOT EXISTS semantic_title_changed AFTER UPDATE OF title ON items BEGIN
             DELETE FROM semantic_vectors WHERE chunk_id IN (SELECT id FROM chunks WHERE item_id=NEW.id);
         END;''')
+
+    # Negative passage IDs keep summary vectors separate from original chunk IDs.
+    fresh=not db.execute("SELECT 1 FROM sqlite_master WHERE name='semantic_summaries'").fetchone()
+    db.executescript("""
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS semantic_summaries(id INTEGER PRIMARY KEY,item_id TEXT NOT NULL,text TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS semantic_summary_item ON semantic_summaries(item_id);
+        CREATE TABLE IF NOT EXISTS semantic_pending(item_id TEXT PRIMARY KEY);
+        CREATE TRIGGER IF NOT EXISTS semantic_summary_deleted AFTER DELETE ON semantic_summaries BEGIN
+          DELETE FROM semantic_vectors WHERE chunk_id=-OLD.id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS semantic_new_summary AFTER INSERT ON items WHEN NEW.summary!='' BEGIN
+          INSERT OR IGNORE INTO semantic_pending VALUES(NEW.id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS semantic_changed_summary AFTER UPDATE OF title,summary,additions ON items BEGIN
+          DELETE FROM semantic_summaries WHERE item_id=NEW.id;
+          INSERT OR IGNORE INTO semantic_pending VALUES(NEW.id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS semantic_removed_summary AFTER DELETE ON items BEGIN
+          DELETE FROM semantic_summaries WHERE item_id=OLD.id;
+          DELETE FROM semantic_pending WHERE item_id=OLD.id;
+        END;
+    """)
+    # Commit schema and initial queue together. Older interrupted source builds
+    # may already have the summary table but no initial queue.
+    marker='semantic_summary_backfill_v1'
+    if fresh or not db.execute('SELECT 1 FROM settings WHERE key=?',(marker,)).fetchone():
+        db.execute("""INSERT OR IGNORE INTO semantic_pending SELECT id FROM items
+                      WHERE (summary!='' OR additions!='[]') AND NOT EXISTS
+                      (SELECT 1 FROM semantic_summaries s WHERE s.item_id=items.id)""")
+        db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)',(marker,'1'))
+    db.commit()
 
 
 def normalize(body):
@@ -129,17 +166,28 @@ class SemanticIndex:
     def status(self):
         value=config(self.archive);sig=signature(value)
         with self.archive.db() as db:
-            total=db.execute("SELECT count(*) FROM chunks c JOIN items i ON i.id=c.item_id WHERE i.trashed_at=''").fetchone()[0]
-            indexed=db.execute("SELECT count(*) FROM semantic_vectors v JOIN chunks c ON c.id=v.chunk_id JOIN items i ON i.id=c.item_id WHERE v.signature=? AND i.trashed_at=''",(sig,)).fetchone()[0]
-        with self.lock:return dict(config=value,total=total,indexed=indexed,building=self.building,error=self.error)
+            total=db.execute(PASSAGES+"SELECT count(*) FROM semantic_passages c JOIN items i ON i.id=c.item_id WHERE i.trashed_at=''").fetchone()[0]
+            pending=db.execute("SELECT count(*) FROM semantic_pending p JOIN items i ON i.id=p.item_id WHERE i.trashed_at=''").fetchone()[0]
+            indexed=db.execute(PASSAGES+"SELECT count(*) FROM semantic_vectors v JOIN semantic_passages c ON c.id=v.chunk_id JOIN items i ON i.id=c.item_id WHERE v.signature=? AND i.trashed_at=''",(sig,)).fetchone()[0]
+        with self.lock:return dict(config=value,total=total,indexed=indexed,pending=pending,building=self.building,error=self.error)
 
     def build_batch(self):
-        value=config(self.archive)
+        with self.lock:
+            value=config(self.archive)
+            generation=self.generation
         if not value['enabled'] or self.stop.is_set():return 0
-        with self.lock:generation=self.generation
         sig=signature(value)
+        from . import additions
+        with self.archive.lock,self.archive.db() as db:
+            pending=db.execute("""SELECT i.id,i.summary,i.additions FROM semantic_pending p JOIN items i ON i.id=p.item_id
+                                  WHERE i.trashed_at='' LIMIT 16""").fetchall()
+            for item in pending:
+                summary=additions.combined_summary(item['summary'],additions.records(item['additions']))
+                db.executemany('INSERT INTO semantic_summaries(item_id,text) VALUES (?,?)',
+                               ((item['id'],summary[n:n+1200]) for n in range(0,len(summary),1000)))
+                db.execute('DELETE FROM semantic_pending WHERE item_id=?',(item['id'],))
         with self.archive.db() as db:
-            rows=[dict(row) for row in db.execute("""SELECT c.*,i.title FROM chunks c JOIN items i ON i.id=c.item_id
+            rows=[dict(row) for row in db.execute(PASSAGES+"""SELECT c.*,i.title FROM semantic_passages c JOIN items i ON i.id=c.item_id
                 LEFT JOIN semantic_vectors v ON v.chunk_id=c.id AND v.signature=?
                 WHERE i.trashed_at='' AND v.chunk_id IS NULL ORDER BY c.id LIMIT 16""",(sig,))]
         if not rows:return 0
@@ -152,7 +200,8 @@ class SemanticIndex:
             previous=db.execute('SELECT dimensions FROM semantic_vectors WHERE signature=? LIMIT 1',(sig,)).fetchone()
             if previous and previous[0]!=len(vectors[0]):raise ValueError('嵌入模型维度已变化，请重建语义索引')
             for row,vector in zip(rows,vectors):
-                latest=db.execute("SELECT c.*,i.title,i.trashed_at FROM chunks c JOIN items i ON i.id=c.item_id WHERE c.id=?",(row['id'],)).fetchone()
+                source_table='semantic_summaries' if row['id']<0 else 'chunks'
+                latest=db.execute("SELECT c.text,i.title,i.trashed_at FROM "+source_table+" c JOIN items i ON i.id=c.item_id WHERE c.id=?",(abs(row['id']),)).fetchone()
                 if latest is None or latest['trashed_at'] or digest(latest)!=digest(row):continue
                 blob=array.array('f',vector)
                 if sys.byteorder!='little':blob.byteswap()
@@ -162,31 +211,47 @@ class SemanticIndex:
     def _worker(self):
         while not self.stop.is_set():
             try:
-                with self.lock:self.building=config(self.archive)['enabled']
+                with self.lock:
+                    generation=self.generation
+                    self.building=config(self.archive)['enabled']
                 count=self.build_batch()
-                if count:
-                    with self.lock:self.error=''
+                with self.lock:
+                    if generation==self.generation:self.error=''
             except Exception as exc:
                 count=0
-                with self.lock:self.error=str(exc)
+                with self.lock:
+                    if generation==self.generation:self.error=str(exc)
             finally:
                 with self.lock:self.building=False
             if count:continue
             self.wake.wait(5 if not self.error else 30);self.wake.clear()
 
-    def search(self,queries,limit=8):
-        value=config(self.archive)
+    def search(self,queries,limit=8,*,library_filter=None):
+        with self.lock:
+            value=config(self.archive)
+            generation=self.generation
         if not value['enabled']:return []
         self.start();sig=signature(value)
         with self.archive.db() as db:
             available=db.execute('SELECT 1 FROM semantic_vectors WHERE signature=? LIMIT 1',(sig,)).fetchone()
         if not available:return []
-        query_vectors=embed(value,queries[:4],timeout=8)
+        try:
+            query_vectors=embed(value,queries[:4],timeout=8)
+        except (ValueError,RuntimeError):
+            with self.lock:
+                if generation!=self.generation:return []
+            raise
         candidates={}
         with self.archive.db() as db:
-            for row in db.execute("""SELECT c.*,i.title,i.url,i.filename,i.updated AS revision,v.vector,v.dimensions,v.digest FROM semantic_vectors v
-                JOIN chunks c ON c.id=v.chunk_id JOIN items i ON i.id=c.item_id
-                WHERE v.signature=? AND i.trashed_at=''""",(sig,)):
+            clause=" AND c.position!=-2"
+            params=[sig]
+            if library_filter is not None:
+                conditions,arguments=library_filter
+                clause=' AND i.id IN (SELECT id FROM items WHERE '+conditions+')'
+                params.extend(arguments)
+            for row in db.execute(PASSAGES+"""SELECT c.*,i.title,i.url,i.filename,i.updated AS revision,v.vector,v.dimensions,v.digest FROM semantic_vectors v
+                JOIN semantic_passages c ON c.id=v.chunk_id JOIN items i ON i.id=c.item_id
+                WHERE v.signature=? AND i.trashed_at=''"""+clause,params):
                 if digest(row)!=row['digest']:continue
                 vector=array.array('f');vector.frombytes(row['vector'])
                 if sys.byteorder!='little':vector.byteswap()
@@ -197,10 +262,12 @@ class SemanticIndex:
                 if score>=value['min_score']:
                     hit={key:row[key] for key in ('id','item_id','position','text','origin','title','url','filename','revision')}
                     hit['origin']=json.loads(hit['origin']);hit['semantic_score']=score
-                    origin=hit['origin'];key=(hit['item_id'],origin.get('batch_id'),origin.get('attachment_id'),origin.get('page'))
+                    origin=hit['origin']
+                    key=hit['item_id'] if library_filter is not None else (hit['item_id'],origin.get('batch_id'),origin.get('attachment_id'),origin.get('page'))
                     candidate=(score,hit['id'],hit)
                     if key not in candidates or candidate[:2]>candidates[key][:2]:candidates[key]=candidate
         current=config(self.archive)
         if not current['enabled'] or signature(current)!=sig:return []
-        with self.lock:self.error=''
+        with self.lock:
+            if generation!=self.generation:return []
         return [hit for _,_,hit in heapq.nlargest(limit,candidates.values())]

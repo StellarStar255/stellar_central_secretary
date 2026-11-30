@@ -1,4 +1,6 @@
 import json
+import sqlite3
+import threading
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -34,6 +36,111 @@ class SemanticTest(unittest.TestCase):
         self.assertNotIn(other,[hit['item_id'] for hit in hits])
         self.assertEqual(self.index.status()['indexed'],2)
 
+    def test_library_summary_only_edits_filters_and_model_off(self):
+        from secretary.library import meaning
+        first,_=self.archive.add('Guide','Galaxy astronomy')
+        self.archive.update(first,summary='battery life',category='设备')
+        second,_=self.archive.add('Second','Other astronomy')
+        self.archive.update(second,summary='battery life',category='travel')
+        with patch('secretary.semantic.embed',side_effect=vectors):
+            self.index.build_batch()
+            result=meaning(self.index,'省电',category='设备')
+            self.assertEqual([(h['id'],h['source'],h['text']) for h in result['items']],[(first,'summary','battery life')])
+            self.archive.update(first,summary='new astronomy summary')
+            self.assertEqual(meaning(self.index,'省电',category='设备')['items'],[])
+            self.index.build_batch()
+            self.archive.trash_item(second,self.archive.get(second)['updated'])
+            self.assertEqual(meaning(self.index,'省电')['items'],[])
+            self.archive.restore_item(second)
+            self.assertEqual(meaning(self.index,'省电')['items'][0]['id'],second)
+            self.assertEqual(self.index.search(['省电']),[])
+        self.index.save(dict(semantic.DEFAULT,enabled=False))
+        with patch('secretary.semantic.embed',side_effect=AssertionError('unexpected model call')):
+            self.assertIn('启用',meaning(self.index,'省电')['notice'])
+
+    def test_meaning_facets_validate_displayed_evidence_without_embedding_again(self):
+        from secretary.library import meaning,query
+        ident,_=self.archive.add('Manual','battery',filename='guide.txt')
+        self.archive.update(ident,category='manuals',state='ready')
+        self.archive.set_flags(ident,{'favorite':True})
+        self.archive.add('Memo','battery settings')
+        facets=dict(category='manuals',kind='file',days='7',favorite='1',state='ready')
+        with patch('secretary.semantic.embed',side_effect=vectors):
+            self.index.build_batch()
+            hit,=meaning(self.index,'省电',**facets)['items']
+        with patch('secretary.semantic.embed',side_effect=AssertionError('unexpected embedding')):
+            def revisions(**overrides):
+                return query(self.archive,q='省电',meaning_ids=[ident],**(facets|overrides))['meaning_revisions']
+            self.assertEqual(revisions(),{ident:hit['revision']})
+            self.assertEqual(revisions(state='active',active_ids=[ident]),{ident:hit['revision']})
+            for change in ({'state':'active'},{'kind':'link'},{'category':'notes'}):
+                self.assertEqual(revisions(**change),{})
+            self.archive.set_flags(ident,{'favorite':False})
+            self.assertEqual(revisions(),{})
+            self.archive.update(ident,text='changed')
+            self.assertNotEqual(revisions(favorite='')[ident],hit['revision'])
+            self.archive.trash_item(ident,self.archive.get(ident)['updated'])
+            self.assertEqual(revisions(favorite=''),{})
+
+    def test_backfill_existing_summary_and_reject_stale_summary_vector(self):
+        from secretary.library import meaning
+        ident,_=self.archive.add('Guide','Cold weather')
+        self.archive.update(ident,summary='battery life')
+        # Simulate upgrading an archive with pre-existing items and no summary index.
+        with self.archive.db() as db:
+            db.execute('DELETE FROM semantic_pending')
+            db.execute('DROP TABLE semantic_summaries')
+            db.execute("DELETE FROM settings WHERE key='semantic_summary_backfill_v1'")
+        Archive(self.temp.name,recover=False)
+        def edit_summary(config,inputs,**kw):
+            self.archive.update(ident,summary='astronomy')
+            return vectors(config,inputs)
+        with patch('secretary.semantic.embed',side_effect=edit_summary):self.index.build_batch()
+        with patch('secretary.semantic.embed',side_effect=vectors):
+            self.index.build_batch()
+            self.assertEqual(meaning(self.index,'省电')['items'],[])
+
+    def test_interrupted_summary_index_setup_retries_existing_items(self):
+        ident,_=self.archive.add('Manual','night sky')
+        self.archive.update(ident,summary='battery life')
+        with self.archive.db() as db:
+            db.execute('DELETE FROM semantic_pending')
+            db.execute('DROP TABLE semantic_summaries')
+            db.execute("DELETE FROM settings WHERE key='semantic_summary_backfill_v1'")
+        def interrupt(action,name,field,database,trigger):
+            if action==sqlite3.SQLITE_INSERT and name=='semantic_pending' and trigger is None:
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        with self.assertRaises(sqlite3.DatabaseError),self.archive.db() as db:
+            db.set_authorizer(interrupt)
+            semantic.initialize(db)
+        reopened=Archive(self.temp.name,recover=False)
+        with reopened.db() as db:
+            self.assertIsNotNone(db.execute('SELECT 1 FROM semantic_pending WHERE item_id=?',(ident,)).fetchone())
+
+    def test_previous_model_failure_after_disable_does_not_override_status(self):
+        self.archive.add('Manual','battery life')
+        entered=threading.Event()
+        release=threading.Event()
+        def offline(*args,**kwargs):
+            entered.set()
+            release.wait(5)
+            raise RuntimeError('old service offline')
+        with patch('secretary.semantic.embed',side_effect=offline):
+            worker=threading.Thread(target=self.index._worker)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                self.index.save(dict(semantic.DEFAULT,enabled=False))
+                self.index.stop.set()
+                release.set()
+                self.index.wake.set()
+                worker.join(5)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(self.index.status()['error'],'')
+            finally:
+                self.index.stop.set();release.set();self.index.wake.set();worker.join(5)
+
     def test_incremental_edit_trash_restore_and_delete(self):
         item,_=self.archive.add('Battery','battery life')
         with patch('secretary.semantic.embed',side_effect=vectors):
@@ -51,6 +158,15 @@ class SemanticTest(unittest.TestCase):
             self.index.build_batch()
             self.archive.delete(item,self.archive.get(item)['updated'])
             with self.archive.db() as db:self.assertEqual(db.execute('SELECT count(*) FROM semantic_vectors').fetchone()[0],0)
+
+    def test_query_failure_from_replaced_model_is_discarded(self):
+        self.archive.add('Guide','battery life')
+        with patch('secretary.semantic.embed',side_effect=vectors):self.index.build_batch()
+        def switch(*args,**kwargs):
+            self.index.save(dict(semantic.DEFAULT,enabled=True,model='replacement'))
+            raise RuntimeError('old model timeout')
+        with patch('secretary.semantic.embed',side_effect=switch):
+            self.assertEqual(self.index.search(['省电']),[])
 
     def test_existing_library_reopens_with_cache(self):
         self.archive.add('Battery','battery')

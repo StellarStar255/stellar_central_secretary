@@ -4,7 +4,7 @@
  function collect(){return {enabled:$('#semantic-enabled').checked,base_url:$('#semantic-url').value.trim(),model:$('#semantic-model').value.trim(),min_score:Number($('#semantic-score').value)}}
  function sync(state){
   if(!dirty){$('#semantic-enabled').checked=state.config.enabled;$('#semantic-url').value=state.config.base_url;$('#semantic-model').value=state.config.model;$('#semantic-score').value=state.config.min_score}
-  $('#semantic-progress').textContent=t(state.config.enabled?'已建立语义索引：':'语义检索已关闭；已保留索引：')+state.indexed+' / '+state.total+t(' 个片段')+(state.building?' · '+t('正在补建索引…'):'');
+  $('#semantic-progress').textContent=t(state.config.enabled?'已建立语义索引：':'语义检索已关闭；已保留索引：')+state.indexed+' / '+state.total+t(' 个片段')+(state.config.enabled&&(state.building||state.pending)?' · '+t('正在补建索引…'):'');
   error(state.error?StellarI18n.message(state.error):'');
  }
  function error(message){$('#semantic-error').textContent=message;$('#semantic-error').hidden=!message}

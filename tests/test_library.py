@@ -13,55 +13,20 @@ class LibraryTests(unittest.TestCase):
   self.assertEqual([item['id'] for item in result['items']],[title,body])
   self.assertIn('robot camera',result['items'][1]['search_snippet'])
   self.assertLess(len(result['items'][1]['search_snippet']),245)
- def test_payment_alias_fallback_requires_context_and_respects_exact_hits(self):
-  guide,_=self.archive.add('捷停车操作流程','月卡办理说明')
-  self.archive.update(guide,summary='可在我的月卡中续费')
-  self.archive.add('手机月卡','手机账单需及时续费')
-  self.archive.add('停车位置','地库入口在东侧')
-  for keywords in ('缴费 停车','停车 缴费'):
-   result=query(self.archive,q=keywords)
-   self.assertEqual([item['id'] for item in result['items']],[guide])
-   self.assertIn('我的月卡中续费',result['items'][0]['search_snippet'])
-   self.assertIn('续费',result['items'][0]['matched_aliases'])
-  self.assertEqual(query(self.archive,q='缴费')['total'],0)
-  literal,_=self.archive.add('停车缴费','停车场收费说明')
-  self.assertEqual([item['id'] for item in query(self.archive,q='停车 缴费')['items']],[literal])
-  self.assertEqual(query(self.archive,q='停车 缴费',offset=1)['items'],[])
-  self.archive.update(guide,state='ready')
-  self.assertEqual(query(self.archive,q='缴费 捷停车',state='ready')['items'][0]['id'],guide)
- def test_fallback_explains_metadata_only_matches(self):
-  for field in ('title','filename','tags','category','user_context','url'):
-   with self.subTest(field=field):
-    context='停车场'+field
-    ident,_=self.archive.add(context,'使用说明 '+context)
-    with self.archive.db() as db:
-     db.execute(f'UPDATE items SET {field}=? WHERE id=?',('["月卡续费"]' if field=='tags' else '月卡续费',ident))
-    item,=query(self.archive,q=context+' 交费')['items']
-    self.assertEqual(item['id'],ident)
-    self.assertIn('续费',item['matched_aliases'])
-    self.assertIn('月卡续费',item['search_snippet'])
+ def test_search_does_not_invent_related_keywords(self):
+  for title,body,query_words in [('停车指南','续费流程','缴费 停车'),('相机指南','镜头保养','清洁 相机'),('花园手册','幼苗栽培','育种 花园')]:
+   ident,_=self.archive.add(title,body)
+   self.assertEqual(query(self.archive,q=query_words)['total'],0)
+   item,=query(self.archive,q=query_words.split()[1])['items']
+   self.assertEqual(item['id'],ident)
 
- def test_fallback_needs_an_independent_context_keyword(self):
-  self.archive.add('订阅','到期可以续费')
-  for keywords in ('缴费 交费','缴费 续费','付款 交费','缴费 缴费'):
-   self.assertEqual(query(self.archive,q=keywords)['total'],0,keywords)
-  self.assertEqual(query(self.archive,q='订阅 缴费')['total'],1)
-
- def test_fallback_ranks_title_before_body_across_pages(self):
-  guide,_=self.archive.add('停车月卡续费','操作指南')
-  newer,_=self.archive.add('停车位置','文末提到付款')
-  for q in ('停车 缴费','缴费 停车'):
-   self.assertEqual(query(self.archive,q=q,limit=1)['items'][0]['id'],guide)
-   self.assertEqual(query(self.archive,q=q,limit=1,offset=1)['items'][0]['id'],newer)
-   self.assertEqual(query(self.archive,q=q,sort='created')['items'][0]['id'],newer)
-
- def test_fallback_source_opens_the_page_containing_the_alias(self):
+ def test_source_opens_the_page_containing_the_keyword(self):
   ident,_=self.archive.add('停车月卡','资料',filename='指南.pdf',data=b'fixture')
   digest=self.archive.get(ident)['digest']
   pages={str(n):{'text':'进出须知','method':'text'} for n in range(1,6)}
   pages['5']['text']='详情'*200+'到期可办理续费'
   self.archive.update(ident,pdf_reads={'original:original':{'name':'指南.pdf','digest':digest,'total':5,'pages':pages}})
-  item,=query(self.archive,q='缴费 停车')['items']
+  item,=query(self.archive,q='续费 停车')['items']
   self.assertEqual([hit['origin']['page'] for hit in item['source_matches']],[5])
   self.assertIn('续费',item['source_matches'][0]['text'])
 

@@ -5,6 +5,7 @@ from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from secretary.server import Service,handler
+from secretary.local_http import LocalHTTPServer
 from playwright.sync_api import sync_playwright,expect
 
 requests=[];fail=False;answers=[]
@@ -27,7 +28,7 @@ with tempfile.TemporaryDirectory() as root:
  embeddings=ThreadingHTTPServer(('127.0.0.1',0),Embeddings);threading.Thread(target=embeddings.serve_forever,daemon=True).start()
  service=Service(root);service.archive.configure('codex',False)
  item,_=service.archive.add('Travel memo','Improve battery life by closing background applications.')
- server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
+ server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
  try:
   with patch('secretary.ai.run',side_effect=model),sync_playwright() as p:
    browser=p.chromium.launch(executable_path=os.environ.get('CHROME_PATH','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),headless=True)
@@ -39,18 +40,52 @@ with tempfile.TemporaryDirectory() as root:
    page.locator('#semantic-enabled').check();page.locator('#semantic-save').click()
    expect(page.locator('#semantic-progress')).to_contain_text('1 / 1',timeout=15000)
    page.locator('#semantic-settings').scroll_into_view_if_needed();page.screenshot(path='/tmp/secretary-semantic-settings.png')
-   page.locator('#settings-dialog .dialog-head button').click();page.locator('[data-suggestion="ask"]').click()
+   page.locator('#settings-dialog .dialog-head button').click()
+   page.locator('#library-open').click();page.locator('#search').fill('如何省电')
+   page.locator('#library-meaning-search').click()
+   expect(page.locator('#library-meaning-hits')).to_contain_text('Improve battery life')
+   # Deliver a real completed semantic response after the user switches filters.
+   held=[]
+   page.route('**/api/library/meaning?*',lambda route:held.append(route),times=1)
+   with page.expect_request(lambda req:'/api/library/meaning?' in req.url):
+    page.locator('#library-meaning-search').click()
+   route,=held
+   response=route.fetch()
+   page.locator('#kind-filter').select_option('file')
+   expect(page.locator('#library-meaning-hits')).to_be_empty()
+   with page.expect_event('requestfinished',predicate=lambda req:'/api/library/meaning?' in req.url):
+    route.fulfill(response=response)
+   expect(page.locator('#library-meaning-hits')).to_be_empty()
+   page.locator('#kind-filter').select_option('')
+   page.locator('#library-meaning-search').click()
+   expect(page.locator('#library-meaning-hits')).to_contain_text('Improve battery life')
+   # Keep the query unchanged while another window edits the visible evidence.
+   service.archive.update(item,text='Updated battery guide for long journeys.')
+   page.evaluate('refresh()')
+   expect(page.locator('#library-meaning-hits')).to_be_empty()
+   service.semantic.wake.set()
+   page.wait_for_function("async()=>{const s=await (await fetch('/api/semantic')).json();return s.indexed===s.total&&s.indexed>0}")
+   page.locator('#library-meaning-search').click()
+   expect(page.locator('#library-meaning-hits')).to_contain_text('Updated battery guide')
+   fail=True;page.locator('#library-meaning-search').click()
+   expect(page.locator('#library-meaning-settings')).to_be_visible()
+   expect(page.locator('#library-meaning-hits')).to_be_empty()
+   page.locator('#search').fill('Travel memo');expect(page.locator('#items .library-row')).to_have_count(1)
+   expect(page.locator('#library-meaning-status')).to_be_empty()
+   fail=False;page.keyboard.press('Escape')
+   if page.locator('#library-dialog').is_visible():page.locator('#library-dialog .dialog-head button').click()
+   page.locator('[data-suggestion="ask"]').click()
    assert service.archive.retrieve('如何省电')==[]
    page.locator('#message-input').fill('如何省电');page.locator('#send-button').click()
    expect(page.locator('.source')).to_have_count(1)
-   assert answers[-1]['passages'][0]['text'].startswith('Improve battery')
+   assert answers[-1]['passages'][0]['text'].startswith('Updated battery')
    assert page.locator('.source').get_attribute('data-id')==item
    page.screenshot(path='/tmp/secretary-semantic-answer.png')
    fail=True
    page.locator('#message-input').fill('battery 用法');page.locator('#send-button').click()
    expect(page.locator('.source')).to_have_count(2)
    expect(page.locator('#messages')).to_contain_text('语义检索暂不可用，已使用关键词检索。')
-   assert answers[-1]['passages'][0]['text'].startswith('Improve battery')
+   assert answers[-1]['passages'][0]['text'].startswith('Updated battery')
    fail=False
    page.locator('#settings-open').click();page.locator('#semantic-rebuild').click()
    expect(page.locator('#semantic-progress')).to_contain_text('1 / 1',timeout=15000)

@@ -6,14 +6,13 @@ from .note_dates import date_summary
 SORTS=('', 'relevance','created','updated','viewed')
 STATES=('', 'ready','pending','active','error','needs_content','saved')
 
-def rank(item,words,related=False):
+def rank(item,words):
     title=item['title'].casefold()
     fields=((title,20),(' '.join(item['tags']).casefold(),10),
             (item.get('filename','').casefold(),4),(item['summary'].casefold(),2))
     score=100 if words and ' '.join(words) in title else 0
     for word in words:
-        alternatives=(word,*PAYMENT_ALIASES.get(word,())) if related else (word,)
-        score+=sum(weight for field,weight in fields if any(term in field for term in alternatives))
+        score+=sum(weight for field,weight in fields if word in field)
     return score
 
 # One indexed document per record. Trigrams preserve substring search, including
@@ -75,47 +74,23 @@ def snippet(content,words):
     start=max(0,first-65)
     return ('…' if start else '')+content[start:start+240]+('…' if len(content)>start+240 else '')
 
-def related_sources(db,item_id,aliases):
+def matching_sources(db,item_id,words):
     import json
     result=[]
-    if not aliases:return result
-    matched=' OR '.join('instr(text,?)>0' for _ in aliases)
-    rows=db.execute('SELECT text,origin FROM chunks WHERE item_id=? AND position=-1 AND ('+matched+') ORDER BY id',(item_id,*aliases))
     seen=set()
+    rows=db.execute('SELECT text,origin FROM chunks WHERE item_id=? AND position=-1 ORDER BY id',(item_id,))
     for row in rows:
         if row['origin'] in seen:continue
+        excerpt=snippet(row['text'],words)
+        if not excerpt:continue
         seen.add(row['origin'])
-        result.append({'text':snippet(row['text'],aliases),'origin':json.loads(row['origin'])})
+        result.append({'text':excerpt,'origin':json.loads(row['origin'])})
         if len(result)==3:break
     return result
 
-# Broader payment terms are useful when a second keyword supplies context.
-PAYMENT_ALIASES={
-    '缴费': ('交费','续费','付款'),
-    '交费': ('缴费','续费','付款'),
-}
-
-PAYMENT_TERMS=set(PAYMENT_ALIASES).union(*PAYMENT_ALIASES.values())
-
-def indexed_conditions(groups):
-    clauses=[]
-    params=[]
-    phrases=['"'+group[0].replace('"','""')+'"' for group in groups if len(group)==1 and len(group[0])>=3]
-    if phrases:
-        clauses.append('library_search MATCH ?')
-        params.append(' AND '.join(phrases))
-    for group in groups:
-        clauses.append('('+' OR '.join('instr(content,?)>0' for term in group)+')')
-        params.extend(group)
-    return ' AND rowid IN (SELECT rowid FROM library_search WHERE '+' AND '.join(clauses)+')',params
-
-def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',offset=0,limit=100,active_ids=()):
-    if not isinstance(q,str) or len(q)>1000 or str(favorite) not in ('','0','1') or state not in STATES or sort not in SORTS or str(days) not in ('','0','7','30','90'):raise ValueError('无效的知识库筛选选项')
-    try:offset=int(offset);limit=int(limit)
-    except (ValueError,TypeError):raise ValueError('无效的分页参数') from None
-    if offset<0 or not 1<=limit<=100:raise ValueError('无效的分页参数')
-    words=list(dict.fromkeys(q.casefold().split()))
-    if len(words)>80:raise ValueError('搜索关键词过多')
+def filter_conditions(category,kind,state,days,favorite,active_ids):
+    if str(favorite) not in ('','0','1') or state not in STATES or str(days) not in ('','0','7','30','90'):
+        raise ValueError('无效的知识库筛选选项')
     where=["trashed_at=''"];params=[]
     for name,value in (('category',category),('kind',kind)):
         if value:where.append(name+'=?');params.append(value)
@@ -125,55 +100,65 @@ def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',
     if state=='active':where.append('('+active_sql+" OR state IN ('processing','queued_capture','opening_browser','waiting_login','confirming_login','reading','waiting_browser_close'))");params.extend(active)
     elif state=='pending':where.append("state IN ('pending','saved') AND NOT ("+active_sql+')');params.extend(active)
     elif state:where.append('state=?');params.append(state)
-    filtered_sql=' FROM items WHERE '+' AND '.join(where)
-    sql=filtered_sql
-    groups=[(word,) for word in words]
-    if groups:
-        condition,search_params=indexed_conditions(groups)
-        sql+=condition
-    else:
-        search_params=[]
+    return where,params
+
+def meaning(index,q='',category='',kind='',state='',days='',favorite='',active_ids=()):
+    if not isinstance(q,str) or not q.strip() or len(q)>1000:raise ValueError('无效的知识库筛选选项')
+    where,params=filter_conditions(category,kind,state,days,favorite,active_ids)
+    status=index.status()
+    if not status['config']['enabled']:return {'items':[],'notice':'请先在设置中启用本机语义检索。'}
+    if not status['indexed']:
+        waiting='正在等待本机语义索引，请稍后重试。' if status['total'] or status['pending'] else ''
+        return {'items':[],'notice':status['error'] or waiting}
+    hits=index.search([q.strip()],10,library_filter=(' AND '.join(where),params))
+    items=[{'id':h['item_id'],'revision':h['revision'],'title':h['title'],'text':h['text'].strip() or h['title'],'origin':h['origin'],
+            'source':'summary' if h['position']==-2 else 'passage' if h['text'].strip() else 'title'} for h in hits]
+    partial=status['pending'] or status['indexed']<status['total']
+    return {'items':items,'notice':status['error'] or ('部分资料仍在建立语义索引。' if partial else '')}
+
+def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',offset=0,limit=100,active_ids=(),meaning_ids=()):
+    if not isinstance(q,str) or len(q)>1000 or sort not in SORTS:raise ValueError('无效的知识库筛选选项')
+    try:offset=int(offset);limit=int(limit)
+    except (ValueError,TypeError):raise ValueError('无效的分页参数') from None
+    if offset<0 or not 1<=limit<=100:raise ValueError('无效的分页参数')
+    words=list(dict.fromkeys(q.casefold().split()))
+    if len(words)>80:raise ValueError('搜索关键词过多')
+    where,params=filter_conditions(category,kind,state,days,favorite,active_ids)
+    if len(meaning_ids)>10:raise ValueError('资料列表参数无效')
+    facet_sql=' AND '.join(where)
+    facet_params=list(params)
+    long=[word for word in words if len(word)>=3]
+    if words:
+        clauses=[]
+        if long:clauses.append('library_search MATCH ?');params.append(' AND '.join('"'+word.replace('"','""')+'"' for word in long))
+        clauses.extend('instr(content,?)>0' for _ in words);params.extend(words)
+        where.append('rowid IN (SELECT rowid FROM library_search WHERE '+' AND '.join(clauses)+')')
+    sql=' FROM items WHERE '+' AND '.join(where)
     order='created DESC'
     if sort in ('updated','viewed'):order=('updated' if sort=='updated' else 'last_viewed')+' DESC,created DESC'
-    elif q.strip() and sort in ('','relevance'):order='library_rank(title,tags,filename,summary,additions,?,?) DESC,created DESC'
+    elif q.strip() and sort in ('','relevance'):order='library_rank(title,tags,filename,summary,additions,?) DESC,created DESC'
     elif not q.strip() and sort in ('','created'):order='pinned DESC,created DESC'
     with archive.lock,archive.db() as db:
         sync(db)
-        total=db.execute('SELECT count(*)'+sql,params+search_params).fetchone()[0]
-        aliases=()
-        if total==0 and any(word in PAYMENT_ALIASES for word in words) and any(word not in PAYMENT_TERMS for word in words):
-            groups=[(word,*PAYMENT_ALIASES.get(word,())) for word in words]
-            condition,search_params=indexed_conditions(groups)
-            sql=filtered_sql+condition
-            total=db.execute('SELECT count(*)'+sql,params+search_params).fetchone()[0]
-            aliases=tuple(term for group in groups for term in group[1:])
-        rank_params=[q,bool(aliases)] if order.startswith('library_rank') else []
-        rows=db.execute('SELECT '+COLUMNS+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+search_params+rank_params+[limit,offset]).fetchall()
+        revisions={}
+        if meaning_ids:
+            placeholders=','.join('?' for _ in meaning_ids)
+            revisions=dict(db.execute('SELECT id,updated FROM items WHERE '+facet_sql+
+                                      ' AND id IN ('+placeholders+')',facet_params+list(meaning_ids)))
+        total=db.execute('SELECT count(*)'+sql,params).fetchone()[0]
+        rank_params=[q] if order.startswith('library_rank') else []
+        rows=db.execute('SELECT '+COLUMNS+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+rank_params+[limit,offset]).fetchall()
         items=[decode(row) for row in rows]
         if words:
             for item in items:
                 from . import additions,pdf_reading
                 from .rich_text import searchable_text
-                if aliases:
-                    fields=','.join(FIELDS)
-                    row=db.execute('SELECT '+fields+' FROM items WHERE id=?',(item['id'],)).fetchone()
-                    content=document_text(*row)
-                    matched_aliases=[term for term in aliases if term in content]
-                    if any(term in item['summary'] for term in matched_aliases):
-                        content=item['summary']
-                else:
-                    matched_aliases=[]
-                    row=db.execute('SELECT text,pdf_reads,vision_text,note,additions FROM items WHERE id=?',(item['id'],)).fetchone()
-                    content=searchable_text(row['text'])+'\n'+pdf_reading.index_text(row['pdf_reads'])+'\n'+row['vision_text']+'\n'+row['note']+'\n'+additions.index_text(additions.records(row['additions']))
-                if aliases:
-                    item['matched_aliases']=matched_aliases
-                    item['source_matches']=related_sources(db,item['id'],matched_aliases)
-                excerpt=snippet(content,matched_aliases or words)
+                row=db.execute('SELECT text,pdf_reads,vision_text,note,additions FROM items WHERE id=?',(item['id'],)).fetchone()
+                content=searchable_text(row['text'])+'\n'+pdf_reading.index_text(row['pdf_reads'])+'\n'+row['vision_text']+'\n'+row['note']+'\n'+additions.index_text(additions.records(row['additions']))
+                excerpt=snippet(content,words)
                 if excerpt:item['search_snippet']=excerpt
+                item['source_matches']=matching_sources(db,item['id'],words)
 
-    if words and not aliases:
-        hits=archive.retrieve(q,100)
-        for item in items:item['source_matches']=[{'text':hit['text'][:240],'origin':hit['origin']} for hit in hits if hit['item_id']==item['id'] and hit.get('origin')][:3]
     for item in items:
         name=item['filename']
         if not name or bundles.is_bundle(name):continue
@@ -181,12 +166,14 @@ def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',
             item['original_file_action']='preview'
         elif attachment_editor.can_open(name):
             item['original_file_action']='open'
-    return {'items':items,'total':total,'offset':offset,'limit':limit}
+    result={'items':items,'total':total,'offset':offset,'limit':limit}
+    if meaning_ids:result['meaning_revisions']=revisions
+    return result
 
-def rank_values(title,tags,filename,summary,batches,q,related):
+def rank_values(title,tags,filename,summary,batches,q):
     import json
     from . import additions
-    return rank({'title':title,'tags':json.loads(tags),'filename':filename,'summary':additions.combined_summary(summary,additions.records(batches))},list(dict.fromkeys(q.casefold().split())),related)
+    return rank({'title':title,'tags':json.loads(tags),'filename':filename,'summary':additions.combined_summary(summary,additions.records(batches))},list(dict.fromkeys(q.casefold().split())))
 
 def dashboard(archive,ids,active_ids=()):
     import re

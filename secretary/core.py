@@ -173,12 +173,12 @@ class Archive:
             source_migration='origin' not in chunk_columns
             if source_migration:db.execute("ALTER TABLE chunks ADD COLUMN origin TEXT NOT NULL DEFAULT '{}'")
             from .semantic import initialize as initialize_semantic
-            initialize_semantic(db)
             columns={row[1] for row in db.execute('PRAGMA table_info(items)')}
             for name,definition in [('attachment_order',"TEXT NOT NULL DEFAULT '[]'"),('pdf_reads',"TEXT NOT NULL DEFAULT '{}'"),('company_data','INTEGER NOT NULL DEFAULT 0'),('favorite','INTEGER NOT NULL DEFAULT 0'),('pinned','INTEGER NOT NULL DEFAULT 0'),('trashed_at',"TEXT NOT NULL DEFAULT ''"),('last_viewed',"TEXT NOT NULL DEFAULT ''"),('note',"TEXT NOT NULL DEFAULT ''"),('note_images',"TEXT NOT NULL DEFAULT '[]'"),('note_version','INTEGER NOT NULL DEFAULT 0'),('vision_text',"TEXT NOT NULL DEFAULT ''"),('user_context',"TEXT NOT NULL DEFAULT ''"),('additions',"TEXT NOT NULL DEFAULT '[]'"),('group_links',"TEXT NOT NULL DEFAULT '[]'")]:
                 if name not in columns:
                     db.execute('ALTER TABLE items ADD COLUMN '+name+' '+definition)
                     if name=='company_data':db.execute("UPDATE items SET company_data=1 WHERE url!=''")
+            initialize_semantic(db)
             from .appointment_facts import initialize as initialize_slots
             initialize_slots(db)
             if 'tags_manual' not in columns:
@@ -223,7 +223,7 @@ class Archive:
         from .library import document,rank_values
         from .local_paths import target
         db.create_function('local_path_target',1,target,deterministic=True)
-        db.create_function('library_document',13,document,deterministic=True);db.create_function('library_rank',7,rank_values,deterministic=True)
+        db.create_function('library_document',13,document,deterministic=True);db.create_function('library_rank',6,rank_values,deterministic=True)
         try:
             with db: yield db
         finally: db.close()
