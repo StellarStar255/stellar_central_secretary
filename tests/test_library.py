@@ -29,6 +29,47 @@ class LibraryTests(unittest.TestCase):
   self.assertEqual(query(self.archive,q='停车 缴费',offset=1)['items'],[])
   self.archive.update(guide,state='ready')
   self.assertEqual(query(self.archive,q='缴费 捷停车',state='ready')['items'][0]['id'],guide)
+ def test_fallback_explains_metadata_only_matches(self):
+  for field in ('title','filename','tags','category','user_context','url'):
+   with self.subTest(field=field):
+    context='停车场'+field
+    ident,_=self.archive.add(context,'使用说明 '+context)
+    with self.archive.db() as db:
+     db.execute(f'UPDATE items SET {field}=? WHERE id=?',('["月卡续费"]' if field=='tags' else '月卡续费',ident))
+    item,=query(self.archive,q=context+' 交费')['items']
+    self.assertEqual(item['id'],ident)
+    self.assertIn('续费',item['matched_aliases'])
+    self.assertIn('月卡续费',item['search_snippet'])
+
+ def test_fallback_needs_an_independent_context_keyword(self):
+  self.archive.add('订阅','到期可以续费')
+  for keywords in ('缴费 交费','缴费 续费','付款 交费','缴费 缴费'):
+   self.assertEqual(query(self.archive,q=keywords)['total'],0,keywords)
+  self.assertEqual(query(self.archive,q='订阅 缴费')['total'],1)
+
+ def test_fallback_ranks_title_before_body_across_pages(self):
+  guide,_=self.archive.add('停车月卡续费','操作指南')
+  newer,_=self.archive.add('停车位置','文末提到付款')
+  for q in ('停车 缴费','缴费 停车'):
+   self.assertEqual(query(self.archive,q=q,limit=1)['items'][0]['id'],guide)
+   self.assertEqual(query(self.archive,q=q,limit=1,offset=1)['items'][0]['id'],newer)
+   self.assertEqual(query(self.archive,q=q,sort='created')['items'][0]['id'],newer)
+
+ def test_fallback_source_opens_the_page_containing_the_alias(self):
+  ident,_=self.archive.add('停车月卡','资料',filename='指南.pdf',data=b'fixture')
+  digest=self.archive.get(ident)['digest']
+  pages={str(n):{'text':'进出须知','method':'text'} for n in range(1,6)}
+  pages['5']['text']='详情'*200+'到期可办理续费'
+  self.archive.update(ident,pdf_reads={'original:original':{'name':'指南.pdf','digest':digest,'total':5,'pages':pages}})
+  item,=query(self.archive,q='缴费 停车')['items']
+  self.assertEqual([hit['origin']['page'] for hit in item['source_matches']],[5])
+  self.assertIn('续费',item['source_matches'][0]['text'])
+
+ def test_exact_excerpt_uses_positions_in_the_original_text(self):
+  self.archive.add('说明','ß'*180+'停车位置'+'x'*300)
+  item,=query(self.archive,q='停车')['items']
+  self.assertIn('停车位置',item['search_snippet'])
+
  def test_viewed_order_does_not_change_content_revision(self):
   first,_=self.archive.add('One','First unique material');second,_=self.archive.add('Two','Second unique material')
   revision=self.archive.get(first)['updated'];self.archive.mark_viewed(first)

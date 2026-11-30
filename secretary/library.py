@@ -6,22 +6,31 @@ from .note_dates import date_summary
 SORTS=('', 'relevance','created','updated','viewed')
 STATES=('', 'ready','pending','active','error','needs_content','saved')
 
-def rank(item,words):
-    title=item['title'].casefold();tags=' '.join(item['tags']).casefold()
-    return (100 if words and ' '.join(words) in title else 0)+sum(20*(word in title)+10*(word in tags)+4*(word in item.get('filename','').casefold())+2*(word in item['summary'].casefold()) for word in words)
+def rank(item,words,related=False):
+    title=item['title'].casefold()
+    fields=((title,20),(' '.join(item['tags']).casefold(),10),
+            (item.get('filename','').casefold(),4),(item['summary'].casefold(),2))
+    score=100 if words and ' '.join(words) in title else 0
+    for word in words:
+        alternatives=(word,*PAYMENT_ALIASES.get(word,())) if related else (word,)
+        score+=sum(weight for field,weight in fields if any(term in field for term in alternatives))
+    return score
 
 # One indexed document per record. Trigrams preserve substring search, including
 # punctuation and paths; short one/two-character terms use SQL substring checks.
 FIELDS=('title','summary','text','tags','category','note','user_context','vision_text','additions','group_links','pdf_reads','url','filename')
 COLUMNS="id,title,kind,url,filename,company_data,summary,tags,category,state,error,created,updated,last_viewed,favorite,pinned,trashed_at,length(text) AS text_length,CASE WHEN kind='note' THEN local_path_target(text) ELSE '' END AS local_path_target,note,user_context,additions,(group_links!='[]') AS has_group_links"
 
-def document(*values):
+def document_text(*values):
     import json
-    from .core import search_aliases
     from .rich_text import searchable_text
     from . import additions,links,pdf_reading
     row=dict(zip(FIELDS,values));batches=additions.records(row['additions'])
-    content='\n'.join([str(row[name] or '') for name in ('title','summary','filename','url','category','note','user_context','vision_text')]+json.loads(row['tags'])+[searchable_text(row['text']),additions.index_text(batches),links.source(links.records(json.loads(row['group_links']))),pdf_reading.index_text(row['pdf_reads'])])
+    return '\n'.join([str(row[name] or '') for name in ('title','summary','filename','url','category','note','user_context','vision_text')]+json.loads(row['tags'])+[searchable_text(row['text']),additions.index_text(batches),links.source(links.records(json.loads(row['group_links']))),pdf_reading.index_text(row['pdf_reads'])])
+
+def document(*values):
+    from .core import search_aliases
+    content=document_text(*values)
     return (content+'\n'+search_aliases(content)).casefold()
 
 def initialize(db):
@@ -34,6 +43,7 @@ def initialize(db):
         'CREATE TRIGGER library_delete AFTER DELETE ON items BEGIN DELETE FROM library_search WHERE rowid=old.rowid; DELETE FROM library_dirty WHERE item_id=old.id; END;'+
         'CREATE INDEX IF NOT EXISTS library_created ON items(trashed_at,created DESC);')
     if not exists:db.execute('INSERT INTO library_search(rowid,content) SELECT rowid,library_document('+','.join(FIELDS)+') FROM items')
+    db.execute('CREATE INDEX IF NOT EXISTS library_origin_chunks ON chunks(item_id) WHERE position=-1')
     sync(db)
 
 def sync(db):
@@ -49,15 +59,43 @@ def decode(row):
     batches=additions.records(value.pop('additions'));value['addition_count']=len(batches);value['summary']=additions.combined_summary(date_summary(value['summary'],value['user_context']) if value['kind']=='note' else value['summary'],batches)
     return value
 
-def snippet(content,q):
-    words=q.casefold().split();hits=[content.find(word) for word in words if word in content];start=max(0,min(hits,default=0)-65)
+def snippet(content,words):
+    folded=content.casefold()
+    hits=[offset for word in words if (offset:=folded.find(word))>=0]
+    if not hits:return ''
+    first=min(hits)
+    if len(folded)!=len(content):
+        # Case folding can expand one original character into several.
+        offset=0
+        for index,char in enumerate(content):
+            offset+=len(char.casefold())
+            if offset>first:
+                first=index
+                break
+    start=max(0,first-65)
     return ('…' if start else '')+content[start:start+240]+('…' if len(content)>start+240 else '')
+
+def related_sources(db,item_id,aliases):
+    import json
+    result=[]
+    if not aliases:return result
+    matched=' OR '.join('instr(text,?)>0' for _ in aliases)
+    rows=db.execute('SELECT text,origin FROM chunks WHERE item_id=? AND position=-1 AND ('+matched+') ORDER BY id',(item_id,*aliases))
+    seen=set()
+    for row in rows:
+        if row['origin'] in seen:continue
+        seen.add(row['origin'])
+        result.append({'text':snippet(row['text'],aliases),'origin':json.loads(row['origin'])})
+        if len(result)==3:break
+    return result
 
 # Broader payment terms are useful when a second keyword supplies context.
 PAYMENT_ALIASES={
     '缴费': ('交费','续费','付款'),
     '交费': ('缴费','续费','付款'),
 }
+
+PAYMENT_TERMS=set(PAYMENT_ALIASES).union(*PAYMENT_ALIASES.values())
 
 def indexed_conditions(groups):
     clauses=[]
@@ -97,40 +135,43 @@ def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',
         search_params=[]
     order='created DESC'
     if sort in ('updated','viewed'):order=('updated' if sort=='updated' else 'last_viewed')+' DESC,created DESC'
-    elif q.strip() and sort in ('','relevance'):order='library_rank(title,tags,filename,summary,additions,?) DESC,created DESC'
+    elif q.strip() and sort in ('','relevance'):order='library_rank(title,tags,filename,summary,additions,?,?) DESC,created DESC'
     elif not q.strip() and sort in ('','created'):order='pinned DESC,created DESC'
     with archive.lock,archive.db() as db:
         sync(db)
         total=db.execute('SELECT count(*)'+sql,params+search_params).fetchone()[0]
         aliases=()
-        if total==0 and len(words)>1 and any(word in PAYMENT_ALIASES for word in words):
+        if total==0 and any(word in PAYMENT_ALIASES for word in words) and any(word not in PAYMENT_TERMS for word in words):
             groups=[(word,*PAYMENT_ALIASES.get(word,())) for word in words]
             condition,search_params=indexed_conditions(groups)
             sql=filtered_sql+condition
             total=db.execute('SELECT count(*)'+sql,params+search_params).fetchone()[0]
             aliases=tuple(term for group in groups for term in group[1:])
-        rank_params=[q] if order.startswith('library_rank') else []
+        rank_params=[q,bool(aliases)] if order.startswith('library_rank') else []
         rows=db.execute('SELECT '+COLUMNS+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+search_params+rank_params+[limit,offset]).fetchall()
         items=[decode(row) for row in rows]
         if words:
             for item in items:
                 from . import additions,pdf_reading
                 from .rich_text import searchable_text
-                row=db.execute('SELECT text,pdf_reads,vision_text,note,additions FROM items WHERE id=?',(item['id'],)).fetchone()
-                content=searchable_text(row['text'])+'\n'+pdf_reading.index_text(row['pdf_reads'])+'\n'+row['vision_text']+'\n'+row['note']+'\n'+additions.index_text(additions.records(row['additions']))
                 if aliases:
-                    content=item['summary']+'\n'+content
-                folded=content.casefold()
-                matched_aliases=[term for term in aliases if term in folded]
-                if matched_aliases:
+                    fields=','.join(FIELDS)
+                    row=db.execute('SELECT '+fields+' FROM items WHERE id=?',(item['id'],)).fetchone()
+                    content=document_text(*row)
+                    matched_aliases=[term for term in aliases if term in content]
+                    if any(term in item['summary'] for term in matched_aliases):
+                        content=item['summary']
+                else:
+                    matched_aliases=[]
+                    row=db.execute('SELECT text,pdf_reads,vision_text,note,additions FROM items WHERE id=?',(item['id'],)).fetchone()
+                    content=searchable_text(row['text'])+'\n'+pdf_reading.index_text(row['pdf_reads'])+'\n'+row['vision_text']+'\n'+row['note']+'\n'+additions.index_text(additions.records(row['additions']))
+                if aliases:
                     item['matched_aliases']=matched_aliases
-                excerpt_terms=matched_aliases or words
-                if any(word in folded for word in excerpt_terms):
-                    # Locate case-insensitively while preserving the original wording.
-                    hits=[folded.find(word) for word in excerpt_terms if word in folded];start=max(0,min(hits)-65)
-                    item['search_snippet']=('…' if start else '')+content[start:start+240]+('…' if len(content)>start+240 else '')
+                    item['source_matches']=related_sources(db,item['id'],matched_aliases)
+                excerpt=snippet(content,matched_aliases or words)
+                if excerpt:item['search_snippet']=excerpt
 
-    if words:
+    if words and not aliases:
         hits=archive.retrieve(q,100)
         for item in items:item['source_matches']=[{'text':hit['text'][:240],'origin':hit['origin']} for hit in hits if hit['item_id']==item['id'] and hit.get('origin')][:3]
     for item in items:
@@ -142,10 +183,10 @@ def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',
             item['original_file_action']='open'
     return {'items':items,'total':total,'offset':offset,'limit':limit}
 
-def rank_values(title,tags,filename,summary,batches,q):
+def rank_values(title,tags,filename,summary,batches,q,related):
     import json
     from . import additions
-    return rank({'title':title,'tags':json.loads(tags),'filename':filename,'summary':additions.combined_summary(summary,additions.records(batches))},list(dict.fromkeys(q.casefold().split())))
+    return rank({'title':title,'tags':json.loads(tags),'filename':filename,'summary':additions.combined_summary(summary,additions.records(batches))},list(dict.fromkeys(q.casefold().split())),related)
 
 def dashboard(archive,ids,active_ids=()):
     import re

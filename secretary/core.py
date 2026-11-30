@@ -223,7 +223,7 @@ class Archive:
         from .library import document,rank_values
         from .local_paths import target
         db.create_function('local_path_target',1,target,deterministic=True)
-        db.create_function('library_document',13,document,deterministic=True);db.create_function('library_rank',6,rank_values,deterministic=True)
+        db.create_function('library_document',13,document,deterministic=True);db.create_function('library_rank',7,rank_values,deterministic=True)
         try:
             with db: yield db
         finally: db.close()
