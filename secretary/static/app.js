@@ -673,6 +673,9 @@ function resetMeaning(){
  $('#library-meaning-status').textContent='';
  $('#library-meaning-hits').replaceChildren();
 }
+function meaningIsCurrent(snapshot,data){
+ return snapshot.generation===data.meaning_generation&&snapshot.items.every(item=>data.meaning_revisions?.[item.id]===item.revision);
+}
 $('#library-meaning-settings').onclick=()=>{
  $('#settings-open').click();
  $('#semantic-enabled').focus();
@@ -688,6 +691,15 @@ $('#library-meaning-search').onclick=async()=>{
   if(revision!==meaningRevision)return;
   const items=data.items.filter(item=>!globalThis.StellarArchiveActions?.isDeleted(item.id));
   meaningSnapshot={generation:data.meaning_generation,items:items.map(({id,revision})=>({id,revision}))};
+  if(items.length){
+   const params=new URLSearchParams({...filters,limit:1});
+   for(const item of items)params.append('meaning_id',item.id);
+   const current=await api('/api/library?'+params);
+   if(revision!==meaningRevision)return;
+   if(current.total>5||!meaningIsCurrent(meaningSnapshot,current)){
+    resetMeaning();$('#library-meaning').hidden=current.total>5;return;
+   }
+  }
   status.textContent=[items.length?t('语义相关资料'):data.notice?'':t('未找到达到相似度阈值的资料。'),data.notice?StellarI18n.message(data.notice):''].filter(Boolean).join(' · ');
   $('#library-meaning-settings').hidden=!data.notice;
   for(const item of items){
@@ -721,7 +733,7 @@ async function renderLibrary(){
  if(librarySearchComposing||filters.q!==$('#search').value.trim()||revision!==libraryRequestRevision||key!==libraryQueryKey||offset!==libraryOffset)return;
  if(data.total&&offset>=data.total){libraryOffset=Math.floor((data.total-1)/100)*100;return renderLibrary()}
  const items=data.items.filter(item=>!globalThis.StellarArchiveActions?.isDeleted(item.id));libraryResults=items;
- if(snapshot&&snapshot===meaningSnapshot&&(snapshot.generation!==data.meaning_generation||snapshot.items.some(item=>data.meaning_revisions?.[item.id]!==item.revision)))resetMeaning();
+ if(snapshot&&snapshot===meaningSnapshot&&!meaningIsCurrent(snapshot,data))resetMeaning();
  if(filters.q&&data.total<=5)$('#library-meaning').hidden=false;
  else if(!$('#library-meaning').hidden)resetMeaning();
  librarySearchHistory?.accept(filters.q,items);

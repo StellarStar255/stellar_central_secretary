@@ -60,6 +60,22 @@ with tempfile.TemporaryDirectory() as root:
    page.locator('#kind-filter').select_option('')
    page.locator('#library-meaning-search').click()
    expect(page.locator('#library-meaning-hits')).to_contain_text('Improve battery life')
+   # A refresh can finish while a response with the old passage is still in flight.
+   held.clear()
+   page.route('**/api/library/meaning?*',lambda route:held.append(route),times=1)
+   with page.expect_request(lambda req:'/api/library/meaning?' in req.url):
+    page.locator('#library-meaning-search').click()
+   route,=held
+   response=route.fetch()
+   service.archive.update(item,text='Intermediate battery revision.')
+   page.evaluate('refresh()')
+   route.fulfill(response=response)
+   expect(page.locator('#library-meaning-search')).to_be_enabled()
+   expect(page.locator('#library-meaning-hits')).to_be_empty()
+   service.semantic.wake.set()
+   page.wait_for_function("async()=>{const s=await (await fetch('/api/semantic')).json();return s.indexed===s.total&&s.indexed>0}")
+   page.locator('#library-meaning-search').click()
+   expect(page.locator('#library-meaning-hits')).to_contain_text('Intermediate battery revision.')
    # Keep the query unchanged while another window edits the visible evidence.
    service.archive.update(item,text='Updated battery guide for long journeys.')
    page.evaluate('refresh()')

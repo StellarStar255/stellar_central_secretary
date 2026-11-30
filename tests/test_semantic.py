@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import sqlite3
 import time
 import threading
@@ -222,6 +223,13 @@ class SemanticTest(unittest.TestCase):
         for vector in ([],[0.,0.],[float('nan')],[float('inf')],[True],['1'],[10**400]):
             with self.assertRaises(ValueError):semantic.unit(vector)
         self.assertEqual(semantic.unit([3.,4.]),[.6,.8])
+
+    def test_extreme_finite_vectors_have_unit_length(self):
+        for magnitude in (5e-324,1.7e308):
+            with self.subTest(magnitude=magnitude):
+                vector=semantic.unit([magnitude,-magnitude])
+                self.assertAlmostEqual(math.hypot(*vector),1)
+                self.assertEqual(vector[0],-vector[1])
 
     def test_restore_enabled_backup_restarts_indexing(self):
         with tempfile.TemporaryDirectory() as root, patch('secretary.semantic.embed',side_effect=vectors):

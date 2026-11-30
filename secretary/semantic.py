@@ -112,9 +112,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def unit(vector):
     if not isinstance(vector,list) or not 1<=len(vector)<=8192 or any(type(v) not in (int,float) or not -sys.float_info.max<=v<=sys.float_info.max for v in vector):raise ValueError('嵌入模型返回了无效向量')
-    norm=math.hypot(*vector)
-    if not math.isfinite(norm) or norm==0:raise ValueError('嵌入模型返回了无效向量')
-    return [v/norm for v in vector]
+    scale=max(map(abs,vector))
+    if not scale:raise ValueError('嵌入模型返回了无效向量')
+    scaled=[v/scale for v in vector]
+    norm=math.hypot(*scaled)
+    return [v/norm for v in scaled]
 
 
 class _ContextLimit(RuntimeError):
