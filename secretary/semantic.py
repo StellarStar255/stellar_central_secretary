@@ -208,6 +208,7 @@ class SemanticIndex:
     def status(self):
         value=config(self.archive);sig=signature(value)
         with self.archive.db() as db:
+            db.execute('BEGIN')
             total=db.execute(PASSAGES+"SELECT count(*) FROM semantic_passages c JOIN items i ON i.id=c.item_id WHERE i.trashed_at=''").fetchone()[0]
             pending=db.execute("SELECT count(*) FROM semantic_pending p JOIN items i ON i.id=p.item_id WHERE i.trashed_at=''").fetchone()[0]
             indexed=db.execute(PASSAGES+"SELECT count(*) FROM semantic_vectors v JOIN semantic_passages c ON c.id=v.chunk_id JOIN items i ON i.id=c.item_id WHERE v.signature=? AND i.trashed_at=''",(sig,)).fetchone()[0]
@@ -232,7 +233,10 @@ class SemanticIndex:
             rows=[dict(row) for row in db.execute(PASSAGES+"""SELECT c.*,i.title FROM semantic_passages c JOIN items i ON i.id=c.item_id
                 LEFT JOIN semantic_vectors v ON v.chunk_id=c.id AND v.signature=?
                 WHERE i.trashed_at='' AND v.chunk_id IS NULL ORDER BY c.id LIMIT 16""",(sig,))]
-        if not rows:return 0
+        if not rows:
+            # A full batch of empty summaries can leave more records queued.
+            if len(pending)==16:self.wake.set()
+            return 0
         vectors=embed(value,[text(row) for row in rows],timeout=30)
         if self.stop.is_set():return 0
         written=0

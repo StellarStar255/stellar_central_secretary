@@ -122,6 +122,24 @@ class SemanticTest(unittest.TestCase):
         with reopened.db() as db:
             self.assertIsNotNone(db.execute('SELECT 1 FROM semantic_pending WHERE item_id=?',(ident,)).fetchone())
 
+    def test_worker_drains_empty_summary_batches_before_later_searchable_summary(self):
+        ids=[self.archive.add(f'Memo {n}',f'ordinary passage {n}')[0] for n in range(65)]
+        with patch('secretary.semantic.embed',side_effect=vectors):
+            while self.index.build_batch():pass
+            for ident in ids[:-1]:self.archive.update(ident,summary='')
+            self.archive.update(ids[-1],summary='battery life')
+            self.assertEqual(self.index.status()['pending'],65)
+            self.index.thread=threading.Thread(target=self.index._worker)
+            self.index.thread.start()
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline:
+                status=self.index.status()
+                if not status['pending'] and status['indexed']==66:break
+                time.sleep(.02)
+            self.assertEqual((status['pending'],status['indexed'],status['total']),(0,66,66))
+            from secretary.library import meaning
+            self.assertEqual(meaning(self.index,'省电')['items'][0]['id'],ids[-1])
+
     def test_previous_model_failure_after_disable_does_not_override_status(self):
         self.archive.add('Manual','battery life')
         entered=threading.Event()

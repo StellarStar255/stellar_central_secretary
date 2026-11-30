@@ -38,8 +38,37 @@ with tempfile.TemporaryDirectory() as root:
    page.locator('#settings-open').click();expect(page.locator('#semantic-progress')).to_contain_text('已保留索引')
    page.locator('#semantic-url').fill(f'http://127.0.0.1:{embeddings.server_port}')
    page.locator('#semantic-test').click();expect(page.locator('#semantic-test-result')).to_contain_text('向量维度：3')
+   # Delay the old settings poll until after the new configuration is saved.
+   old_status=[]
+   page.route('**/api/semantic',lambda route:old_status.append(route),times=1)
+   with page.expect_request(lambda req:req.url.endswith('/api/semantic')):
+    page.evaluate('()=>{window.delayedSemanticPoll=StellarSemantic.refresh()}')
+   for _ in range(100):
+    if old_status:break
+    page.wait_for_timeout(10)
+   poll_route,=old_status
+   poll_response=poll_route.fetch()
    page.locator('#semantic-enabled').check();page.locator('#semantic-save').click()
+   expect(page.locator('#semantic-progress')).to_contain_text('已建立语义索引')
+   poll_route.fulfill(response=poll_response)
+   page.evaluate('window.delayedSemanticPoll')
+   expect(page.locator('#semantic-enabled')).to_be_checked(timeout=500)
    expect(page.locator('#semantic-progress')).to_contain_text('1 / 1',timeout=15000)
+   page.locator('#semantic-settings details summary').click()
+   page.locator('#semantic-score').fill('0.50')
+   held_save=[]
+   page.route('**/api/semantic/settings',lambda route:held_save.append(route),times=1)
+   with page.expect_request(lambda req:req.url.endswith('/api/semantic/settings')):
+    page.locator('#semantic-save').click()
+   save_route,=held_save
+   saved=save_route.fetch()
+   page.locator('#semantic-score').fill('0.55')
+   save_route.fulfill(response=saved)
+   expect(page.locator('#semantic-save')).to_be_enabled()
+   expect(page.locator('#semantic-score')).to_have_value('0.55',timeout=500)
+   page.locator('#semantic-save').click()
+   expect(page.locator('#semantic-save')).to_be_enabled()
+   assert service.semantic.status()['config']['min_score']==0.55
    page.locator('#semantic-settings').scroll_into_view_if_needed();page.screenshot(path='/tmp/secretary-semantic-settings.png')
    page.locator('#settings-dialog .dialog-head button').click()
    page.locator('#library-open').click();page.locator('#search').fill('如何省电')
