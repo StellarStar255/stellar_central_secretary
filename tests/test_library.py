@@ -13,6 +13,22 @@ class LibraryTests(unittest.TestCase):
   self.assertEqual([item['id'] for item in result['items']],[title,body])
   self.assertIn('robot camera',result['items'][1]['search_snippet'])
   self.assertLess(len(result['items'][1]['search_snippet']),245)
+ def test_payment_alias_fallback_requires_context_and_respects_exact_hits(self):
+  guide,_=self.archive.add('捷停车操作流程','月卡办理说明')
+  self.archive.update(guide,summary='可在我的月卡中续费')
+  self.archive.add('手机月卡','手机账单需及时续费')
+  self.archive.add('停车位置','地库入口在东侧')
+  for keywords in ('缴费 停车','停车 缴费'):
+   result=query(self.archive,q=keywords)
+   self.assertEqual([item['id'] for item in result['items']],[guide])
+   self.assertIn('我的月卡中续费',result['items'][0]['search_snippet'])
+   self.assertIn('续费',result['items'][0]['matched_aliases'])
+  self.assertEqual(query(self.archive,q='缴费')['total'],0)
+  literal,_=self.archive.add('停车缴费','停车场收费说明')
+  self.assertEqual([item['id'] for item in query(self.archive,q='停车 缴费')['items']],[literal])
+  self.assertEqual(query(self.archive,q='停车 缴费',offset=1)['items'],[])
+  self.archive.update(guide,state='ready')
+  self.assertEqual(query(self.archive,q='缴费 捷停车',state='ready')['items'][0]['id'],guide)
  def test_viewed_order_does_not_change_content_revision(self):
   first,_=self.archive.add('One','First unique material');second,_=self.archive.add('Two','Second unique material')
   revision=self.archive.get(first)['updated'];self.archive.mark_viewed(first)

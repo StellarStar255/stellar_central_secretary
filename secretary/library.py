@@ -53,6 +53,24 @@ def snippet(content,q):
     words=q.casefold().split();hits=[content.find(word) for word in words if word in content];start=max(0,min(hits,default=0)-65)
     return ('…' if start else '')+content[start:start+240]+('…' if len(content)>start+240 else '')
 
+# Broader payment terms are useful when a second keyword supplies context.
+PAYMENT_ALIASES={
+    '缴费': ('交费','续费','付款'),
+    '交费': ('缴费','续费','付款'),
+}
+
+def indexed_conditions(groups):
+    clauses=[]
+    params=[]
+    phrases=['"'+group[0].replace('"','""')+'"' for group in groups if len(group)==1 and len(group[0])>=3]
+    if phrases:
+        clauses.append('library_search MATCH ?')
+        params.append(' AND '.join(phrases))
+    for group in groups:
+        clauses.append('('+' OR '.join('instr(content,?)>0' for term in group)+')')
+        params.extend(group)
+    return ' AND rowid IN (SELECT rowid FROM library_search WHERE '+' AND '.join(clauses)+')',params
+
 def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',offset=0,limit=100,active_ids=()):
     if not isinstance(q,str) or len(q)>1000 or str(favorite) not in ('','0','1') or state not in STATES or sort not in SORTS or str(days) not in ('','0','7','30','90'):raise ValueError('无效的知识库筛选选项')
     try:offset=int(offset);limit=int(limit)
@@ -69,22 +87,30 @@ def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',
     if state=='active':where.append('('+active_sql+" OR state IN ('processing','queued_capture','opening_browser','waiting_login','confirming_login','reading','waiting_browser_close'))");params.extend(active)
     elif state=='pending':where.append("state IN ('pending','saved') AND NOT ("+active_sql+')');params.extend(active)
     elif state:where.append('state=?');params.append(state)
-    long=[word for word in words if len(word)>=3]
-    if words:
-        clauses=[]
-        if long:clauses.append('library_search MATCH ?');params.append(' AND '.join('"'+word.replace('"','""')+'"' for word in long))
-        clauses.extend('instr(content,?)>0' for _ in words);params.extend(words)
-        where.append('rowid IN (SELECT rowid FROM library_search WHERE '+' AND '.join(clauses)+')')
-    sql=' FROM items WHERE '+' AND '.join(where)
+    filtered_sql=' FROM items WHERE '+' AND '.join(where)
+    sql=filtered_sql
+    groups=[(word,) for word in words]
+    if groups:
+        condition,search_params=indexed_conditions(groups)
+        sql+=condition
+    else:
+        search_params=[]
     order='created DESC'
     if sort in ('updated','viewed'):order=('updated' if sort=='updated' else 'last_viewed')+' DESC,created DESC'
     elif q.strip() and sort in ('','relevance'):order='library_rank(title,tags,filename,summary,additions,?) DESC,created DESC'
     elif not q.strip() and sort in ('','created'):order='pinned DESC,created DESC'
     with archive.lock,archive.db() as db:
         sync(db)
-        total=db.execute('SELECT count(*)'+sql,params).fetchone()[0]
+        total=db.execute('SELECT count(*)'+sql,params+search_params).fetchone()[0]
+        aliases=()
+        if total==0 and len(words)>1 and any(word in PAYMENT_ALIASES for word in words):
+            groups=[(word,*PAYMENT_ALIASES.get(word,())) for word in words]
+            condition,search_params=indexed_conditions(groups)
+            sql=filtered_sql+condition
+            total=db.execute('SELECT count(*)'+sql,params+search_params).fetchone()[0]
+            aliases=tuple(term for group in groups for term in group[1:])
         rank_params=[q] if order.startswith('library_rank') else []
-        rows=db.execute('SELECT '+COLUMNS+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+rank_params+[limit,offset]).fetchall()
+        rows=db.execute('SELECT '+COLUMNS+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+search_params+rank_params+[limit,offset]).fetchall()
         items=[decode(row) for row in rows]
         if words:
             for item in items:
@@ -92,9 +118,16 @@ def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',
                 from .rich_text import searchable_text
                 row=db.execute('SELECT text,pdf_reads,vision_text,note,additions FROM items WHERE id=?',(item['id'],)).fetchone()
                 content=searchable_text(row['text'])+'\n'+pdf_reading.index_text(row['pdf_reads'])+'\n'+row['vision_text']+'\n'+row['note']+'\n'+additions.index_text(additions.records(row['additions']))
-                if any(word in content.casefold() for word in words):
+                if aliases:
+                    content=item['summary']+'\n'+content
+                folded=content.casefold()
+                matched_aliases=[term for term in aliases if term in folded]
+                if matched_aliases:
+                    item['matched_aliases']=matched_aliases
+                excerpt_terms=matched_aliases or words
+                if any(word in folded for word in excerpt_terms):
                     # Locate case-insensitively while preserving the original wording.
-                    hits=[content.casefold().find(word) for word in words if word in content.casefold()];start=max(0,min(hits)-65)
+                    hits=[folded.find(word) for word in excerpt_terms if word in folded];start=max(0,min(hits)-65)
                     item['search_snippet']=('…' if start else '')+content[start:start+240]+('…' if len(content)>start+240 else '')
 
     if words:
