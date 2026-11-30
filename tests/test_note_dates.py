@@ -14,6 +14,15 @@ class NoteDatesTests(unittest.TestCase):
         self.assertIn('2027年1月1日',resolve('明天上午去复查','2026-12-31T23:59:00+08:00'))
         self.assertIn('2026年11月14日',resolve('周六上午去复查','2026-11-14T00:01:00+08:00'))
 
+    def test_month_day_in_archived_dinner(self):
+        base='2026-11-30T12:00:00+08:00'
+        text='归档：\n12月19日周末和千羽聚餐'
+        self.assertEqual(resolve(text,base).split('\n',2)[-1],'归档：\n2026年12月19日（周六）和千羽聚餐')
+        self.assertIn('2027年1月2日（周六）',resolve('1月2日聚餐',base))
+        self.assertIn('2028年2月29日（周二）聚餐',resolve('2月29日（周二）聚餐',base))
+        for text in ['12月19日（周五）聚餐','12月18日周末聚餐','2月30日聚餐','去年12月19日聚餐','12月19日聚餐了']:
+            with self.subTest(text=text):self.assertEqual(resolve(text,base),'')
+
     def test_ambiguous_recurring_and_explicit_dates_are_preserved(self):
         for text in ['每周六上午去复查','每个星期六上午去复查','上周六上午去复查','比如周六上午去复查','周六上午去复查？','2026年11月14日周六上午复查','周六的含义','“周六上午复查”']:
             with self.subTest(text=text):self.assertEqual(resolve(text,'2026-11-13T16:20:00+08:00'),'')

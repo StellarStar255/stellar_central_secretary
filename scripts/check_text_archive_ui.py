@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as root:
     page.locator('#input-mode').select_option('note');page.locator('#message-input').fill('为什么命令需要引号？');page.locator('#send-button').click()
     expect(page.locator('#messages .archive-card')).to_have_count(5);assert ask.call_count==1
     for index,mode in enumerate(['auto','library','ask'],6):
-     text='建档：\n周六上午11:00带测试对象去复查 '+mode
+     text=('归档：\n12月19日和测试对象聚餐' if mode=='auto' else '建档：\n周六上午11:00带测试对象去复查 '+mode)
      page.locator('#input-mode').select_option(mode);page.locator('#message-input').fill(text);page.locator('#send-button').click()
      expect(page.locator('#messages .archive-card')).to_have_count(index)
      assert ask.call_count==1,'An explicit save must not call the answering model'
