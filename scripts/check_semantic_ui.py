@@ -8,7 +8,7 @@ from secretary.server import Service,handler
 from secretary.local_http import LocalHTTPServer
 from playwright.sync_api import sync_playwright,expect
 
-requests=[];fail=False;answers=[]
+requests=[];fail=False;malformed=False;answers=[]
 class Embeddings(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def do_POST(self):
@@ -17,6 +17,7 @@ class Embeddings(BaseHTTPRequestHandler):
    self.send_response(503);self.end_headers();return
   assert self.path=='/api/embed' and body['truncate'] is False
   vectors=[[1.,0.,0.] if any(word in text for word in ('battery','省电','节能')) else [0.,1.,0.] for text in body['input']]
+  if malformed:vectors=[[10**400] for _ in body['input']]
   encoded=json.dumps({'embeddings':vectors}).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(encoded)));self.end_headers();self.wfile.write(encoded)
 
 def model(prompt,backend,**kwargs):
@@ -66,6 +67,11 @@ with tempfile.TemporaryDirectory() as root:
    service.semantic.wake.set()
    page.wait_for_function("async()=>{const s=await (await fetch('/api/semantic')).json();return s.indexed===s.total&&s.indexed>0}")
    page.locator('#library-meaning-search').click()
+   expect(page.locator('#library-meaning-hits')).to_contain_text('Updated battery guide')
+   malformed=True;page.locator('#library-meaning-search').click()
+   expect(page.locator('#library-meaning-settings')).to_be_visible()
+   expect(page.locator('#library-meaning-hits')).to_be_empty()
+   malformed=False;page.locator('#library-meaning-search').click()
    expect(page.locator('#library-meaning-hits')).to_contain_text('Updated battery guide')
    fail=True;page.locator('#library-meaning-search').click()
    expect(page.locator('#library-meaning-settings')).to_be_visible()

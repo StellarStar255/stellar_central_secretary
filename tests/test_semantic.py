@@ -1,6 +1,7 @@
 import io
 import json
 import sqlite3
+import time
 import threading
 import tempfile
 import unittest
@@ -218,9 +219,28 @@ class SemanticTest(unittest.TestCase):
         for url in ('https://example.com','http://192.168.1.1','http://127.0.0.1@evil.test','http://localhost/path','http://localhost:0','file:///tmp/a'):
             with self.assertRaises(ValueError):semantic.normalize(dict(semantic.DEFAULT,base_url=url))
         self.assertEqual(semantic.normalize(dict(semantic.DEFAULT,base_url='http://localhost:11434'))['base_url'],'http://127.0.0.1:11434')
-        for vector in ([],[0.,0.],[float('nan')],[float('inf')],[True],['1']):
+        for vector in ([],[0.,0.],[float('nan')],[float('inf')],[True],['1'],[10**400]):
             with self.assertRaises(ValueError):semantic.unit(vector)
         self.assertEqual(semantic.unit([3.,4.]),[.6,.8])
+
+    def test_restore_enabled_backup_restarts_indexing(self):
+        with tempfile.TemporaryDirectory() as root, patch('secretary.semantic.embed',side_effect=vectors):
+            service=Service(root)
+            try:
+                ident,_=service.archive.add('Guide','battery life')
+                with patch.object(service.semantic,'start'):
+                    service.semantic.save(dict(semantic.DEFAULT,enabled=True))
+                    backup=service.backups.create()
+                    service.semantic.save(semantic.DEFAULT)
+                self.assertIsNone(service.semantic.thread)
+                service.backups.restore(backup['id'])
+                self.assertIsNotNone(service.semantic.thread)
+                deadline=time.monotonic()+5
+                while not service.semantic.status()['indexed'] and time.monotonic()<deadline:
+                    time.sleep(.02)
+                self.assertEqual(service.semantic.search(['如何省电'])[0]['item_id'],ident)
+            finally:
+                service.close()
 
     def test_embedding_protocol_validates_response_and_disables_truncation(self):
         with patch('secretary.semantic.urllib.request.build_opener') as builder:

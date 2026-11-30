@@ -2,7 +2,7 @@ import io,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from test_large_pdf_preview import fixture
-from secretary import bundles,pdf_reading,pdf_preview,local_ocr
+from secretary import attachment_recovery,bundles,pdf_reading,pdf_preview,local_ocr
 from secretary.server import Service,service_pdf_material
 
 class PdfSelectionTest(unittest.TestCase):
@@ -21,6 +21,11 @@ class PdfSelectionTest(unittest.TestCase):
     self.assertEqual(original,(service.archive.root/'files'/item_id).read_bytes())
     with self.assertRaises(ValueError):pdf_reading.read(service.archive,item_id,None,key,{'start':0,'end':1})
     with self.assertRaises(ValueError):pdf_reading.read(service.archive,item_id,None,key,{'start':1,'end':11})
+    deleted=service.delete_attachment(item_id,None,key,{'confirmed':True,'expected_updated':service.archive.get(item_id)['updated']})
+    self.assertFalse(service.archive.retrieve('PAGETOKEN9'))
+    self.assertFalse(service.archive.list(q='PAGETOKEN9'))
+    attachment_recovery.restore(service.archive,item_id,deleted['recovery_id'])
+    self.assertEqual(service.archive.retrieve('PAGETOKEN9')[0]['origin']['page'],9)
    finally:service.close()
  @unittest.skipUnless(sys.platform in ('darwin','win32') or __import__('shutil').which('tesseract'),'Installed native OCR engine')
  def test_actual_scanned_page_ocr(self):

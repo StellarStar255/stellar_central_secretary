@@ -133,10 +133,11 @@ class Service:
         self.desktop = {'enabled':False, 'menu_bar':False, 'dock':False}
         self.interface_request={}
         self.video_request={};self.video_probes={}
-        self.uploads=uploads.Uploads(self.archive.root);self.backups=local_backups.Backups(self.archive)
+        self.uploads=uploads.Uploads(self.archive.root)
         self.desktop_peer=None;self.desktop_heartbeat_at=0;self.pdf_jobs=pdf_jobs.PdfJobs(self);self.storage=storage.Storage(self)
         from .semantic import SemanticIndex
         self.semantic=SemanticIndex(self.archive)
+        self.backups=local_backups.Backups(self.archive,on_restored=self.semantic.library_restored)
         from .question_jobs import QuestionJobs
         self.question_jobs=QuestionJobs(self)
         from .mobile import Mobile
@@ -830,8 +831,7 @@ class Service:
         try:
             result=attachment_editor.save_file(self.archive,item_id,batch_id or '',key or '')
             if result['changed']:
-                current=self.archive.get(item_id);reads=current['pdf_reads'];reads.pop(pdf_reading.key(batch_id or '',key or ''),None);self.archive.update(item_id,pdf_reads=reads)
-                with self.summary_jobs.lock:self.summary_jobs.jobs.pop(item_id,None)
+                    with self.summary_jobs.lock:self.summary_jobs.jobs.pop(item_id,None)
             return result
         finally:
             with self.lock:self.busy.discard(item_id);self.summary_futures.pop(item_id,None);self.trash_cancellations.discard(item_id)
@@ -842,7 +842,6 @@ class Service:
             self.busy.add(item_id)
         try:
             result=attachment_delete.remove(self.archive,item_id,batch_id or '',key or '',body)
-            current=self.archive.get(item_id);reads=current['pdf_reads'];reads.pop(pdf_reading.key(batch_id or '',key or ''),None);self.archive.update(item_id,pdf_reads=reads)
             with self.summary_jobs.lock:self.summary_jobs.jobs.pop(item_id,None)
             return result
         finally:

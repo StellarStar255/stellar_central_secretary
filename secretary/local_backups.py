@@ -7,7 +7,8 @@ import sys
 from . import backup_identity, backup_index, backup_workspace, paths, restore_transaction
 
 class Backups:
-    def __init__(self,archive):
+    def __init__(self,archive,*,on_restored=None):
+        self.on_restored=on_restored
         self.archive=archive;self.default=archive.root/'local-backups';self.default.mkdir(exist_ok=True)
         self.lock=threading.RLock();self.stop=threading.Event();self.config_path=archive.root/'backup-settings.json';self.state_path=archive.root/'backup-status.json'
         try:self.config=json.loads(self.config_path.read_text())
@@ -378,4 +379,5 @@ class Backups:
                 try:self._finish_restore_retention()
                 except (ValueError,OSError):
                     logging.getLogger(__name__).warning('Post-restore backup cleanup deferred',exc_info=True)
+            if self.on_restored:self.on_restored()
             return {'ok':True,'restored':key}

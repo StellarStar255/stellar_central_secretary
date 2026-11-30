@@ -111,7 +111,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def unit(vector):
-    if not isinstance(vector,list) or not 1<=len(vector)<=8192 or any(type(v) not in (int,float) or not math.isfinite(v) for v in vector):raise ValueError('嵌入模型返回了无效向量')
+    if not isinstance(vector,list) or not 1<=len(vector)<=8192 or any(type(v) not in (int,float) or not -sys.float_info.max<=v<=sys.float_info.max for v in vector):raise ValueError('嵌入模型返回了无效向量')
     norm=math.hypot(*vector)
     if not math.isfinite(norm) or norm==0:raise ValueError('嵌入模型返回了无效向量')
     return [v/norm for v in vector]
@@ -182,6 +182,12 @@ class SemanticIndex:
             if config(self.archive)['enabled'] and self.thread is None and not self.stop.is_set():
                 self.thread=threading.Thread(target=self._worker,name='semantic-index',daemon=True);self.thread.start()
         self.wake.set()
+
+    def library_restored(self):
+        with self.lock:
+            self.generation+=1
+            self.error=''
+        self.start()
 
     def close(self):
         self.stop.set();self.wake.set()

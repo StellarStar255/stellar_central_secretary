@@ -2,7 +2,7 @@
 import io,json,re,sqlite3,zipfile,tempfile,shutil
 from datetime import datetime,timezone
 from pathlib import Path
-from . import additions,bundles
+from . import additions,bundles,pdf_reading
 from .attachment_editor import atomic,digest,directory
 
 STALE='附件已删除，以下为删除前摘要；请重新整理后再使用。'
@@ -65,7 +65,9 @@ def remove(archive,item_id,batch_id,key,body):
         backup_name=Path(file['name'].replace('\\','/')).name
         if not backup_name or backup_name in ('.','..'):raise ValueError('附件文件名无效')
         atomic(recovery/backup_name,content)
-        atomic(recovery/'state/metadata.json',json.dumps({'kind':'attachment-deletion','item_id':item_id,'batch_id':batch_id,'attachment':file,'pdf_read':item.get('pdf_reads',{}).get((batch_id or 'original')+':'+(key or 'original')),'summary':batch['summary'] if batch else item['base_summary']},ensure_ascii=False).encode())
+        reads=item['pdf_reads']
+        selected_read=reads.pop(pdf_reading.key(batch_id,key),None)
+        atomic(recovery/'state/metadata.json',json.dumps({'kind':'attachment-deletion','item_id':item_id,'batch_id':batch_id,'attachment':file,'pdf_read':selected_read,'summary':batch['summary'] if batch else item['base_summary']},ensure_ascii=False).encode())
         container=recovery/'state'/'container';atomic(container,original)
         now=datetime.now(timezone.utc).isoformat();replaced=False
         try:
@@ -83,10 +85,12 @@ def remove(archive,item_id,batch_id,key,body):
                     summary=stale(item['base_summary'])
                     new_digest=digest(updated) if updated is not None else digest(('removed-original:'+item_id).encode())
                     db.execute('UPDATE items SET filename=?,digest=?,text=?,summary=?,vision_text=?,state=?,error=?,updated=? WHERE id=?',(item['filename'] if key else '',new_digest,text,summary,'','ready' if summary else 'saved',WARNING,now,item_id))
-                archive._index(db,item_id,text)
+                if selected_read is not None:
+                    db.execute('UPDATE items SET pdf_reads=? WHERE id=?',(json.dumps(reads,ensure_ascii=False),item_id))
                 if updated is None:path.unlink()
                 else:atomic(path,updated)
                 replaced=True
+                archive._index(db,item_id,text)
         except BaseException as error:
             if replaced:atomic(path,container)
             if isinstance(error,sqlite3.IntegrityError):raise ValueError('删除后的资料与另一份归档冲突，原附件未删除。') from error
