@@ -102,16 +102,19 @@ def filter_conditions(category,kind,state,days,favorite,active_ids):
     elif state:where.append('state=?');params.append(state)
     return where,params
 
-def meaning(index,q='',category='',kind='',state='',days='',favorite='',active_ids=()):
-    if not isinstance(q,str) or not q.strip() or len(q)>1000:raise ValueError('无效的知识库筛选选项')
+def meaning_revision(updated,last_viewed,sort):
+    return updated+'|'+last_viewed if sort=='viewed' else updated
+
+def meaning(index,q='',category='',kind='',state='',days='',favorite='',active_ids=(),sort=''):
+    if not isinstance(q,str) or not q.strip() or len(q)>1000 or sort not in SORTS:raise ValueError('无效的知识库筛选选项')
     where,params=filter_conditions(category,kind,state,days,favorite,active_ids)
     status=index.status()
     if not status['config']['enabled']:return {'items':[],'notice':'请先在设置中启用本机语义检索。'}
     if not status['indexed']:
         waiting='正在等待本机语义索引，请稍后重试。' if status['total'] or status['pending'] else ''
         return {'items':[],'notice':status['error'] or waiting}
-    hits=index.search([q.strip()],10,library_filter=(' AND '.join(where),params))
-    items=[{'id':h['item_id'],'revision':h['revision'],'title':h['title'],'text':h['text'].strip() or h['title'],'origin':h['origin'],
+    hits=index.search([q.strip()],10,library_filter=(' AND '.join(where),params),sort=sort)
+    items=[{'id':h['item_id'],'revision':meaning_revision(h['revision'],h['last_viewed'],sort),'title':h['title'],'text':h['text'].strip() or h['title'],'origin':h['origin'],
             'source':'summary' if h['position']==-2 else 'passage' if h['text'].strip() else 'title'} for h in hits]
     partial=status['pending'] or status['indexed']<status['total']
     return {'items':items,'notice':status['error'] or ('部分资料仍在建立语义索引。' if partial else '')}
@@ -143,8 +146,9 @@ def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',
         revisions={}
         if meaning_ids:
             placeholders=','.join('?' for _ in meaning_ids)
-            revisions=dict(db.execute('SELECT id,updated FROM items WHERE '+facet_sql+
-                                      ' AND id IN ('+placeholders+')',facet_params+list(meaning_ids)))
+            versions=db.execute('SELECT id,updated,last_viewed FROM items WHERE '+facet_sql+
+                                ' AND id IN ('+placeholders+')',facet_params+list(meaning_ids))
+            revisions={ident:meaning_revision(updated,viewed,sort) for ident,updated,viewed in versions}
         total=db.execute('SELECT count(*)'+sql,params).fetchone()[0]
         rank_params=[q] if order.startswith('library_rank') else []
         rows=db.execute('SELECT '+COLUMNS+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',params+rank_params+[limit,offset]).fetchall()

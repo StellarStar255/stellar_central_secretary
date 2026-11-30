@@ -86,6 +86,32 @@ class SemanticTest(unittest.TestCase):
             self.archive.trash_item(ident,self.archive.get(ident)['updated'])
             self.assertEqual(revisions(favorite=''),{})
 
+    def test_library_sort_applies_before_result_limit_and_after_filters(self):
+        from secretary.library import meaning
+        ids=[]
+        for n in range(14):
+            ident,_=self.archive.add(f'Manual {n}',f'battery guide {n}')
+            self.archive.set_flags(ident,{'favorite':n%2==0})
+            ids.append(ident)
+        with self.archive.db() as db:
+            for n,ident in enumerate(ids):
+                dates=[f'2026-11-{day:02}T12:00:00+00:00' for day in (n+1,14-n,(n+6)%14+1)]
+                db.execute('UPDATE items SET created=?,updated=?,last_viewed=? WHERE id=?',(*dates,ident))
+        with patch('secretary.semantic.embed',side_effect=vectors):
+            while self.index.build_batch():pass
+            def results(**filters):
+                return [item['id'] for item in meaning(self.index,'省电',**filters)['items']]
+            self.assertEqual(results(sort='updated'),ids[:10])
+            self.assertEqual(results(sort='created'),ids[::-1][:10])
+            self.assertEqual(results(sort='viewed'),(ids[7::-1]+ids[:7:-1])[:10])
+            self.assertEqual(results(sort='updated',favorite='1'),ids[::2])
+            with self.assertRaises(ValueError):results(sort='invalid')
+            def trash_during_query(config,inputs,**kwargs):
+                self.archive.trash_item(ids[0],self.archive.get(ids[0])['updated'])
+                return vectors(config,inputs,**kwargs)
+            with patch('secretary.semantic.embed',side_effect=trash_during_query):
+                self.assertEqual(results(sort='updated',favorite='1'),ids[2::2])
+
     def test_backfill_existing_summary_and_reject_stale_summary_vector(self):
         from secretary.library import meaning
         ident,_=self.archive.add('Guide','Cold weather')

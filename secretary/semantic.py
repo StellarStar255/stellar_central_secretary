@@ -272,7 +272,7 @@ class SemanticIndex:
             if count:continue
             self.wake.wait(5 if not self.error else 30);self.wake.clear()
 
-    def search(self,queries,limit=8,*,library_filter=None):
+    def search(self,queries,limit=8,*,library_filter=None,sort=''):
         with self.lock:
             value=config(self.archive)
             generation=self.generation
@@ -288,6 +288,7 @@ class SemanticIndex:
                 if generation!=self.generation:return []
             raise
         candidates={}
+        date_field={'created':'created','updated':'revision','viewed':'last_viewed'}.get(sort)
         with self.archive.db() as db:
             clause=" AND c.position!=-2"
             params=[sig]
@@ -295,7 +296,7 @@ class SemanticIndex:
                 conditions,arguments=library_filter
                 clause=' AND i.id IN (SELECT id FROM items WHERE '+conditions+')'
                 params.extend(arguments)
-            for row in db.execute(PASSAGES+"""SELECT c.*,i.title,i.url,i.filename,i.updated AS revision,v.vector,v.dimensions,v.digest FROM semantic_vectors v
+            for row in db.execute(PASSAGES+"""SELECT c.*,i.title,i.url,i.filename,i.updated AS revision,i.created,i.last_viewed,v.vector,v.dimensions,v.digest FROM semantic_vectors v
                 JOIN semantic_passages c ON c.id=v.chunk_id JOIN items i ON i.id=c.item_id
                 WHERE v.signature=? AND i.trashed_at=''"""+clause,params):
                 if digest(row)!=row['digest']:continue
@@ -307,10 +308,15 @@ class SemanticIndex:
                 score=max(scores)
                 if score>=value['min_score']:
                     hit={key:row[key] for key in ('id','item_id','position','text','origin','title','url','filename','revision')}
+                    if library_filter is not None:hit['last_viewed']=row['last_viewed']
                     hit['origin']=json.loads(hit['origin']);hit['semantic_score']=score
                     origin=hit['origin']
                     key=hit['item_id'] if library_filter is not None else (hit['item_id'],origin.get('batch_id'),origin.get('attachment_id'),origin.get('page'))
-                    candidate=(score,hit['id'],hit)
+                    rank=(score,)
+                    if library_filter is not None:
+                        rank=(row[date_field],row['created'],score) if date_field else (score,row['created'])
+                        rank+=(hit['item_id'],bool(hit['text'].strip()),bool(origin.get('page')))
+                    candidate=(rank,hit['id'],hit)
                     if key not in candidates or candidate[:2]>candidates[key][:2]:candidates[key]=candidate
         current=config(self.archive)
         if not current['enabled'] or signature(current)!=sig:return []

@@ -146,6 +146,39 @@ with tempfile.TemporaryDirectory() as root:
    expect(page.locator('#settings-dialog')).not_to_be_visible()
    assert service.semantic.status()['config']['enabled'] is False
    assert len(service.archive.export())==1
+   # Verify the visible order and recheck a completed response after its only favorite is trashed.
+   extra,_=service.archive.add('Second memo','More battery tips')
+   service.archive.set_flags(extra,{'favorite':True})
+   service.archive.mark_viewed(item)
+   service.semantic.save(dict(service.semantic.status()['config'],enabled=True))
+   page.wait_for_function("async()=>{const s=await (await fetch('/api/semantic')).json();return s.indexed===2}")
+   page.locator('#library-open').click();page.locator('#search').fill('如何省电')
+   titles=page.locator('#library-meaning-hits article button:first-child')
+   for sort,expected in [('created',['Second memo','Travel memo']),('viewed',['Travel memo','Second memo'])]:
+    page.locator('#sort-filter').select_option(sort)
+    page.locator('#library-meaning-search').click()
+    expect(titles).to_have_text(expected)
+   service.archive.mark_viewed(extra)
+   page.evaluate('refresh()')
+   expect(titles).to_have_count(0)
+   page.locator('#library-meaning-search').click()
+   expect(titles).to_have_text(['Second memo','Travel memo'])
+   page.locator('#favorite-filter').select_option('1')
+   page.locator('#library-meaning-search').click()
+   expect(titles).to_have_text(['Second memo'])
+   held.clear()
+   page.route('**/api/library/meaning?*',lambda route:held.append(route),times=1)
+   with page.expect_request(lambda req:'/api/library/meaning?' in req.url):
+    page.locator('#library-meaning-search').click()
+   route,=held
+   response=route.fetch()
+   service.trash_item(extra,service.archive.get(extra)['updated'])
+   route.fulfill(response=response)
+   expect(page.locator('#library-meaning-search')).to_be_enabled()
+   expect(titles).to_have_count(0)
+   page.locator('#library-meaning-search').click()
+   expect(page.locator('#library-meaning-search')).to_be_enabled()
+   expect(titles).to_have_count(0)
    assert not errors,errors
    browser.close()
    print('PASS: embedding HTTP contract, connection test, background backfill, semantic-only cross-language retrieval, source citation, service-failure keyword fallback, rebuild, English UI and main-settings save; model/embedding outputs are fixtures')

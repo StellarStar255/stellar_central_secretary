@@ -1470,7 +1470,7 @@ def handler(service):
                     values=urllib.parse.parse_qs(parsed.query)
                     with service.lock:active=set(service.busy)|set(service.captures)
                     generation=service.semantic.generation
-                    try:result=meaning(service.semantic,active_ids=active,**{k:values.get(k,[''])[0] for k in ('q','category','kind','state','days','favorite')})
+                    try:result=meaning(service.semantic,active_ids=active,**{k:values.get(k,[''])[0] for k in ('q','category','kind','state','days','favorite','sort')})
                     except RuntimeError as exc:return self.send(503,{'error':str(exc)})
                     result['meaning_generation']=generation
                     return self.send(200,result)
