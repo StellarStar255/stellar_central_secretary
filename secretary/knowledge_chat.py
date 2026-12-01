@@ -130,8 +130,17 @@ def history(value):
     return result
 
 
+# Strip the grammatical opening from English lookup questions before scoring
+# term overlap. Keep words inside names (e.g. “The Who”) searchable.
+ENGLISH_QUESTION_PREFIX = re.compile(
+    r"^\s*(?:what|where|when|which|who|how)\s+"
+    r"(?:is|are|was|were|do|does|did|has|have|can)\s+"
+    r"(?:(?:the|an?|my|our)\s+)?", re.I)
+
+
 def question_keywords(question):
     from .core import terms
+    question = ENGLISH_QUESTION_PREFIX.sub('', question)
     return set(terms(re.sub(r'请问|需要|什么|怎么|哪个|哪些|是否|可以|如何|为什么|我的|明天|今天|后天|上午|下午|晚上', ' ', question)))
 
 

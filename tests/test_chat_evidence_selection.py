@@ -67,6 +67,13 @@ class EvidenceSelectionTests(unittest.TestCase):
         model.assert_called_once()
         self.assertEqual(result['answer_evidence']['kind'],'no_match')
 
+    def test_literal_english_question_matches_its_subject(self):
+        from secretary.knowledge_chat import keyword_evidence
+        self.archive.add('Noise', 'What is the plan for today?')
+        item, _ = self.archive.add('Synthetic source', 'Synthetic searchable reference material')
+        hits = keyword_evidence(self.archive, 'What is the synthetic reference?', 4)
+        self.assertEqual([hit['item_id'] for hit in hits], [item])
+
     def test_explicit_day_ranks_above_undated_event(self):
         self.archive.add('同学聚餐', '班级聚餐日期待定。')
         current,_ = self.archive.add('班级通知', '这周六跟同窗吃饭。')
