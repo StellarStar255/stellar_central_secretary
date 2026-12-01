@@ -23,6 +23,10 @@ with tempfile.TemporaryDirectory() as temp:
     assert page.locator('#auto-ai').is_checked(),'unsaved settings must survive language switching'
     assert page.locator('#message-input').input_value()=='未发送的中文草稿'
     assert page.locator('#tutorial-open').get_attribute('href')=='/tutorial?lang=en'
+    old_error=': Timeout 15000ms exceeded.\nCall log:\n  - <ws connecting> ws://127.0.0.1:9371/devtools/browser/fixture'
+    controls=page.evaluate("(error)=>captureControls({id:'fixture',state:'needs_content',url:'https://chatgpt.com/c/test',error})",old_error)
+    assert 'Dedicated Chrome took too long' in controls and 'Capture page again' in controls
+    assert 'devtools/browser' not in controls and 'Call log' not in controls
     recovery={'current':'0.1.134','phase':'idle','supported':True,'available':True,
               'recovery':{'kind':'copy','original_install_dir':'D:/Stellar Secretary','has_log':True}}
     page.evaluate('state=>renderUpdate(state)',recovery)

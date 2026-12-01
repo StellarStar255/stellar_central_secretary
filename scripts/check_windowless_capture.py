@@ -78,6 +78,62 @@ with tempfile.TemporaryDirectory() as temp:
             browser = reader.connect_browser(pw, session)
             assert browser.contexts and not browser.contexts[0].pages
 
+        # Deliver an unrelated page event while the worker is requesting its tab.
+        with sync_playwright() as pw:
+            browser = reader.connect_browser(pw, session)
+            cdp = browser.new_browser_cdp_session()
+            send = cdp.send
+            unrelated = 'about:blank#unrelated-user-tab'
+            def interleaved(method, params=None):
+                if method == 'Target.createTarget':
+                    with browser.contexts[0].expect_page() as intervening:
+                        send(method, {'url': unrelated, 'background': True})
+                    assert intervening.value.url == unrelated
+                return send(method, params)
+            with patch.object(browser, 'new_browser_cdp_session', return_value=cdp), patch.object(cdp, 'send', side_effect=interleaved):
+                owned = capture_browser.create_task_page(browser, {}, True)
+            assert owned.url != unrelated, 'Capture took the unrelated tab'
+            owned.close()
+            other = next(p for p in browser.contexts[0].pages if p.url == unrelated)
+            other.close()
+
+        # Exercise a real interrupted navigation, login redirect, and retry with
+        # local responses inside the temporary profile.
+        with sync_playwright() as pw:
+            browser = reader.connect_browser(pw, session)
+            page = capture_browser.create_task_page(browser, {}, True)
+            target = 'https://chatgpt.com/c/regression-fixture'
+            login = 'https://auth.openai.com/log-in'
+            visits = []
+            def fixture(route):
+                if route.request.url == target:
+                    visits.append(target)
+                    if len(visits) == 1:
+                        return route.abort('aborted')
+                    if len(visits) == 2:
+                        return route.fulfill(content_type='text/html', body=f'<script>location.replace("{login}")</script>')
+                    return route.fulfill(content_type='text/html', body=BODY)
+                return route.fulfill(content_type='text/html', body='<main>Fixture sign in</main>')
+            page.route('**/*', fixture)
+            stop = threading.Event()
+            reader.open_conversation(page, target, stop)
+            page.wait_for_url(login, timeout=5000)
+            def confirm_login(login_page):
+                assert login_page.url == login
+                assert login_page.locator('main').inner_text() == 'Fixture sign in'
+                reader.open_conversation(login_page, target, stop)
+            result = reader.read_from_browser(pw, session, target, lambda *_: None, stop,
+                        capture_page=page, on_login_required=confirm_login, browser=browser, scope='loaded')
+            assert len(visits) == 3 and result['message_count'] == 2
+            page.evaluate("history.replaceState(null, '', '/c/different')")
+            try:
+                reader.collect_messages(page, stop, scope='loaded', target=target)
+            except RuntimeError as error:
+                assert '已离开目标会话' in str(error)
+            else:
+                raise AssertionError('Captured content from a different conversation')
+            page.close()
+
         reader.save_session(profile, dict(session, confirmed=True))
         target = f'http://127.0.0.1:{server.server_port}/conversation'
         # Only replace the production ChatGPT URL allowlist for this local fixture.

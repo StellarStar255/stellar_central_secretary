@@ -110,7 +110,7 @@ class ManualLoginTest(unittest.TestCase):
         def message(i):return {'id':str(i),'role':'user' if i%2 else 'assistant','text':f'第{i}条消息，这段正文需要完整保存。'}
         page=Mock();position={'step':0}
         def evaluate(script):
-            if script==browser_reader.MESSAGES_SCRIPT:
+            if script==browser_reader.SNAPSHOT_SCRIPT:
                 start=min(position['step'],3)*2+1
                 return [message(start),message(start+1)]
             if "'down'" in script:
@@ -127,7 +127,7 @@ class ManualLoginTest(unittest.TestCase):
                   {'id':'q2','role':'user','text':'同一个问题'},
                   {'id':'a2','role':'assistant','text':'第二次回答包含足够长的正文。'}]
         page=Mock()
-        page.evaluate.side_effect=lambda script: messages if script==browser_reader.MESSAGES_SCRIPT else {'bottom':True}
+        page.evaluate.side_effect=lambda script: messages if script==browser_reader.SNAPSHOT_SCRIPT else {'bottom':True}
         captured=browser_reader.collect_messages(page,threading.Event())
         self.assertEqual([m['id'] for m in captured],['q1','a1','q2','a2'])
 

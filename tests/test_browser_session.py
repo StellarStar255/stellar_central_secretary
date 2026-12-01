@@ -12,6 +12,54 @@ class BrowserSessionTest(unittest.TestCase):
   browser_reader.connect_browser(pw,session,timeout=3000)
   pw.chromium.connect_over_cdp.assert_called_with(session['websocket'],timeout=3000,no_defaults=True)
 
+ def test_transient_cdp_timeout_retries_same_browser_and_cleanup_stays_bounded(self):
+  from playwright.sync_api import Error
+  pw=Mock();session={'websocket':'ws://127.0.0.1:9371/devtools/browser/fixture'}
+  connect=pw.chromium.connect_over_cdp
+  timeout=Error(': Timeout 15000ms exceeded.\nCall log:\n - <ws connected>')
+  connected=object()
+  connect.side_effect=[timeout,connected]
+  self.assertIs(browser_reader.connect_browser(pw,session),connected)
+  self.assertEqual([call.kwargs['timeout'] for call in connect.call_args_list],[15000,30000])
+  self.assertTrue(all(call.args==(session['websocket'],) for call in connect.call_args_list))
+  connect.reset_mock();connect.side_effect=timeout
+  with self.assertRaisesRegex(RuntimeError,'专用 Chrome 未及时就绪'):
+   browser_reader.connect_browser(pw,session,timeout=3000)
+  self.assertEqual(connect.call_count,1)
+
+ def test_interrupted_conversation_navigation(self):
+  from playwright.sync_api import Error
+  target='https://chatgpt.com/c/fixture';page=Mock();page.is_closed.return_value=False
+  aborted=Error('net::ERR_ABORTED')
+  for current in (target,'https://auth.openai.com/log-in','about:blank'):
+   page.reset_mock();page.url=current;page.goto.side_effect=[aborted,None]
+   browser_reader.open_conversation(page,target,threading.Event())
+   self.assertEqual(page.goto.call_count,2 if current=='about:blank' else 1)
+   page.goto.assert_called_with(target,wait_until='commit',timeout=45000)
+  page.url='about:blank'
+  page.goto.side_effect=Error('net::ERR_CONNECTION_CLOSED')
+  with self.assertRaisesRegex(RuntimeError,'网络连接断开'):
+   browser_reader.open_conversation(page,target,threading.Event())
+  page.goto.side_effect=aborted
+  with self.assertRaisesRegex(RuntimeError,'会话页面加载被中断'):
+   browser_reader.open_conversation(page,target,threading.Event())
+
+ def test_disconnect_at_target_retries_and_cancellation_stops_navigation(self):
+  from playwright.sync_api import Error
+  target='https://chatgpt.com/c/original'
+  page=Mock(url=target);page.is_closed.return_value=False
+  page.goto.side_effect=[Error('net::ERR_CONNECTION_RESET'),None]
+  browser_reader.open_conversation(page,target,threading.Event())
+  self.assertEqual(page.goto.call_count,2)
+  stop=threading.Event()
+  page.goto.reset_mock();page.goto.side_effect=Error('net::ERR_ABORTED')
+  page.wait_for_timeout.side_effect=lambda _ms:stop.set()
+  with self.assertRaises(browser_reader.CaptureCancelled):
+   browser_reader.open_conversation(page,target,stop)
+  self.assertEqual(page.goto.call_count,1)
+  self.assertFalse(browser_reader.login_url('https://chatgpt.com/c/author-login'))
+  self.assertTrue(browser_reader.login_url('https://chatgpt.com/api/auth/signin'))
+
  def test_recovers_changed_nonce_only_from_exact_owned_profile(self):
   with tempfile.TemporaryDirectory() as root:
    profile=Path(root);old={'endpoint':'http://127.0.0.1:9371','websocket':'ws://127.0.0.1:9371/devtools/browser/old','confirmed':True}

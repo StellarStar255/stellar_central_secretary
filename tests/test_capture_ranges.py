@@ -21,13 +21,22 @@ class CaptureRangesTest(unittest.TestCase):
         with patch.object(reader,'snapshot',side_effect=snapshots) as snapshot:
             result=reader.read_from_browser(Mock(),{},page.url,Mock(),threading.Event(),browser=browser,scope='loaded')
         self.assertTrue(result['partial'])
-        self.assertEqual(snapshot.call_count,2)
+        self.assertEqual(snapshot.call_count,3)
         self.assertIn(reader.PARTIAL_PREFIX,result['text'])
+
+    def test_switched_conversation_is_rejected_in_all_capture_ranges(self):
+        target='https://chatgpt.com/c/original'
+        for scope in ('recent','full','loaded'):
+            with self.subTest(scope=scope):
+                page=Mock(url=target)
+                page.evaluate.return_value={'messages':turn(1),'diagnostics':{'url':'https://chatgpt.com/c/other'}}
+                with self.assertRaisesRegex(RuntimeError,'已离开目标会话'):
+                    reader.collect_messages(page,threading.Event(),scope=scope,target=target)
 
     def test_recent_range_keeps_latest_twenty_rounds_without_reaching_history_top(self):
         page=Mock();window={'end':100};directions=[]
         def evaluate(script):
-            if script==reader.MESSAGES_SCRIPT:
+            if script==reader.SNAPSHOT_SCRIPT:
                 return [m for i in range(window['end']-5,window['end']+1) for m in turn(i)]
             direction=re.search(r"node.scrollTop='(\w+)'",script).group(1)
             directions.append(direction)
@@ -43,9 +52,9 @@ class CaptureRangesTest(unittest.TestCase):
     def test_loaded_content_never_scrolls_and_recent_budget_does_not_fail(self):
         page=Mock();page.evaluate.return_value=turn(100)
         self.assertEqual(reader.collect_messages(page,threading.Event(),scope='loaded'),turn(100))
-        page.evaluate.assert_called_once_with(reader.MESSAGES_SCRIPT)
+        page.evaluate.assert_called_once_with(reader.SNAPSHOT_SCRIPT)
         page=Mock()
-        page.evaluate.side_effect=lambda script:turn(100) if script==reader.MESSAGES_SCRIPT else {'top':100,'bottom':False}
+        page.evaluate.side_effect=lambda script:turn(100) if script==reader.SNAPSHOT_SCRIPT else {'top':100,'bottom':False}
         self.assertEqual(reader.collect_messages(page,threading.Event(),scope='recent'),turn(100))
         self.assertEqual(page.wait_for_timeout.call_count,27)
 

@@ -34,7 +34,6 @@ def conversation_url(url):
 
 _EXTRACTOR = (Path(__file__).parent/'static'/'extract.js').read_text()
 SNAPSHOT_SCRIPT = '() => {'+_EXTRACTOR+';return extractKnowledgeConversation();}'
-MESSAGES_SCRIPT = '() => {'+_EXTRACTOR+';return extractKnowledgeConversation().messages;}'
 
 
 def snapshot(page):
@@ -336,7 +335,7 @@ def recent_turns(messages, limit=20):
     return messages
 
 
-def collect_messages(page, cancelled, notify=None, scope='full'):
+def collect_messages(page, cancelled, notify=None, scope='full', target=None):
     if scope not in ('full','recent','loaded'):raise ValueError('无效的会话读取范围')
     collected = {}; ordered = []
     def merge(messages, prepend=False):
@@ -350,9 +349,15 @@ def collect_messages(page, cancelled, notify=None, scope='full'):
         else: ordered.extend(new)
     def check():
         if cancelled.is_set(): raise CaptureCancelled('已停止读取。登录窗口保持打开。')
+    def read_messages():
+        sample = snapshot(page)
+        captured_url = sample['diagnostics'].get('url') or page.url
+        if target and not same_conversation(captured_url, target):
+            raise RuntimeError('采集期间标签页已离开目标会话。请回到原会话后重新读取。')
+        return sample['messages']
     if scope=='loaded':
         check()
-        return validate_messages(page.evaluate(MESSAGES_SCRIPT))
+        return validate_messages(read_messages())
     if scope=='recent':
         # Start at the latest messages and walk back only a bounded distance.
         # Reaching the beginning of the entire history is deliberately unnecessary.
@@ -360,7 +365,7 @@ def collect_messages(page, cancelled, notify=None, scope='full'):
             check()
             page.evaluate(SCROLL_SCRIPT.replace('DIRECTION',"'bottom'"))
             page.wait_for_timeout(350)
-            merge(page.evaluate(MESSAGES_SCRIPT))
+            merge(read_messages())
         last=None;stable=0
         for step in range(24):
             check()
@@ -368,7 +373,7 @@ def collect_messages(page, cancelled, notify=None, scope='full'):
             if sum(m['role']=='user' for m in current)>=20:break
             position=page.evaluate(SCROLL_SCRIPT.replace('DIRECTION',"'up'"))
             page.wait_for_timeout(450)
-            merge(page.evaluate(MESSAGES_SCRIPT),prepend=True)
+            merge(read_messages(),prepend=True)
             signature=tuple(ordered)
             at_top=isinstance(position,dict) and position.get('top',1)<=3
             stable=stable+1 if at_top and signature==last else 0;last=signature
@@ -382,7 +387,7 @@ def collect_messages(page, cancelled, notify=None, scope='full'):
         check()
         page.evaluate(SCROLL_SCRIPT.replace('DIRECTION',"'top'"))
         page.wait_for_timeout(900)
-        messages=page.evaluate(MESSAGES_SCRIPT);merge(messages,prepend=True)
+        messages=read_messages();merge(messages,prepend=True)
         signature=message_text(messages)
         stable=stable+1 if signature==last else 0;last=signature
         if stable>=3:break
@@ -392,7 +397,7 @@ def collect_messages(page, cancelled, notify=None, scope='full'):
         check()
         position=page.evaluate(SCROLL_SCRIPT.replace('DIRECTION',"'down'"))
         page.wait_for_timeout(600)
-        messages=page.evaluate(MESSAGES_SCRIPT);merge(messages)
+        messages=read_messages();merge(messages)
         if notify and step%5==0:notify('reading',f'正在逐段补读会话，已收集 {len(ordered)} 条消息…')
         signature=message_text(messages)
         # Legacy test snapshots have no geometry; actual pages return a dict.
@@ -402,11 +407,59 @@ def collect_messages(page, cancelled, notify=None, scope='full'):
     raise RuntimeError('会话超过本次滚动读取范围，尚未确认到达底部；旧正文保持不变。请分段导入。')
 
 
-def connect_browser(pw, session, timeout=15000):
+BROWSER_TIMEOUT = '专用 Chrome 未及时就绪。请重新读取；若仍超时，可在常用浏览器中采集。'
+CONNECTION_LOST = '加载会话时网络连接断开。请在设置中测试 ChatGPT 连接，检查采集代理后重新读取。'
+NAVIGATION_INTERRUPTED = '会话页面加载被中断。请重新读取，或在已打开该会话的常用浏览器中采集。'
+
+
+def connect_browser(pw, session, timeout=None):
+    from playwright.sync_api import Error, TimeoutError
     # Attach without changing downloads, focus, fonts or media in the user's
     # persistent context. Chrome started without a window can reject Playwright's
     # default Browser.setDownloadBehavior before we even create the capture tab.
-    return pw.chromium.connect_over_cdp(session['websocket'], timeout=timeout, no_defaults=True)
+    # Capture can retry a slow initialization. Explicit deadlines (e.g. the
+    # empty-browser cleanup probe) remain single attempts.
+    for budget in ((15000, 30000) if timeout is None else (timeout,)):
+        try:
+            return pw.chromium.connect_over_cdp(session['websocket'], timeout=budget, no_defaults=True)
+        except Error as exc:
+            # Some packaged drivers omit the API name and use plain Error.
+            if not isinstance(exc, TimeoutError) and not re.search(r'Timeout \d+ms exceeded', str(exc)):
+                raise
+    raise RuntimeError(BROWSER_TIMEOUT)
+
+
+def login_url(url):
+    parsed = urlsplit(url)
+    return (parsed.scheme == 'https' and
+            (parsed.hostname in ('accounts.google.com', 'auth.openai.com') or
+             parsed.hostname in ('chatgpt.com', 'chat.openai.com') and
+             not parsed.path.startswith(('/c/', '/share/')) and
+             bool({'auth', 'login', 'signin'} & set(parsed.path.lower().split('/')))))
+
+
+def open_conversation(page, target, cancelled):
+    from playwright.sync_api import Error, TimeoutError
+    # Message extraction waits for the actual conversation separately. Waiting
+    # for DOMContentLoaded here can fail if a login or SPA navigation takes over.
+    for _ in range(2):
+        if cancelled.is_set():
+            raise CaptureCancelled('已停止读取。')
+        try:
+            page.goto(target, wait_until='commit', timeout=45000)
+            return
+        except Error as exc:
+            disconnected = any(code in str(exc) for code in ('net::ERR_CONNECTION_CLOSED', 'net::ERR_CONNECTION_RESET'))
+            if not disconnected and not isinstance(exc, TimeoutError) and 'net::ERR_ABORTED' not in str(exc):
+                raise
+        if page.is_closed():
+            break
+        page.wait_for_timeout(500)
+        if cancelled.is_set():
+            raise CaptureCancelled('已停止读取。')
+        if not disconnected and (same_conversation(page.url, target) or login_url(page.url)):
+            return
+    raise RuntimeError(CONNECTION_LOST if disconnected else NAVIGATION_INTERRUPTED)
 
 
 def read_from_browser(pw, session, target, notify, cancelled, timeout=90, diagnose=None, capture_page=None, on_login_required=None, browser=None, scope='full'):
@@ -416,14 +469,13 @@ def read_from_browser(pw, session, target, notify, cancelled, timeout=90, diagno
     context=browser.contexts[0]
     if capture_page is None and not any(same_conversation(p.url,target) for ctx in browser.contexts for p in ctx.pages if not p.is_closed()):
         page=context.new_page()
-        page.goto(target,wait_until='domcontentloaded',timeout=45000)
+        open_conversation(page, target, cancelled)
     start=time.monotonic();deadline=start+timeout;last='';stable=0;last_notify=-10;last_report=[]
     while time.monotonic()<deadline:
         if cancelled.is_set(): raise CaptureCancelled('已停止读取。登录窗口保持打开。')
         candidates=[];report=[]
         if capture_page is not None and not same_conversation(capture_page.url,target):
-            parsed=urlsplit(capture_page.url)
-            if on_login_required and (parsed.hostname=='accounts.google.com' or (parsed.hostname in ('chatgpt.com','chat.openai.com','auth.openai.com') and re.search(r'auth|login|signin',parsed.path))):
+            if on_login_required and login_url(capture_page.url):
                 on_login_required(capture_page)
                 start=time.monotonic();deadline=start+timeout;stable=0;last=''
                 continue
@@ -465,13 +517,13 @@ def read_from_browser(pw, session, target, notify, cancelled, timeout=90, diagno
             notify('reading',f'已连接「{diag.get("title") or "目标会话"}」，识别到 {count} 条消息；{state}（{int(elapsed)} 秒）。')
             last_notify=elapsed
         if stable>=2:
-            final=collect_messages(page,cancelled,notify,scope=scope)
+            final=collect_messages(page,cancelled,notify,scope=scope,target=target)
             if not final:raise RuntimeError('已识别消息，但收集阶段未取得正文。诊断已保存在本机。')
             text=message_text(final)
             if scope!='full':
                 label='最近可读取的对话（最多20轮）' if scope=='recent' else '当前已加载的内容'
                 text=f'{PARTIAL_PREFIX} 采集范围：{label}，共 {len(final)} 条消息；未读取完整历史。\n\n'+text
-            return {'url':target,'title':page.title(),'text':text,'message_count':len(final),'partial':scope!='full','capture_scope':scope}
+            return {'url':target,'title':diag.get('title') or page.title(),'text':text,'message_count':len(final),'partial':scope!='full','capture_scope':scope}
         if not messages and elapsed>=20 and diag.get('readyState')=='complete' and diag.get('mainChars',0)>100:
             raise RuntimeError(f'「{diag.get("title") or "目标会话"}」已加载，但未识别出有效助手消息（角色节点 {diag.get("authorNodes",0)}、对话节点 {diag.get("turnNodes",0)}）。读取诊断已保存在本机，当前窗口保持打开。')
         page.wait_for_timeout(1500)
