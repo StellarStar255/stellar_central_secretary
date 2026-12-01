@@ -146,14 +146,25 @@ def source_excerpts(archive, question, passages, queries=()):
         if slots:return slots
         for hit in passages:
             raw=hit['text']
+            reference=hit.get('created')
             if not hit.get('origin'):
-                row=db.execute("SELECT text FROM items WHERE id=? AND updated=? AND trashed_at=''",(hit['item_id'],hit['revision'])).fetchone()
+                row=db.execute("SELECT text,user_context FROM items WHERE id=? AND updated=? AND trashed_at=''",(hit['item_id'],hit['revision'])).fetchone()
                 if not row:continue
-                raw=raw.split('【AI 图片解读',1)[0].split('【日期解析】',1)[0].strip()
+                raw=raw.split('【AI 图片解读',1)[0]
+                context=row['user_context']
+                if context and raw.endswith(context):
+                    raw=raw.removesuffix('【用户提供的说明，非网页正文】\n'+context)
+                    original_day=re.match(r'^【日期解析】\n按原消息本地日期 (\d{4}-\d{2}-\d{2})（',context)
+                    if original_day:reference=original_day[1]
+                raw=raw.strip()
                 if not raw or raw not in row[0]:continue
-            lines=re.split(r'[\n。！？]+',raw)
-            line=max(lines,key=lambda s:(bool(event and any(word in s for word in event.activities)),len(keywords.intersection(terms(s)))))
-            if not keywords.intersection(terms(line)) and not (event and any(word in line for word in event.activities)):continue
+            if event:
+                _,line=event.best_excerpt(dict(hit,text=raw,created=reference))
+                if not line:continue
+            else:
+                lines=re.split(r'[\n。！？]+',raw)
+                line=max(lines,key=lambda s:len(keywords.intersection(terms(s))))
+                if not keywords.intersection(terms(line)):continue
             snippet=re.sub(r'(?<!\d)\d{17}[\dXx](?!\d)','〔证件号〕',line.strip())
             excerpts.append(dict(item_id=hit['item_id'],title=hit['title'],text=snippet[:220],origin=hit.get('origin',{})))
             if len(excerpts)==2:break
@@ -341,7 +352,7 @@ def retrieve(archive,queries,limit=8,semantic=None,notice=None):
     groups=tuple(g for g in (event.people,event.activities) if g) if event else getattr(queries,'required_groups',())
     if groups:
         aliases=' '.join(alias for group in groups for alias in group)
-        rankings.insert(0,archive.retrieve(aliases,limit*4,required_groups=groups))
+        rankings.insert(0,archive.retrieve(aliases,limit*4,required_groups=groups,event=event))
     if not any(rankings) and getattr(queries,'raw_query',None) is not None and queries.raw_query not in keywords:
         rankings.append(keyword_evidence(archive,queries.raw_query,limit))
     if semantic is not None:
@@ -380,6 +391,7 @@ def retrieve(archive,queries,limit=8,semantic=None,notice=None):
     for hit in focus+selected:
         key=hit['id']
         if key not in seen:seen.add(key);result.append(hit)
+    if event:result.sort(key=event.strength,reverse=True)
     return result[:12]
 
 

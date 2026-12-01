@@ -1212,7 +1212,7 @@ class Service:
                 timings['fast_followup']=queries is not None
                 preselected=None
                 notice=[]
-                if event and not turns:
+                if event and (not turns or event.standalone_lookup(question)):
                     queries=knowledge_chat.SearchPlan([question],raw_query=question)
                     timings['local_plan']=True
                 if queries is None and not force_refresh:

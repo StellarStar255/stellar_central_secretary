@@ -532,7 +532,7 @@ class Archive:
                 row['source_matches']=[{'text':hit['text'][:240],'origin':hit['origin']} for hit in source_hits if hit['item_id']==row['id'] and hit.get('origin')][:3]
             result.append(row)
         return result
-    def retrieve(self, query, limit=8, *, required_groups=()):
+    def retrieve(self, query, limit=8, *, required_groups=(), event=None):
         tokens = list(dict.fromkeys(terms(query)))[:80]
         if not tokens: return []
         match = '('+' OR '.join('"'+t+'"' for t in tokens)+')'
@@ -540,15 +540,30 @@ class Archive:
             phrases = ['"'+' '.join(terms(alias))+'"' for alias in group if terms(alias)]
             if phrases:match += ' AND ('+' OR '.join(phrases)+')'
         with self.db() as db:
-            rows=[dict(r) for r in db.execute('''SELECT c.id,c.item_id,c.position,c.text,c.origin,i.title,i.url,i.filename,i.created,i.updated AS revision,bm25(search) AS score
-            FROM search JOIN chunks c ON c.id=search.chunk_id JOIN items i ON i.id=c.item_id
-            WHERE search MATCH ? AND i.trashed_at='' ORDER BY score,(c.origin!='{}') DESC,c.id LIMIT ?''', (match,limit*5))]
-            result=[];seen=set()
-            for row in rows:
-                row['origin']=json.loads(row['origin']);o=row['origin'];identity=(row['item_id'],o.get('batch_id'),o.get('attachment_id'),o.get('page'))
-                if identity in seen:continue
-                seen.add(identity);result.append(row)
-                if len(result)>=limit:break
-            return result
+            sql = """SELECT c.id,c.item_id,c.position,c.text,c.origin,i.title,i.url,i.filename,i.created,i.updated AS revision,bm25(search) AS score
+                FROM search JOIN chunks c ON c.id=search.chunk_id JOIN items i ON i.id=c.item_id
+                WHERE search MATCH ? AND i.trashed_at='' ORDER BY score,(c.origin!='{}') DESC,c.id"""
+            rows = db.execute(sql, (match,)) if event else db.execute(sql+' LIMIT ?', (match,limit*5))
+            selected = {}
+            partial = {}
+            for record in rows:
+                row = dict(record)
+                origin = row['origin'] = json.loads(row['origin'])
+                identity = (row['item_id'],origin.get('batch_id'),origin.get('attachment_id'),origin.get('page'))
+                if identity in selected:
+                    continue
+                if event:
+                    strength = event.strength(row)
+                    if not strength:
+                        continue
+                    if strength == 1 and event.day:
+                        if len(partial) < limit:
+                            partial.setdefault(identity,row)
+                        continue
+                selected[identity] = row
+                partial.pop(identity,None)
+                if len(selected) >= limit:
+                    break
+            return (list(selected.values()) + list(partial.values()))[:limit]
     def export(self):
         with self.db() as db: return [self.get(r['id'],include_trashed=True) for r in db.execute('SELECT id FROM items')]
