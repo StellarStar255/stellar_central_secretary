@@ -307,7 +307,7 @@ class SemanticIndex:
                 if not scores:raise ValueError('嵌入模型维度已变化，请重建语义索引')
                 score=max(scores)
                 if score>=value['min_score']:
-                    hit={key:row[key] for key in ('id','item_id','position','text','origin','title','url','filename','revision')}
+                    hit={key:row[key] for key in ('id','item_id','position','text','origin','title','url','filename','revision','created')}
                     if library_filter is not None:hit['last_viewed']=row['last_viewed']
                     hit['origin']=json.loads(hit['origin']);hit['semantic_score']=score
                     origin=hit['origin']

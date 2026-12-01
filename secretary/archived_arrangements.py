@@ -39,7 +39,7 @@ def lookup(archive, question):
         chunk=db.execute('SELECT * FROM chunks WHERE item_id=? ORDER BY position LIMIT 1',(item['id'],)).fetchone()
         if chunk is None:return None
     context=item.get('user_context','')
-    source=dict(chunk,title=item['title'],url=item['url'],filename='',revision=item['updated'])
+    source=dict(chunk,title=item['title'],url=item['url'],filename='',created=item['created'],revision=item['updated'])
     source['origin']=json.loads(source['origin'])
     source['text']=item['text']+('\n\n'+context if context else '')
     return '这条安排已归档：\n\n'+versions[0]+' [1]',[source]

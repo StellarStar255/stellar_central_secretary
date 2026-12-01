@@ -72,6 +72,20 @@ def resolve_month_day(text, base):
     return prefix + f'{year}年{month}月{day}日（周{weekday}）' + rest
 
 
+def relative_date(match, base):
+    word = match.group(); day = match['day']
+    if day:
+        weekday = '一二三四五六日'.index(day.replace('天', '日'))
+        if match['week']:
+            weeks = 2 if match['week']=='下下' else 1 if match['week']=='下' else 0
+            delta = weekday - base.weekday() + 7 * weeks
+        else:
+            delta = (weekday - base.weekday()) % 7
+    else:
+        delta = {'今天':0,'明天':1,'后天':2,'大后天':3,'昨天':-1,'前天':-2}[word]
+    return base + timedelta(days=delta)
+
+
 def resolve(text, reference):
     if not text or len(text) > 1000 or re.search(r'每(?:个)?(?:周|星期|礼拜)|每逢|每到|通常|一般|例如|比如|如果|假如|要不要|能不能|要是|是不是|是否|怎么|为什么|吗[。！!]?$|[？?]|[“”「」]|```|\d{4}-\d{2}-\d{2}', text):
         return ''
@@ -80,17 +94,7 @@ def resolve(text, reference):
         return ''
     base = datetime.fromisoformat(reference)
     def replace(match):
-        word = match.group(); day = match['day']
-        if day:
-            weekday = '一二三四五六日'.index(day.replace('天', '日'))
-            if match['week']:
-                weeks = 2 if match['week']=='下下' else 1 if match['week']=='下' else 0
-                delta = weekday - base.weekday() + 7 * weeks
-            else:
-                delta = (weekday - base.weekday()) % 7
-        else:
-            delta = {'今天':0,'明天':1,'后天':2,'大后天':3,'昨天':-1,'前天':-2}[word]
-        date = base.date() + timedelta(days=delta)
+        date = relative_date(match, base.date())
         return f'{date.year}年{date.month}月{date.day}日（周{"一二三四五六日"[date.weekday()]}）'
     rule = '未指定的周几按最近一个同名日（含当天）。'
     if re.search(r'\d+月\d+日', text):

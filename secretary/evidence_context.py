@@ -3,7 +3,7 @@ import json
 import re
 from .core import terms
 
-COLUMNS='c.*,i.title,i.url,i.filename,i.updated AS revision'
+COLUMNS='c.*,i.title,i.url,i.filename,i.created,i.updated AS revision'
 
 def answer_evidence(kind,passages=(),turns=(),retained=(),pdf_passages=()):
     from .conversation_context import CONDITION_PREFIX

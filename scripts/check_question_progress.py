@@ -8,12 +8,18 @@ from secretary.server import Service,handler
 from playwright.sync_api import sync_playwright,expect
 
 planning=threading.Event();answering=threading.Event();fail=False
+event_question="这周六同学聚餐"
 
 def model(prompt,*args,**kwargs):
  if fail:raise RuntimeError('Synthetic model failure')
  if prompt.startswith('为个人知识库生成全文检索词'):
   if not planning.wait(15):raise RuntimeError('Test planning deadline')
   return json.dumps({'queries':['课程表']})
+ if event_question in prompt:
+  payload=json.loads(prompt.split('\n',1)[1])
+  assert [source['title'] for source in payload['passages']]==['班级安排']
+  if not answering.wait(15):raise RuntimeError('Test answer deadline')
+  return '周六和同学吃饭。[1]'
  if not answering.wait(15):raise RuntimeError('Test answer deadline')
  return '周四14:00有课。[1]'
 
@@ -30,11 +36,12 @@ with tempfile.TemporaryDirectory() as root:
    expect(page.locator('.question-progress')).to_contain_text('规划检索')
    page.wait_for_timeout(1200)
    expect(page.locator('.question-progress > small')).to_contain_text(re.compile(r'已等待 [1-9]\d* 秒'))
+   expect(page.locator('.question-excerpts')).to_have_count(0)
+   planning.set()
    expect(page.locator('.question-excerpts')).to_contain_text('周四14:00有课')
    page.locator('.question-excerpts [data-id]').first.click()
    expect(page.locator('#detail-dialog')).to_be_visible()
    page.locator('#detail-dialog .dialog-head button').click()
-   planning.set()
    expect(page.locator('.question-progress')).to_contain_text('生成回答')
    expect(page.locator('.question-progress > small')).to_contain_text('相关资料 1')
    answering.set()
@@ -48,8 +55,26 @@ with tempfile.TemporaryDirectory() as root:
    page.locator('#message-input').fill('谢谢');page.locator('#send-button').click()
    expect(page.locator('.answer-timing').last).to_contain_text('本地即时回复')
    expect(page.locator('.question-progress')).to_have_count(0)
+   page.locator('#new-chat').click()
+   page.locator('#input-mode').select_option('library')
+   service.archive.add('Higgs 模型','想跟着沐神继续抠细节的同学，建议先看原视频。')
+   service.archive.add('公司晚宴','这周六公司聚餐。')
+   service.archive.add('旧班级安排','上周六同学聚餐。')
+   current,_=service.archive.add('班级安排','这周六和老同学吃饭。')
+   answering.clear()
+   page.locator('#message-input').fill(event_question);page.locator('#send-button').click()
+   expect(page.locator('.question-progress > small')).to_contain_text('相关资料 1')
+   expect(page.locator('.question-excerpts')).to_contain_text('这周六和老同学吃饭')
+   expect(page.locator('.question-excerpts [data-id]')).to_have_count(1)
+   answering.set()
+   expect(page.locator('.source')).to_have_count(1)
+   service.archive.trash_item(current,service.archive.get(current)['updated'])
+   page.locator('#new-chat').click()
+   page.locator('#message-input').fill(event_question);page.locator('#send-button').click()
+   expect(page.locator('.message.assistant').last).to_contain_text('没有找到相关正文')
+   expect(page.locator('.source')).to_have_count(0)
    assert not errors,errors
-   assert len(service.archive.list())==1,'Questions must not be archived'
+   assert len(service.archive.list())==4,'Questions must not be archived'
    browser.close()
    print('PASS: live HTTP planning/answer stages, elapsed timer, real source count, completion/error cleanup and instant greeting')
  finally:

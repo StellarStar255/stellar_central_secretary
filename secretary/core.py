@@ -532,14 +532,17 @@ class Archive:
                 row['source_matches']=[{'text':hit['text'][:240],'origin':hit['origin']} for hit in source_hits if hit['item_id']==row['id'] and hit.get('origin')][:3]
             result.append(row)
         return result
-    def retrieve(self, query, limit=8):
+    def retrieve(self, query, limit=8, *, required_groups=()):
         tokens = list(dict.fromkeys(terms(query)))[:80]
         if not tokens: return []
-        match = ' OR '.join('"'+t+'"' for t in tokens)
+        match = '('+' OR '.join('"'+t+'"' for t in tokens)+')'
+        for group in required_groups:
+            phrases = ['"'+' '.join(terms(alias))+'"' for alias in group if terms(alias)]
+            if phrases:match += ' AND ('+' OR '.join(phrases)+')'
         with self.db() as db:
-            rows=[dict(r) for r in db.execute('''SELECT c.id,c.item_id,c.position,c.text,c.origin,i.title,i.url,i.filename,i.updated AS revision,bm25(search) AS score
+            rows=[dict(r) for r in db.execute('''SELECT c.id,c.item_id,c.position,c.text,c.origin,i.title,i.url,i.filename,i.created,i.updated AS revision,bm25(search) AS score
             FROM search JOIN chunks c ON c.id=search.chunk_id JOIN items i ON i.id=c.item_id
-            WHERE search MATCH ? AND i.trashed_at='' ORDER BY (c.origin!='{}') DESC,score LIMIT ?''', (match,limit*5))]
+            WHERE search MATCH ? AND i.trashed_at='' ORDER BY score,(c.origin!='{}') DESC,c.id LIMIT ?''', (match,limit*5))]
             result=[];seen=set()
             for row in rows:
                 row['origin']=json.loads(row['origin']);o=row['origin'];identity=(row['item_id'],o.get('batch_id'),o.get('attachment_id'),o.get('page'))

@@ -1121,9 +1121,9 @@ class Service:
             begin=time.monotonic()
             try:return action()
             finally:timings[name]=round(timings.get(name,0)+time.monotonic()-begin,3)
-        def show_excerpts(passages):
+        def show_excerpts(passages,queries):
             if progress and passages:
-                excerpts=knowledge_chat.source_excerpts(self.archive,question,passages)
+                excerpts=knowledge_chat.source_excerpts(self.archive,question,passages,queries)
                 stage('excerpts',excerpts)
         def planning(turns,backend,passages=()):
             stage('planning')
@@ -1141,7 +1141,10 @@ class Service:
         from .conversation_context import live_history
         turns=live_history(self.archive,retained+turns)
         stage('preparing')
+        event=knowledge_chat.EventQuery.parse(question)
         reply=knowledge_chat.social_reply(question)
+        if event and event.answers_prompt(question,turns):
+            reply='好的，你的安排是'+question.strip().rstrip('。！!')+'。'
         if reply:
             timings['local_reply']=True
             response=result(reply,[],[],'local');response['local_reply']=True
@@ -1165,7 +1168,7 @@ class Service:
             if field:return result(*field,[],'archive')
             from .archived_arrangements import lookup
             with self.lock:archived=measured('retrieval_seconds',lambda:lookup(self.archive,question))
-            if archived:
+            if archived and (not event or all(event.strength(p) for p in archived[1])):
                 timings['archive_match']=True
                 return result(*archived,['安排内容一致，直接读取当前归档，未调用模型。'],'archive')
             from .archived_arrangements import visit_time
@@ -1199,11 +1202,6 @@ class Service:
             cached['timings']={'model_calls':0,'cache_hit':True,'total_seconds':round(time.monotonic()-started,3)}
             cached['retrieval_notice']='已复用近期回答：问题、对话条件、资料和模型配置未变化。'
             return cached
-        if progress and question.rstrip().endswith(('?', '？')):
-            hits=self.archive.retrieve(question,3)
-            try:self.model_backend(item_ids=[p['item_id'] for p in hits])
-            except company_ai.ApprovalRequired:hits=[]
-            show_excerpts(hits)
         with self.lock:self.questions+=1
         try:
             waiting=time.monotonic()
@@ -1214,6 +1212,9 @@ class Service:
                 timings['fast_followup']=queries is not None
                 preselected=None
                 notice=[]
+                if event and not turns:
+                    queries=knowledge_chat.SearchPlan([question],raw_query=question)
+                    timings['local_plan']=True
                 if queries is None and not force_refresh:
                     candidate=measured('retrieval_seconds',lambda:knowledge_chat.grounded_lookup(self.archive,question,turns,self.semantic,notice))
                     if candidate:
@@ -1224,7 +1225,7 @@ class Service:
                 if queries is None:
                     preview=[]
                     from .semantic import config as semantic_config
-                    if not force_refresh and not semantic_config(self.archive)['enabled']:
+                    if not force_refresh and not event and not semantic_config(self.archive)['enabled']:
                         preview=measured('retrieval_seconds',lambda:knowledge_chat.planning_evidence(self.archive,question))
                     if preview and retained:
                         from .conversation_context import for_sources
@@ -1232,11 +1233,10 @@ class Service:
                     if preview:
                         try:backend=self.model_backend(item_ids=history_ids+[p['item_id'] for p in preview])
                         except company_ai.ApprovalRequired:preview=[]
-                    if preview:
-                        show_excerpts(preview)
                     queries=measured('planning_seconds',lambda:planning(turns,backend,preview))
                     if getattr(queries,'grounded_answer',None):
                         if preview==knowledge_chat.planning_evidence(self.archive,question):
+                            show_excerpts(preview,queries)
                             timings['answer_seconds']=timings.pop('planning_seconds')
                             response=result(queries.grounded_answer,preview,notice,'library',turns)
                             if cache_key==answer_key(self.archive,question,turns,backend,self.semantic.generation):
@@ -1261,9 +1261,13 @@ class Service:
                     passages=measured('retrieval_seconds',lambda:knowledge_chat.retrieve(self.archive,queries,semantic=self.semantic,notice=notice))
                 if not passages:return result('知识库中没有找到相关正文。请补充资料，或使用资料中的关键词提问。',[],notice,'no_match')
                 backend=self.model_backend(item_ids=history_ids+[p['item_id'] for p in passages])
-                show_excerpts(passages)
                 from .evidence_context import expand
                 passages,expanded,expansion_notice=measured('expansion_seconds',lambda:expand(self.archive,question,queries,passages,stage,cancel))
+                if event:
+                    original_count=len(passages)-expanded
+                    passages=passages[:original_count]+[p for p in passages[original_count:] if event.strength(p)]
+                    expanded=len(passages)-original_count
+                show_excerpts(passages,queries)
                 timings['expanded_passages']=expanded;notice.extend(expansion_notice)
                 from .answer_cache import files as source_files
                 original_signature=source_files(self.archive,[p['item_id'] for p in passages])
@@ -1287,7 +1291,8 @@ class Service:
     def ask(self, question,item_ids=None):
         if not question.strip(): raise ValueError('请输入问题')
         if item_ids is not None:return self.ask_material(question,item_ids)
-        passages = self.archive.retrieve(question)
+        from .knowledge_chat import retrieve, SearchPlan
+        passages = retrieve(self.archive, SearchPlan([question],raw_query=question))
         if not passages: return {'answer':'知识库中没有找到相关正文。请补充资料，或使用资料中的关键词提问。', 'sources':[]}
         self.model_backend(item_ids=[p['item_id'] for p in passages])
         with self.lock: self.questions += 1
