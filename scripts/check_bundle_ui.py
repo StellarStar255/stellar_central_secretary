@@ -93,10 +93,13 @@ with tempfile.TemporaryDirectory() as temp:
      path=Path(temp)/f'采购单据-附件-{number}.pdf'
      make_pdf(path,pages=1,text_size=number)
      documents.append({'name':path.name,'data':base64.b64encode(path.read_bytes()).decode()})
-    bundle=service.ingest({'text':'发票','attachments':documents,'archive_only':True})['item']
+    web_url="https://example.invalid/部署_(上海)?id=1&tab=deployment#main"
+    caption="发票 "+web_url
+    bundle=service.ingest({'text':caption,'attachments':documents,'archive_only':True})['item']
     ident=bundle['id'];page.goto(base+'/?item='+ident)
     body=page.locator('.bundle-body');rows=body.locator('.bundle-body-file')
-    expect(rows).to_have_count(2);expect(body.locator('.bundle-reading-text').first).to_have_text('发票')
+    expect(rows).to_have_count(2);expect(body.locator('.bundle-reading-text').first).to_have_text(caption)
+    expect(body.locator('.bundle-reading-text').first.locator('a')).to_have_attribute('href',web_url)
     assert not body.locator('details[open]').count()
     second=rows.nth(1);second.locator('summary').click()
     expect(second.locator('.bundle-reading-text')).to_contain_text('PAGETOKEN1')
@@ -152,8 +155,23 @@ with tempfile.TemporaryDirectory() as temp:
      });
     }""",[bundle,block])
     assert previews==[block,block]
-    service.archive.update(ident,text='用户编辑后的正文 <保留>');page.reload()
-    expect(body.locator('.bundle-reading-text').first).to_have_text('用户编辑后的正文 <保留>')
+    for name in ['guide.txt','guide.pdf','guide.md']:
+     links=page.evaluate("""([filename,url])=>{
+      const root=document.createElement('div');
+      root.innerHTML=renderArchivedBody({kind:'file',filename,text:'说明 '+url+'。'});
+      return [...root.querySelectorAll('a')].map(link=>link.getAttribute('href'));
+     }""",[name,web_url])
+     assert links==[web_url],(name,links)
+    edited='用户编辑后的正文 <保留> '+web_url
+    page.locator('#edit-content').click()
+    page.locator('#detail-edit').fill(edited)
+    with page.expect_response(lambda r: r.url.endswith('/api/items/'+ident) and r.request.method=='POST' and r.ok):
+     page.locator('#save-body-only').click()
+    page.reload()
+    current=body.locator('.bundle-reading-text').first
+    expect(current).to_have_text(edited)
+    expect(current.locator('a')).to_have_attribute('href',web_url)
+    assert service.archive.get(ident)['text']==edited
     assert not errors,errors
     print('PASS: grouped note, distinct PDF source targets, single scrolling surface, exact original and edited body')
     print('PASS: library chat archives a file and an image with no caption; original bytes preserved; no question sent')

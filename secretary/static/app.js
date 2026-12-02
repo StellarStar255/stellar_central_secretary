@@ -1,15 +1,44 @@
 const {t,ui}=globalThis.StellarI18n;
 /* Local, escaped rendering only: archived HTML is never inserted as markup. */
 const readerEscape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function readerInline(text){
- const pattern=/(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<!\w)__[^_\n]+__(?!\w)|(?<!\*)\*(?![\s*])[^*\n]*?(?<!\s)\*(?!\*)|(?<![\w_])_(?![\s_])[^_\n]*?(?<!\s)_(?![\w_])|~~[^~\n]+~~|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
+const bareWebUrl=/https?:\/\/[^\s<>"`，。；！？、：【】《》（）「」“”]+/gi;
+function webLink(candidate){
+ let url=candidate.replace(/[.,;:!?']+$/,'');
+ // Peel prose wrappers from the outside in, preserving balanced URL delimiters.
+ if(/[)\]]$/.test(url)){
+  const excess={')':0,']':0};
+  for(const char of url){
+   if(char==='(')excess[')']--;
+   else if(char==='[')excess[']']--;
+   else if(char===')'||char===']')excess[char]++;
+  }
+  let end=url.length;
+  while(excess[url[end-1]]>0){excess[url[end-1]]--;end--}
+  url=url.slice(0,end);
+ }
+ try{new URL(url)}catch{return readerEscape(candidate)}
+ const escaped=readerEscape(url);
+ return '<a target="_blank" rel="noopener noreferrer" href="'+escaped+'">'+escaped+'</a>'+readerEscape(candidate.slice(url.length));
+}
+function plainTextLinks(text){
  let html='',offset=0;
- for(const match of text.matchAll(pattern)){
+ for(const match of text.matchAll(bareWebUrl)){
+  html+=readerEscape(text.slice(offset,match.index))+webLink(match[0]);
+  offset=match.index+match[0].length;
+ }
+ return html+readerEscape(text.slice(offset));
+}
+const inlineMarkdown=/(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<!\w)__[^_\n]+__(?!\w)|(?<!\*)\*(?![\s*])[^*\n]*?(?<!\s)\*(?!\*)|(?<![\w_])_(?![\s_])[^_\n]*?(?<!\s)_(?![\w_])|~~[^~\n]+~~|\[[^\]\n]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\))/g;
+const inlineTokens=new RegExp(inlineMarkdown.source+"|"+bareWebUrl.source,"gi");
+function readerInline(text){
+ let html='',offset=0;
+ for(const match of text.matchAll(inlineTokens)){
   html+=readerEscape(text.slice(offset,match.index));const token=match[0];
-  if(token.startsWith('`'))html+='<code>'+readerEscape(token.slice(1,-1))+'</code>';
-  else if(token.startsWith('**')||token.startsWith('__'))html+='<strong>'+readerEscape(token.slice(2,-2))+'</strong>';
-  else if(token.startsWith('~~'))html+='<del>'+readerEscape(token.slice(2,-2))+'</del>';
-  else if(token.startsWith('*')||token.startsWith('_'))html+='<em>'+readerEscape(token.slice(1,-1))+'</em>';
+  if(/^https?:/i.test(token))html+=webLink(token);
+  else if(token.startsWith('`'))html+='<code>'+readerEscape(token.slice(1,-1))+'</code>';
+  else if(token.startsWith('**')||token.startsWith('__'))html+='<strong>'+plainTextLinks(token.slice(2,-2))+'</strong>';
+  else if(token.startsWith('~~'))html+='<del>'+plainTextLinks(token.slice(2,-2))+'</del>';
+  else if(token.startsWith('*')||token.startsWith('_'))html+='<em>'+plainTextLinks(token.slice(1,-1))+'</em>';
   else{const split=token.indexOf('](');html+='<a target="_blank" rel="noopener noreferrer" href="'+readerEscape(token.slice(split+2,-1))+'">'+readerEscape(token.slice(1,split))+'</a>'}
   offset=match.index+token.length;
  }
@@ -420,7 +449,7 @@ function renderChat(scroll=true){
  updateInputMode();renderConversationBasis(chat);
  const container=$('#chat-scroll');const atBottom=container.scrollHeight-container.scrollTop-container.clientHeight<120;
  $('#workspace').classList.toggle('empty',messages.length===0);
- const markup=messages.map(m=>`<article class="message ${m.role} ${m.pending?'pending':''} ${m.error?'error':''}" data-message="${esc(m.id)}">${m.role==='assistant'?'<div class="assistant-label"><span>✳</span>Secretary</div>':''}${m.files?.length?`<div class="user-files">${m.files.map(f=>`<span>▧ ${esc(f)}</span>`).join('')}</div>`:''}${m.images?.length&&globalThis.StellarBundles?StellarBundles.chatImages(m.images):''}${m.text?`<div class="message-body ${m.role==='assistant'&&!m.pending&&!m.error&&m.sources?.length?'answer-prose':''}">${m.role==='assistant'&&!m.pending&&!m.error&&m.sources?.length?readerMarkdown(m.text):esc(m.text)}</div>`:''}${m.trashedDuplicate?`<div class="archive-recovery"><button class="secondary" data-restore-duplicate="${esc(m.id)}" ${m.restoringDuplicate?'disabled':''}>${esc(t('恢复原归档'))}</button></div>`:''}${questionProgress(m)}${m.retrievalNotice?`<p class="muted">${esc(t(m.retrievalNotice))}</p>`:''}${(m.items||[]).map(m.externalArchive&&!m.id.startsWith('mobile-')?externalArchiveCard:archiveCard).join('')}${answerSources(m).length?`<div class="source-list">${answerSources(m).map(sourceCard).join('')}</div>`:''}${m.role==='assistant'&&!m.pending?ui`<div class="message-tools"><button data-copy="${esc(m.id)}">复制回答</button>${m.questionId&&(m.sources?.length||m.retryable)?`<button data-recheck="${esc(m.id)}">${esc(t(m.retryable?'重试回答':'重新核对'))}</button>`:''}</div>`:''}${catalogPager(m)}${answerEvidence(m)}${answerTiming(m)}</article>`);
+ const markup=messages.map(m=>`<article class="message ${m.role} ${m.pending?'pending':''} ${m.error?'error':''}" data-message="${esc(m.id)}">${m.role==='assistant'?'<div class="assistant-label"><span>✳</span>Secretary</div>':''}${m.files?.length?`<div class="user-files">${m.files.map(f=>`<span>▧ ${esc(f)}</span>`).join('')}</div>`:''}${m.images?.length&&globalThis.StellarBundles?StellarBundles.chatImages(m.images):''}${m.text?`<div class="message-body ${m.role==='assistant'&&!m.pending&&!m.error&&m.sources?.length?'answer-prose':''}">${m.role==='assistant'&&!m.pending&&!m.error&&m.sources?.length?readerMarkdown(m.text):plainTextLinks(m.text)}</div>`:''}${m.trashedDuplicate?`<div class="archive-recovery"><button class="secondary" data-restore-duplicate="${esc(m.id)}" ${m.restoringDuplicate?'disabled':''}>${esc(t('恢复原归档'))}</button></div>`:''}${questionProgress(m)}${m.retrievalNotice?`<p class="muted">${esc(t(m.retrievalNotice))}</p>`:''}${(m.items||[]).map(m.externalArchive&&!m.id.startsWith('mobile-')?externalArchiveCard:archiveCard).join('')}${answerSources(m).length?`<div class="source-list">${answerSources(m).map(sourceCard).join('')}</div>`:''}${m.role==='assistant'&&!m.pending?ui`<div class="message-tools"><button data-copy="${esc(m.id)}">复制回答</button>${m.questionId&&(m.sources?.length||m.retryable)?`<button data-recheck="${esc(m.id)}">${esc(t(m.retryable?'重试回答':'重新核对'))}</button>`:''}</div>`:''}${catalogPager(m)}${answerEvidence(m)}${answerTiming(m)}</article>`);
  const list=$('#messages'),nextMarkup=new Map(messages.map((message,index)=>[message.id,markup[index]]));
  let changed=false;
  for(const node of [...list.children]){

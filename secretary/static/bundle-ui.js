@@ -15,11 +15,11 @@
    return '<div class="invoice-reading">'+text.split('\n').filter(Boolean).map(line=>{
     if(/^\[第 \d+ 页\]$/.test(line))return '<small class="bundle-page">'+esc(StellarI18n.t('页码'))+' '+line.match(/\d+/)[0]+'</small>';
     if(/^(购买方信息|销售方信息|备注)$/.test(line))return '<h5>'+esc(line)+'</h5>';
-    if(/^合[ \t]*计\s+[¥￥]/.test(line)||/^价税合计/.test(line))return '<div class="invoice-total">'+esc(line)+'</div>';
-    if(/^\*[^*]+\*/.test(line))return '<div class="invoice-product">'+esc(line)+'</div>';
+    if(/^合[ \t]*计\s+[¥￥]/.test(line)||/^价税合计/.test(line))return '<div class="invoice-total">'+plainTextLinks(line)+'</div>';
+    if(/^\*[^*]+\*/.test(line))return '<div class="invoice-product">'+plainTextLinks(line)+'</div>';
     const field=line.match(/^(发票号码|开票日期|名称|统一社会信用代码\/纳税人识别号)[：:]\s*(.+)$/);
-    if(field)return '<div class="invoice-field"><span>'+esc(field[1])+'</span><span>'+esc(field[2])+'</span></div>';
-    return '<div class="invoice-line">'+esc(line)+'</div>';
+    if(field)return '<div class="invoice-field"><span>'+esc(field[1])+'</span><span>'+plainTextLinks(field[2])+'</span></div>';
+    return '<div class="invoice-line">'+plainTextLinks(line)+'</div>';
    }).join('')+'</div>';
   }
   if(/\.(?:md|markdown)$/i.test(name))return archiveReadingText(text,true);
@@ -29,7 +29,7 @@
   function flush(){
    if(!lines.length)return;
    const aligned=lines.some(line=>/\t|\S {2,}\S/.test(line));
-   blocks.push('<p class="'+(aligned?'extracted-aligned':'extracted-paragraph')+'">'+esc(lines.join('\n'))+'</p>');
+   blocks.push('<p class="'+(aligned?'extracted-aligned':'extracted-paragraph')+'">'+plainTextLinks(lines.join('\n'))+'</p>');
    lines=[];
   }
   for(const line of text.split('\n')){
@@ -46,11 +46,11 @@
    if(!line.trim()){flush();continue}
    const page=pdf && line.match(/^\[第 (\d+) 页\](.*)$/);
    if(page){
-    flush();blocks.push('<h5 class="bundle-page">'+esc(StellarI18n.t('页码'))+' '+page[1]+esc(page[2])+'</h5>');
+    flush();blocks.push('<h5 class="bundle-page">'+esc(StellarI18n.t('页码'))+' '+page[1]+plainTextLinks(page[2])+'</h5>');
    }else if(/^(?:#{1,6}\s+|第[一二三四五六七八九十百\d]+[章节]\s*\S|[一二三四五六七八九十]+、).{0,70}$/.test(line)){
-    flush();blocks.push('<h5 class="extracted-heading">'+esc(line)+'</h5>');
+    flush();blocks.push('<h5 class="extracted-heading">'+plainTextLinks(line)+'</h5>');
    }else if(/^\s*(?:[-•●]|\d+[.)、])\s+\S/.test(line)){
-    flush();blocks.push('<div class="extracted-list-line">'+esc(line)+'</div>');
+    flush();blocks.push('<div class="extracted-list-line">'+plainTextLinks(line)+'</div>');
    }else{lines.push(line)}
   }
   if(fence)blocks.push('<div class="source-verbatim">'+esc(lines.join('\n'))+'</div>');else flush();
@@ -77,8 +77,8 @@
     (file.warning?'<p class="warning">'+esc(file.warning)+'</p>':'')+'</article>';
   }).join('');
   return '<section class="archived-body bundle-body"><h3>'+esc(t('归档内容'))+'</h3>'+
-   (edited?'<h4>'+esc(t('当前保存的正文'))+'</h4><div class="bundle-reading-text">'+esc(item.text)+'</div>':
-    note?'<h4>'+esc(t('你的备注'))+'</h4><div class="bundle-reading-text">'+esc(note)+'</div>':'')+
+   (edited?'<h4>'+esc(t('当前保存的正文'))+'</h4><div class="bundle-reading-text">'+plainTextLinks(item.text)+'</div>':
+    note?'<h4>'+esc(t('你的备注'))+'</h4><div class="bundle-reading-text">'+plainTextLinks(note)+'</div>':'')+
    rows+(edited?'':'<details class="bundle-raw" data-reader-key="raw"><summary data-reader-key="raw-toggle">'+esc(t('查看原始文本'))+' · '+item.text.length.toLocaleString()+' '+esc(t('字符'))+'</summary><div class="bundle-reading-text">'+esc(item.text)+'</div></details>')+'</section>';
  }
  // Capture immediately before replacing the detail DOM, after the network request.

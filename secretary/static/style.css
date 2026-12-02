@@ -266,3 +266,5 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 .expanded-reading:not(:has(#edit-content:disabled)) #detail-reader-edit{display:inline-block}
 .expanded-reading #detail-content:has(>#body-editor)>:not(#body-editor){display:none}
 .expanded-reading #detail-edit{width:100%;min-height:45vh;height:calc(100dvh - 290px);box-sizing:border-box}
+
+.message-body a,.archived-body a{overflow-wrap:anywhere}

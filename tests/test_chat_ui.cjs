@@ -44,6 +44,24 @@ const context={URL,AbortController,console,crypto:require('crypto').webcrypto,se
 }};
 context.HTMLDialogElement=class {show(){}showModal(){}};
 vm.createContext(context);for(const file of ['i18n-data.js','i18n.js','drafts.js','model-proxy-ui.js','local-paths.js','app.js'])vm.runInContext(fs.readFileSync('secretary/static/'+file,'utf8'),context);
+context.sampleUrl='https://catalog.example.invalid/collections/fiction/reading-list?sort=title&edition=paperback&filter=short%20stories&view=compact#chapter-two';
+for(const render of ['plainTextLinks','archiveReadingText']){
+ const output=vm.runInContext(render+'("归档\\n周末阅读清单\\n"+sampleUrl+"。")',context);
+ assert(output.includes('href="'+context.sampleUrl.replaceAll('&','&amp;')+'"'));
+ assert(output.includes('</a>。'));
+}
+assert(!vm.runInContext('readerInline("`"+sampleUrl+"`")',context).includes('href='));
+const inlineLinks=text=>vm.runInContext('readerInline('+JSON.stringify(text)+')',context);
+for(const url of ["https://example.com/O'Reilly_(book)",'http://[::1]:8000/a_b?q=x%26y#section']){
+ const safeUrl=url.replaceAll("'",'&#39;');
+ for(const markup of [url,'[('+url+')].','('+url+').','**'+url+'**','【'+url+'】']){
+  assert(inlineLinks(markup).includes('href="'+safeUrl+'"'),markup);
+ }
+}
+assert(inlineLinks('[详情](https://example.com/书目_(插图版)?id=1)').includes('href="https://example.com/书目_(插图版)?id=1"'));
+assert.equal((inlineLinks('[打开](https://example.com) 和 https://example.org。').match(/<a /g)||[]).length,2);
+assert(!inlineLinks('javascript:alert(1) file:///tmp/example https://:bad').includes('<a '));
+assert(!vm.runInContext('archiveReadingText("```text\\n"+sampleUrl+"\\n```")',context).includes('<a '));
 context.timetableText='【组合资料概览】图片以缩略图读取。\n\n第9周课程表。周一第3节为实验。周一第6节课程标注“非本周”。周二有自习，具体开始时间未显示。';
 const timetable=vm.runInContext('archiveSummaryText(timetableText)',context);
 assert(timetable.includes('<h4>周一</h4><p>第3节为实验。</p><p>第6节课程标注“非本周”。</p>'));
