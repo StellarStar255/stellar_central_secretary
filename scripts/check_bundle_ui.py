@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as temp:
      path=Path(temp)/f'采购单据-附件-{number}.pdf'
      make_pdf(path,pages=1,text_size=number)
      documents.append({'name':path.name,'data':base64.b64encode(path.read_bytes()).decode()})
-    web_url="https://example.invalid/部署_(上海)?id=1&tab=deployment#main"
+    web_url="https://example.invalid/书目_(插图版)?edition=2&view=compact#main"
     caption="发票 "+web_url
     bundle=service.ingest({'text':caption,'attachments':documents,'archive_only':True})['item']
     ident=bundle['id'];page.goto(base+'/?item='+ident)
