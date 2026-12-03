@@ -60,6 +60,23 @@ class SummaryRetryTest(unittest.TestCase):
             self.assertEqual(result['summary'],'已生成摘要')
             self.assertTrue(archive.retrieve('全文检索'))
 
+    def test_offline_retry_requires_the_approved_company_destination(self):
+        from secretary import company_ai
+        from secretary.diagnose_capture import persist_capture
+        with tempfile.TemporaryDirectory() as root:
+            archive=Archive(root)
+            archive.set_company_mode(True)
+            item=persist_capture(root,{'url':'https://chatgpt.com/c/fixture','text':'Library book list.'})
+            self.assertTrue(item['company_data'])
+            with patch('secretary.ai.summary_fields',return_value={'state':'ready','summary':'Book list','error':''}) as model:
+                with self.assertRaises(company_ai.ApprovalRequired):
+                    retry(archive,item['id'])
+                model.assert_not_called()
+                self.assertEqual(archive.get(item['id'])['state'],'saved')
+                company_ai.approve(archive,'codex',dict(company_ai.descriptor('codex'),acknowledged=True))
+                self.assertEqual(retry(archive,item['id'])['state'],'ready')
+                model.assert_called_once()
+
     def test_busy_source_does_not_start_duplicate_model(self):
         with tempfile.TemporaryDirectory() as root:
             archive=Archive(root)

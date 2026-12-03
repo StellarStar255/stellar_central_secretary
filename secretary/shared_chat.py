@@ -142,9 +142,8 @@ class SharedChat:
                 if files:
                     title=text.strip().split('\n',1)[0][:100] or files[0]['name']
                     data_file,source=bundles.create(text,files)
-                    try:material_id,created=service.archive.add(title,source,filename='materials.stellar.zip',data=data_file)
+                    try:material_id,_,_=service.archive.store_material(title,source,filename='materials.stellar.zip',data=data_file,archive_only=True)
                     finally:bundles.cleanup(data_file)
-                    if created:service.archive.update(material_id,state='saved')
                 if not chat['messages'] and not chat.get('titleCustom'):chat['title']=(text.strip() or (files[0]['name'] if files else question))[:36]
                 chat.update(updated=max(int(time.time()*1000),chat.get('updated',0)+1),dialogueActive=True,inputMode='library')
                 user={'id':question_id,'role':'user','text':question,'knowledgeQuestion':True,'mobileRequestId':request}

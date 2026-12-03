@@ -18,6 +18,7 @@ import urllib.request
 import webbrowser
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from contextvars import copy_context
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .local_http import LocalHTTPServer
@@ -721,7 +722,7 @@ class Service:
                     # Keep an existing full archive and give the bounded view its own record.
                     digest=hashlib.sha256(result['text'].encode()).hexdigest()[:20]
                     url=item['url'].split('#')[0]+'#stellar-slice-'+digest
-                    summary_id,_=self.archive.add(result['title']+'（部分对话）',result['text'],url=url)
+                    summary_id,_,_=self.archive.store_material(result['title']+'（部分对话）',result['text'],url=url,company_data=True)
                     self.archive.update(item_id,state='ready' if item['summary'] else 'pending',error='最近片段已另存为一份「部分对话」资料，可在最近归档中查看；已有正文保持不变。')
                 else:
                     self.archive.replace_capture(item_id,result['title'],result['text'],partial=partial)
@@ -888,27 +889,6 @@ class Service:
         self.mobile.sync_receipt(item_id)
         return {'ok':True,'parsed':parsed,'item':self.archive.get(item_id)}
 
-    def save_bookmark(self,url,text,title,context,company_data):
-        with self.lock:
-            # The first committed row must already be safe for startup recovery.
-            item_id,created=self.archive.add(title,text,url,bookmark_only=True)
-            if company_data:company_ai.mark(self.archive,item_id)
-            item=self.archive.get(item_id)
-            active=item_id in self.busy or item_id in self.captures
-            different=item['text']!=text
-            if active and (different or context.strip()):
-                raise ValueError('资料正在处理，请稍后再补充链接说明')
-            enriched=False
-            if different and not item['text'].strip():
-                self.archive.update(item_id,text=text,title=title or item['title'],state='saved',error='')
-                enriched=True
-            elif different:
-                context=context or links.bookmark_context(text,'')
-            contextual=self.archive.save_context(item_id,context,bookmark_only=True)
-            if not active and not different and item['state'] in ('error','pending') and not item['summary'] and not item['additions']:
-                self.archive.update(item_id,state='saved',error='')
-            return {'item':self.archive.get(item_id),'created':created,'updated':enriched or contextual}
-
     def ingest(self, body):
         archive_only=body.get("archive_only") is True
         browser_import=bool(body.get('url') and body.get('text') or body.get('captured_at') or body.get('web_capture') or body.get('company_data') is True)
@@ -917,14 +897,14 @@ class Service:
             annotation=text
             for url in urls:annotation=annotation.replace(url,'')
             title=(str(body.get('title') or '').strip() or (annotation.strip().splitlines()[0].rstrip('：:')[:100] if annotation.strip() else '相关链接与资料' if urls else '组合资料'))
-            try:item_id,created=self.archive.add(title,source,filename='materials.stellar.zip',data=data)
+            deferred=body.get('defer_summary') is True
+            try:
+                item_id,created,_=self.archive.store_material(title,source,filename='materials.stellar.zip',data=data,
+                    archive_only=archive_only or deferred,company_data=browser_import,group_links=links.prepare(urls))
             finally:bundles.cleanup(data)
-            if browser_import:company_ai.mark(self.archive,item_id)
-            if urls:self.archive.update(item_id,group_links=links.prepare(urls))
-            if archive_only:
-                if created:self.archive.update(item_id,state="saved")
-            elif urls:self.read_group_links(item_id,summarize=body.get('defer_summary') is not True and self.archive.settings()['auto_ai'])
-            elif body.get('defer_summary') is not True:self.queue(item_id)
+            if created and not archive_only:
+                if urls:self.read_group_links(item_id,summarize=not deferred and self.archive.settings()['auto_ai'])
+                elif not deferred:self.queue(item_id)
             return {'item':self.item_detail(item_id),'created':created,'updated':False}
         name = Path(str(body.get('filename', '')).replace('\\', '/')).name
         url = str(body.get('url', '')).strip(); text = str(body.get('text', '')).strip()
@@ -934,7 +914,10 @@ class Service:
         bookmark=links.bookmark_url(text) if not (name or url) else ''
         if bookmark:
             validate_url(bookmark)
-            return self.save_bookmark(bookmark,text,title,context,browser_import)
+            with self.lock:
+                item_id,created,updated=self.archive.store_material(title,text,bookmark,bookmark_only=True,
+                    company_data=browser_import,context=context,active_items=self.busy | self.captures.keys())
+                return {'item':self.archive.get(item_id),'created':created,'updated':updated}
         if url: validate_url(url)
         if name:
             data = base64.b64decode(body.get('data', ''), validate=True)
@@ -988,33 +971,26 @@ class Service:
                     expected=requested.split('\n',2)[-1] if requested else canonical
                     if content(existing,canonical)==expected:
                         return {'item':existing,'created':False,'updated':False,'reused':True}
-        if url and text:
-            with self.lock:
-                item_id,created=self.archive.add(title,text,url,name,data,warning,active_items=self.busy | self.captures.keys())
-        else:
-            item_id,created=self.archive.add(title,text,url,name,data,warning,dated_note=resolved.split('\n',2)[-1])
+        save_only=archive_only or (warning==pdf_preview.SCAN_WARNING and not self.archive.settings()['auto_ai'])
+        with self.lock if url else nullcontext():
+            item_id,created,updated=self.archive.store_material(title,text,url,name,data,warning,
+                dated_note=resolved.split('\n',2)[-1],context=context if url else resolved,archive_only=save_only,
+                company_data=browser_import or '公司网络或 VPN' in warning,
+                active_items=self.busy | self.captures.keys() if url else ())
         if created and resolved:
-            self.archive.save_context(item_id,resolved)
             dated_title=resolve(title,reference)
             if dated_title:self.archive.update(item_id,title=dated_title.split('\n',2)[-1][:300])
-        if browser_import or '公司网络或 VPN' in warning:company_ai.mark(self.archive,item_id)
-        with self.lock:
-            if url and context.strip() and (item_id in self.busy or item_id in self.captures):raise ValueError('资料正在处理，请稍后再补充链接说明')
-            contextual=self.archive.save_context(item_id,context) if url else False
-        item = self.archive.get(item_id)
-        enriched = not created and bool(text.strip()) and item['state']=='pending' and item['text']==text
+        item=self.archive.get(item_id)
         if not created and warning==pdf_preview.SCAN_WARNING and item['state']=='needs_content' and not item['text'].strip():
-            self.archive.update(item_id,state='pending',error=warning)
-            enriched=True
-        if archive_only or (warning==pdf_preview.SCAN_WARNING and not self.archive.settings()['auto_ai']):
-            if (created or enriched or contextual) and (item["text"].strip() or warning==pdf_preview.SCAN_WARNING or self.archive.get(item_id)["user_context"].strip()) and item_id not in self.busy:self.archive.update(item_id,state="saved" if not item["summary"] else "ready")
-        elif created or enriched or contextual: self.queue(item_id)
+            self.archive.update(item_id,state='saved' if save_only else 'pending',error=warning)
+            updated=True
+        if not save_only and (created or updated):self.queue(item_id)
         if not archive_only and not item['text'].strip() and not item['user_context'].strip() and url and '请下载文件后拖入知识库' not in warning:
             try: self.start_capture(item_id)
             except (ValueError, OSError): pass
         item=self.archive.get(item_id)
         if self.scan_summary_available(item):item['scan_summary_available']=True
-        return {'item':item,'created':created,'updated':enriched or contextual}
+        return {'item':item,'created':created,'updated':updated}
     def item_detail(self,item_id):
         # A worker updates content before clearing busy under this same lock.
         # Capture both together so a stale body cannot look like a finished job.

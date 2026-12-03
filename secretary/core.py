@@ -318,45 +318,68 @@ class Archive:
                 source_chunks.append((cursor.lastrowid,offset,len(chunk)))
                 db.execute('INSERT INTO search VALUES (?,?,?)',(' '.join(terms(keywords+' '+chunk)),cursor.lastrowid,item_id))
             index_source(db,source_chunks,content)
-    def _fill_bookmark(self,db,item,title,text,url,now):
+    def _fill_bookmark(self,db,item,title,text,url,now,state):
         context=links.bookmark_context(item['text'],item['user_context'])
         db.execute("""UPDATE items SET kind='link',url=?,title=?,text=?,user_context=?,summary='',
                       tags=CASE WHEN tags_manual THEN tags ELSE '[]' END,category='未分类',
-                      state='pending',error='',updated=? WHERE id=?""",
-                   (url,title or item['title'],text,context,now,item['id']))
+                      state=?,error='',updated=? WHERE id=?""",
+                   (url,title or item['title'],text,context,state,now,item['id']))
 
     def add(self, title='', text='', url='', filename='', data=None, warning='', *, dated_note='', bookmark_only=False, active_items=()):
+        ident,created,_=self.store_material(title,text,url,filename,data,warning,dated_note=dated_note,
+                                            bookmark_only=bookmark_only,active_items=active_items)
+        return ident,created
+
+    def store_material(self,title='',text='',url='',filename='',data=None,warning='',*,dated_note='',
+                       bookmark_only=False,archive_only=False,company_data=False,group_links=None,
+                       context='',active_items=()):
+        """Commit content and its processing policy together. Return id, created, updated."""
+        save_only=archive_only or bookmark_only
+        content_state='saved' if save_only else 'pending'
         if isinstance(data,Path):
             with data.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()
         else:digest = hashlib.sha256(data if data is not None else (url or text).encode()).hexdigest()
         if dated_note:digest=dated_digest(text,dated_note)
         now = datetime.now(timezone.utc).isoformat(); item_id = uuid.uuid4().hex
         with self.lock, self.db() as db:
-            old = db.execute("SELECT id,text,title,url,filename,user_context FROM items WHERE trashed_at='' AND (digest=? OR (url=? AND ?!='')) ORDER BY created LIMIT 1", (digest, url, url)).fetchone()
+            # Serialize deduplication with offline importers using another connection.
+            db.execute('BEGIN IMMEDIATE')
+            old = db.execute("SELECT * FROM items WHERE trashed_at='' AND (digest=? OR (url=? AND ?!='')) ORDER BY created LIMIT 1", (digest, url, url)).fetchone()
             if not old and url:
-                old=db.execute("SELECT id,text,title,url,filename,user_context FROM items WHERE trashed_at='' AND kind='note' AND url='' AND bookmark_url(text)=? ORDER BY created LIMIT 1",(url,)).fetchone()
+                old=db.execute("SELECT * FROM items WHERE trashed_at='' AND kind='note' AND url='' AND bookmark_url(text)=? ORDER BY created LIMIT 1",(url,)).fetchone()
             if old:
-                first_capture = (url and old['url'] in ('',url) and not old['filename']
-                                 and old['text']!=text and links.bookmark_url(old['text'])==url)
-                if not bookmark_only and text.strip() and (first_capture or not old['text'].strip()):
-                    if old['id'] in active_items:
-                        raise ValueError('资料正在处理，请稍后编辑或重试')
+                different=old['text']!=text
+                busy=old['id'] in active_items or old['state'] in ('processing','queued_capture','opening_browser','waiting_login','confirming_login','waiting_browser_close','reading')
+                if bookmark_only and different and old['text'].strip():
+                    context=context or links.bookmark_context(text,'')
+                if busy and (context.strip() or bookmark_only and different):
+                    raise ValueError('资料正在处理，请稍后再补充链接说明')
+                if company_data:db.execute("UPDATE items SET company_data=1 WHERE id=?",(old['id'],))
+                first_capture=(not bookmark_only and url and old['url'] in ('',url) and not old['filename']
+                               and different and links.bookmark_url(old['text'])==url)
+                enriched=bool(text.strip() and (first_capture or not old['text'].strip()))
+                if enriched:
+                    if busy:raise ValueError('资料正在处理，请稍后编辑或重试')
                     if first_capture:
-                        self._fill_bookmark(db,old,title,text,url,now)
+                        self._fill_bookmark(db,old,title,text,url,now,content_state)
                     else:
-                        db.execute("UPDATE items SET text=?,title=?,state='pending',error='',updated=? WHERE id=?", (text, title or filename or url, now, old['id']))
+                        db.execute("UPDATE items SET text=?,title=?,state=?,error='',updated=? WHERE id=?", (text,title or (old['title'] if bookmark_only else filename or url),content_state,now,old['id']))
                     if data is not None:
                         bundles.copy_data(data,self.root / 'files' / old['id'])
                         db.execute("UPDATE items SET filename=? WHERE id=?", (filename, old['id']))
-                    self._index(db, old['id'], text)
-                return old['id'], False
+                annotated=self._save_context(db,old['id'],context,save_only) if context and not dated_note else False
+                if enriched and not annotated:self._index(db,old['id'],text)
+                if bookmark_only and not busy and not different and old['state'] in ('error','pending') and not old['summary'] and old['additions']=='[]':
+                    db.execute("UPDATE items SET state='saved',error='',updated=? WHERE id=?",(now,old['id']))
+                return old['id'],False,enriched or annotated
             if data is not None: bundles.copy_data(data,self.root / 'files' / item_id)
             from .pdf_preview import SCAN_WARNING
-            state = 'saved' if bookmark_only else ('pending' if text.strip() or warning==SCAN_WARNING else 'needs_content')
-            db.execute('INSERT INTO items(id,title,kind,url,filename,digest,text,state,error,created,updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                       (item_id, title or filename or url or '未命名笔记', 'file' if filename else ('link' if url else 'note'), url, filename, digest, text, state, warning, now, now))
-            self._index(db, item_id, text)
-        return item_id, True
+            state = content_state if text.strip() or warning==SCAN_WARNING else 'needs_content'
+            db.execute('INSERT INTO items(id,title,kind,url,filename,digest,text,state,error,created,updated,company_data,group_links) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (item_id, title or filename or url or '未命名笔记', 'file' if filename else ('link' if url else 'note'), url, filename, digest, text, state, warning, now, now,int(company_data),json.dumps(group_links or [],ensure_ascii=False)))
+            annotated=self._save_context(db,item_id,context,save_only) if context else False
+            if not annotated:self._index(db,item_id,text)
+        return item_id,True,annotated
     def get(self, item_id, include_trashed=False):
         with self.db() as db: row = db.execute('SELECT * FROM items WHERE id=?', (item_id,)).fetchone()
         if not row or row['trashed_at'] and not include_trashed: raise KeyError('资料不存在')
@@ -369,22 +392,25 @@ class Archive:
         item['attachment_order']=attachment_order.records(item['attachment_order']);item['pdf_reads']=pdf_reading.records(item['pdf_reads']);item['favorite']=bool(item['favorite']);item['pinned']=bool(item['pinned']); item['tags'] = json.loads(item['tags']);item['note_images']=json.loads(item['note_images']);item['additions']=additions.records(item['additions']);item['group_links']=links.records(json.loads(item['group_links']));item['has_group_links']=bool(item['group_links']);item['addition_count']=len(item['additions']);item['base_summary']=item['summary'];item['summary']=additions.combined_summary(date_summary(item['summary'],item['user_context']) if item['kind']=='note' else item['summary'],item['additions']); return item
     def save_context(self,item_id,context,*,bookmark_only=False):
         """Keep submitted annotations independent of fetched/replaced webpage text."""
+        with self.lock,self.db() as db:
+            return self._save_context(db,item_id,context,bookmark_only)
+
+    def _save_context(self,db,item_id,context,save_only):
         if not isinstance(context,str) or len(context)>20000:raise ValueError('链接说明不能超过 20000 个字符')
         context=context.strip()
         if not context:return False
-        with self.lock,self.db() as db:
-            item=db.execute('SELECT * FROM items WHERE id=?',(item_id,)).fetchone()
-            if not item:raise KeyError('资料不存在')
-            previous=item['user_context']
-            if ('\n\n'+context+'\n\n') in ('\n\n'+previous+'\n\n'):return False
-            combined=(previous+'\n\n' if previous else '')+context
-            if len(combined)>20000:raise ValueError('链接说明不能超过 20000 个字符')
-            title=item['title']
-            if title in ('',item['url'],'未命名笔记'):title=context.splitlines()[0].strip().rstrip('：:')[:100] or title
-            state = ('ready' if item['summary'] and item['text'].strip() else 'saved') if bookmark_only else 'pending'
-            db.execute("UPDATE items SET user_context=?,title=?,summary=CASE WHEN trim(text)='' THEN '' ELSE summary END,state=?,error=CASE WHEN ? THEN '' ELSE error END,updated=? WHERE id=?",
-                       (combined,title,state,bookmark_only,datetime.now(timezone.utc).isoformat(),item_id))
-            self._index(db,item_id,item['text'])
+        item=db.execute('SELECT * FROM items WHERE id=?',(item_id,)).fetchone()
+        if not item:raise KeyError('资料不存在')
+        previous=item['user_context']
+        if ('\n\n'+context+'\n\n') in ('\n\n'+previous+'\n\n'):return False
+        combined=(previous+'\n\n' if previous else '')+context
+        if len(combined)>20000:raise ValueError('链接说明不能超过 20000 个字符')
+        title=item['title']
+        if title in ('',item['url'],'未命名笔记'):title=context.splitlines()[0].strip().rstrip('：:')[:100] or title
+        state = ('ready' if item['summary'] and item['text'].strip() else 'saved') if save_only else 'pending'
+        db.execute("UPDATE items SET user_context=?,title=?,summary=CASE WHEN trim(text)='' THEN '' ELSE summary END,state=?,error=CASE WHEN ? THEN '' ELSE error END,updated=? WHERE id=?",
+                   (combined,title,state,save_only,datetime.now(timezone.utc).isoformat(),item_id))
+        self._index(db,item_id,item['text'])
         return True
     def deletion_refs(self):
         with self.db() as db:
@@ -511,7 +537,7 @@ class Archive:
                 (history/(item_id+'-'+uuid.uuid4().hex+'.json')).write_text(json.dumps(previous,ensure_ascii=False))
             if bookmark:
                 with self.db() as db:
-                    self._fill_bookmark(db,previous,title,text,previous['url'],datetime.now(timezone.utc).isoformat())
+                    self._fill_bookmark(db,previous,title,text,previous['url'],datetime.now(timezone.utc).isoformat(),'pending')
                     self._index(db,item_id,text)
                 return True
             self.update(item_id,text=text,title=title or previous['title'],summary='',tags=[],category='未分类',state='pending',error='')

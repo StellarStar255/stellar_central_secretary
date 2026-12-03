@@ -11,11 +11,7 @@ def ingest(service, body):
     if not isinstance(event, str) or not re.fullmatch('[a-f0-9]{32}', event):
         raise ValueError('浏览器采集请求标识无效，请重新加载扩展。')
     target = service.chat_history().get('activeId', '')
-    with service.archive.db() as db:
-        previous = db.execute("SELECT text FROM items WHERE url=? AND trashed_at='' LIMIT 1", (body.get('url', ''),)).fetchone()
     result = service.ingest(body)
-    if previous and previous['text'].strip() == str(body.get('text', '')).strip() and not result['created']:
-        result['updated'] = False
     item = result['item']
     bookmark = body.get('archive_only') is True and bool(body.get('url')) and not body.get('text')
     if not bookmark and item.get('text', '').strip() != str(body.get('text', '')).strip():

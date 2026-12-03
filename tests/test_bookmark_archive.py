@@ -3,6 +3,7 @@ import json
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from secretary.backup_import import import_backup
@@ -141,6 +142,41 @@ class BookmarkArchiveTests(unittest.TestCase):
                 self.assertEqual(restarted.archive.get(item['id'])['state'],'saved')
             finally:
                 restarted.close()
+
+    def test_first_commit_includes_capture_policy_and_annotation(self):
+        url='https://reading.example.invalid/list'
+        for first_bookmark,save_only in ((False,True),(True,True),(True,False)):
+            with self.subTest(first_bookmark=first_bookmark,save_only=save_only), tempfile.TemporaryDirectory() as root:
+                service=Service(root)
+                try:
+                    service.archive.set_company_mode(True)
+                    if first_bookmark:service.ingest({'text':'收藏：诗歌\n'+url})
+                    original_db=service.archive.db
+                    @contextmanager
+                    def interrupt_after_write(*args,**kwargs):
+                        with original_db(*args,**kwargs) as db:
+                            yield db
+                            written=db.total_changes
+                        if written:raise RuntimeError('test interruption after commit')
+                    with patch.object(service.archive,'db',interrupt_after_write):
+                        with self.assertRaisesRegex(RuntimeError,'after commit'):
+                            service.ingest({'url':url,'text':'Library reading at noon.','context':'书会',
+                                            'archive_only':save_only})
+                finally:service.close()
+                restarted=Service(root)
+                try:
+                    row,=restarted.archive.list()
+                    item=restarted.archive.get(row['id'])
+                    self.assertEqual(item['state'],'saved' if save_only else 'pending')
+                    self.assertTrue(item['company_data'])
+                    self.assertIn('书会',item['user_context'])
+                    self.assertTrue(restarted.archive.retrieve('书会'))
+                    if not save_only:
+                        with patch('secretary.ai.run') as model:
+                            restarted.queue(item['id'])
+                            self.assertEqual(restarted.archive.get(item['id'])['state'],'saved')
+                            model.assert_not_called()
+                finally:restarted.close()
 
     def test_repeat_restore_and_legacy_edits(self):
         url = 'https://catalog.example.invalid/collection?sort=date#spring'

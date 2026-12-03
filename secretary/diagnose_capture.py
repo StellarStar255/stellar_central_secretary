@@ -14,7 +14,7 @@ def persist_capture(root,result):
     if not isinstance(text,str) or not text.strip() or len(text)>2_000_000:
         raise ValueError('正文为空或超过 200 万字符，未写入知识库。')
     archive=Archive(root,recover=False)
-    item_id,created=archive.add(title=result.get('title',''),text=text,url=url)
+    item_id,created,_=archive.store_material(title=result.get('title',''),text=text,url=url,company_data=True)
     if not created:
         if archive.get(item_id)['state'] in ('processing','reading','opening_browser','waiting_login','confirming_login'):
             raise RuntimeError('资料正在处理，本次采集文件已保留，请等待处理结束后重试。')

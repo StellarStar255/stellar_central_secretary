@@ -2,22 +2,26 @@
 import argparse
 import json
 from pathlib import Path
-from . import ai, network, model_api, summary_language
+from . import ai, company_ai, network, model_api, summary_language
 from .core import Archive
 
 
 def retry(archive, item_id):
     # Claim only an idle source. Another retry must not launch a second model call.
     with archive.db() as db:
-        changed = db.execute("UPDATE items SET state='processing',error='' WHERE id=? AND state IN ('error','pending','ready') AND length(trim(text))>0", (item_id,)).rowcount
+        changed = db.execute("UPDATE items SET state='processing',error='' WHERE id=? AND state IN ('error','pending','ready','saved') AND length(trim(text))>0", (item_id,)).rowcount
     if not changed:
         raise RuntimeError('该资料正在处理或尚无正文，本次没有重复启动任务。')
     try:
         item = archive.get(item_id)
         settings=archive.settings();proxy=settings['model_proxy'];name=settings['backend']
         backend={**model_api.prepare(archive.root,{}),'_proxy':proxy} if name=='api' else ai.CLIBackend(name,proxy)
+        company_ai.require(archive,backend,[item_id])
         with summary_language.preferences(settings):
             archive.update(item_id, **ai.summary_fields(item, backend))
+    except company_ai.ApprovalRequired:
+        archive.update(item_id,state='ready' if item['summary'] else 'saved',error=company_ai.PENDING)
+        raise
     except BaseException as exc:
         archive.update(item_id, state='error', error=str(exc)[:1600] or '摘要任务已中断，可重新运行。')
         raise
