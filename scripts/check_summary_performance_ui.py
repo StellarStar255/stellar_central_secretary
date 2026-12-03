@@ -1,16 +1,16 @@
 """Synthetic delayed-model UI checks: independent lanes, progress and archive-only."""
 import json,os,sys,tempfile,threading,time
 from pathlib import Path
-from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 from playwright.sync_api import sync_playwright,expect
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+from secretary.local_http import LocalHTTPServer
 from secretary import ai
 from secretary.server import Service,handler
 
 with tempfile.TemporaryDirectory() as root:
  service=Service(root);service.archive.configure('codex',True)
- server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
+ server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
  long_started=threading.Event();short_started=threading.Event();release_long=threading.Event();release_short=threading.Event()
  def model(item,*args,**kwargs):
   ai.report('waiting_model')

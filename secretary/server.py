@@ -878,6 +878,27 @@ class Service:
         self.mobile.sync_receipt(item_id)
         return {'ok':True,'parsed':parsed,'item':self.archive.get(item_id)}
 
+    def save_bookmark(self,url,text,title,context,company_data):
+        with self.lock:
+            # The first committed row must already be safe for startup recovery.
+            item_id,created=self.archive.add(title,text,url,bookmark_only=True)
+            if company_data:company_ai.mark(self.archive,item_id)
+            item=self.archive.get(item_id)
+            active=item_id in self.busy or item_id in self.captures
+            different=item['text']!=text
+            if active and (different or context.strip()):
+                raise ValueError('资料正在处理，请稍后再补充链接说明')
+            enriched=False
+            if different and not item['text'].strip():
+                self.archive.update(item_id,text=text,title=title or item['title'],state='saved',error='')
+                enriched=True
+            elif different:
+                context=context or text
+            contextual=self.archive.save_context(item_id,context,bookmark_only=True)
+            if not active and not different and item['state'] in ('error','pending') and not item['summary'] and not item['additions']:
+                self.archive.update(item_id,state='saved',error='')
+            return {'item':self.archive.get(item_id),'created':created,'updated':enriched or contextual}
+
     def ingest(self, body):
         archive_only=body.get("archive_only") is True
         browser_import=bool(body.get('url') and body.get('text') or body.get('captured_at') or body.get('web_capture') or body.get('company_data') is True)
@@ -902,8 +923,8 @@ class Service:
         title = str(body.get('title', '')).strip(); data = None; warning = ''
         bookmark=links.bookmark_url(text) if not (name or url) else ''
         if bookmark:
-            url=bookmark
-            archive_only=True
+            validate_url(bookmark)
+            return self.save_bookmark(bookmark,text,title,context,browser_import)
         if url: validate_url(url)
         if name:
             data = base64.b64decode(body.get('data', ''), validate=True)
@@ -964,14 +985,8 @@ class Service:
             if dated_title:self.archive.update(item_id,title=dated_title.split('\n',2)[-1][:300])
         if browser_import or '公司网络或 VPN' in warning:company_ai.mark(self.archive,item_id)
         with self.lock:
-            if bookmark and not created and self.archive.get(item_id)['text']!=text:
-                context=context or text
             if url and context.strip() and (item_id in self.busy or item_id in self.captures):raise ValueError('资料正在处理，请稍后再补充链接说明')
             contextual=self.archive.save_context(item_id,context) if url else False
-            if bookmark and not created and item_id not in self.busy and item_id not in self.captures:
-                previous=self.archive.get(item_id)
-                if previous['state']=='error' and previous['text']==text and not previous['additions'] and not previous['summary']:
-                    self.archive.update(item_id,state='saved',error='')
         item = self.archive.get(item_id)
         enriched = not created and bool(text.strip()) and item['state']=='pending' and item['text']==text
         if not created and warning==pdf_preview.SCAN_WARNING and item['state']=='needs_content' and not item['text'].strip():

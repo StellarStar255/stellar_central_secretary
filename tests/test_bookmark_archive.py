@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +31,42 @@ class BookmarkArchiveTests(unittest.TestCase):
                                      (item['id'], 'saved', ''))
                     queue.assert_not_called()
             finally:
+                service.close()
+
+    def test_interrupted_save_and_older_pending_bookmark_restart_locally(self):
+        text = '保存：\n散步书单\nhttps://books.example.invalid/walk'
+        with tempfile.TemporaryDirectory() as root:
+            service = Service(root)
+            try:
+                with patch.object(service.archive,'get',side_effect=RuntimeError('simulated interruption')):
+                    with self.assertRaisesRegex(RuntimeError,'interruption'):
+                        service.ingest({'text':text})
+                item, = service.archive.list()
+                self.assertEqual(item['state'],'saved')
+                service.archive.update(item['id'],state='pending')
+                note,_ = service.archive.add('普通笔记','可整理的普通正文')
+            finally:
+                service.close()
+            restarted = Service(root)
+            try:
+                self.assertEqual(restarted.archive.get(item['id'])['state'],'saved')
+                self.assertEqual(restarted.archive.get(note)['state'],'pending')
+            finally:
+                restarted.close()
+
+    def test_copy_of_empty_link_cannot_overwrite_active_capture(self):
+        url = 'https://books.example.invalid/summer'
+        with tempfile.TemporaryDirectory() as root:
+            service = Service(root)
+            try:
+                ident,_ = service.archive.add('夏季书目',url=url)
+                before = service.archive.get(ident)
+                service.captures[ident] = threading.Event()
+                with self.assertRaisesRegex(ValueError,'正在处理'):
+                    service.ingest({'text':'归档：\n夏季书目\n'+url})
+                self.assertEqual(service.archive.get(ident), before)
+            finally:
+                service.captures.clear()
                 service.close()
 
     def test_repeat_restore_and_legacy_edits(self):
