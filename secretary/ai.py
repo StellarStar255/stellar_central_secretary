@@ -256,7 +256,11 @@ def run(prompt, backend, images=None, timeout=240, reasoning_effort=None):
                 except ValueError: continue
                 item = event.get('item') or {}
                 if event.get('type') == 'item.completed' and item.get('type') == 'agent_message': messages.append(item.get('text', ''))
-                if event.get('type') in ('error', 'turn.failed'): error = str(event.get('error') or event.get('message') or event)
+                if event.get('type') == 'turn.failed':
+                    raise RuntimeError(str(event.get('error') or event.get('message') or event)[:1200])
+                if event.get('type') == 'error': error = str(event.get('message') or event.get('error') or event)
+                # Codex can emit reconnect errors before completing the same turn.
+                if event.get('type') == 'turn.completed': error = ''
             if error: raise RuntimeError(error[:1200])
             answer = '\n'.join(messages)
         if not answer.strip(): raise RuntimeError('模型没有返回有效内容，请检查 CLI 登录状态。')

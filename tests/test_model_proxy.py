@@ -60,6 +60,21 @@ class ModelProxyTest(unittest.TestCase):
                 self.assertEqual(ai.run('Connection test',ai.CLIBackend(name,{'mode':'custom','url':'http://127.0.0.1:4567'})),'OK')
                 self.assertEqual(popen.call_args.kwargs['env']['HTTPS_PROXY'],'http://127.0.0.1:4567')
 
+    def test_codex_reconnect_respects_the_final_turn_status(self):
+        reconnect = {'type':'error','message':'Reconnecting... 5/5 (tls handshake eof)'}
+        answer = {'type':'item.completed','item':{'type':'agent_message','text':'OK'}}
+        proc = Mock(returncode=0)
+        backend = ai.CLIBackend('codex', {'mode':'direct'})
+        with patch.object(ai,'executable',return_value='synthetic-cli'), patch.object(ai.subprocess,'Popen',return_value=proc):
+            for final in ('turn.completed','turn.failed'):
+                events = [reconnect, answer, {'type':final,'error':{'message':'disconnected'}}]
+                proc.communicate.return_value = ('\n'.join(map(json.dumps,events)), '')
+                if final == 'turn.completed':
+                    self.assertEqual(ai.run('Fixture',backend),'OK')
+                else:
+                    with self.assertRaisesRegex(RuntimeError,'disconnected'):
+                        ai.run('Fixture',backend)
+
     def test_api_explicit_proxy_handler_and_local_endpoint_bypass(self):
         for base,mode,expected in [('https://example.com/v1','custom',{'http':'http://127.0.0.1:4567','https':'http://127.0.0.1:4567'}),('https://example.com/v1','direct',{}),('http://127.0.0.1:9999/v1','custom',{})]:
             config={**model_api.DEFAULT,'base_url':base,'use_key':False,'_proxy':{'mode':mode,'url':'http://127.0.0.1:4567'}}

@@ -901,7 +901,9 @@ class Service:
         if not isinstance(context,str) or len(context)>20000:raise ValueError('链接说明不能超过 20000 个字符')
         title = str(body.get('title', '')).strip(); data = None; warning = ''
         bookmark=links.bookmark_url(text) if not (name or url) else ''
-        if bookmark:url=bookmark
+        if bookmark:
+            url=bookmark
+            archive_only=True
         if url: validate_url(url)
         if name:
             data = base64.b64decode(body.get('data', ''), validate=True)
@@ -966,6 +968,10 @@ class Service:
                 context=context or text
             if url and context.strip() and (item_id in self.busy or item_id in self.captures):raise ValueError('资料正在处理，请稍后再补充链接说明')
             contextual=self.archive.save_context(item_id,context) if url else False
+            if bookmark and not created and item_id not in self.busy and item_id not in self.captures:
+                previous=self.archive.get(item_id)
+                if previous['state']=='error' and previous['text']==text and not previous['additions'] and not previous['summary']:
+                    self.archive.update(item_id,state='saved',error='')
         item = self.archive.get(item_id)
         enriched = not created and bool(text.strip()) and item['state']=='pending' and item['text']==text
         if not created and warning==pdf_preview.SCAN_WARNING and item['state']=='needs_content' and not item['text'].strip():

@@ -20,7 +20,7 @@ for plain in ['curl ' + url, '归档：\ncurl ' + url, '记录：\n```\n' + url 
 
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
     service = Service(folder)
-    service.archive.configure('codex', False)
+    service.archive.configure('codex', True)
     legacy_url = url.replace('edition=2','edition=1')
     legacy, _ = service.archive.add('原有书目', body.replace('周末', '昨日').replace(url,legacy_url))
     with service.archive.db() as db:
@@ -58,11 +58,19 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             assert opened.value.url == expected_url
             opened.value.close()
 
-        with patch('secretary.server.fetch_page', side_effect=AssertionError('Unexpected fetch')) as fetch:
+        with patch('secretary.server.fetch_page', side_effect=AssertionError('Unexpected fetch')) as fetch, patch.object(service, 'queue') as queue:
             page.locator('#message-input').fill(body)
             page.locator('#send-button').click()
             card = page.locator('#messages .archive-card').last
             expect(card).to_contain_text('周末书单')
+            ident = card.get_attribute('data-id')
+            read_button = page.locator(f'#messages [data-capture="{ident}"]')
+            service.summary_jobs.enqueue(ident, short=True)
+            page.evaluate('refresh()')
+            expect(read_button).to_be_disabled()
+            service.summary_jobs.finish(ident)
+            page.evaluate('refresh()')
+            expect(read_button).to_be_enabled()
             link = page.locator('#messages .user .message-body a')
             expect(link).to_have_attribute('href', url)
             for theme in ('dark', 'light'):
@@ -122,6 +130,8 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             page.locator('#preview-full').click()
             expect(page.get_by_role('link',name='打开原链接')).to_have_attribute('href',legacy_url)
             fetch.assert_not_called()
+            queue.assert_not_called()
+            expect(card).to_contain_text('已归档，未总结')
         with service.archive.db() as db:
             assert db.execute("SELECT count(*) FROM items WHERE kind='link' AND url=? AND text=?", (url,body)).fetchone()[0] == 1
             assert db.execute("SELECT url FROM items WHERE id=?", (legacy,)).fetchone()[0] == ''

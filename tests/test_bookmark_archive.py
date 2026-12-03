@@ -15,6 +15,23 @@ class BookmarkArchiveTests(unittest.TestCase):
         self.assertFalse(bookmark_url('归档：\ncurl '+chr(92)+'\n'+url))
         self.assertFalse(bookmark_url('归档：\n'+url+'，https://example.invalid/'))
 
+    def test_resave_failed_bookmark_with_auto_summary_enabled(self):
+        text = '归档\n\n春季书单\nhttps://catalog.example.invalid/spring'
+        with tempfile.TemporaryDirectory() as root:
+            service = Service(root)
+            try:
+                service.archive.configure('codex', True)
+                with patch.object(service,'queue') as queue:
+                    item = service.ingest({'text':text})['item']
+                    self.assertEqual(item['state'],'saved')
+                    service.archive.update(item['id'],state='error',error='fixture error')
+                    recovered = service.ingest({'text':text})['item']
+                    self.assertEqual((recovered['id'], recovered['state'], recovered['error']),
+                                     (item['id'], 'saved', ''))
+                    queue.assert_not_called()
+            finally:
+                service.close()
+
     def test_repeat_restore_and_legacy_edits(self):
         url = 'https://catalog.example.invalid/collection?sort=date#spring'
         text = '归档：\n\n阅读记录\n' + url
