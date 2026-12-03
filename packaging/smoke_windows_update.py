@@ -58,7 +58,9 @@ def main():
         from secretary.local_backups import Backups
         backup_dir=root/'custom snapshots'/'Stellar Secretary Backups'
         Backups(archive).configure({'folder':str(backup_dir)})
-        item_id,_=archive.add('Windows update fixture','Preserve this local reference during update.')
+        item_id, _, _ = archive.store_material(
+            'Windows update fixture', 'Preserve this local reference during update.', archive_only=True)
+        assert archive.get(item_id)['state'] == 'saved'
         with archive.db() as db:before=[tuple(row) for row in db.execute('SELECT * FROM items ORDER BY id')]
         with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         address=f'http://127.0.0.1:{port}'
