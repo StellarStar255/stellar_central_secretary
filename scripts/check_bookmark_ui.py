@@ -41,6 +41,18 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             page.locator('#send-button').click()
             card = page.locator('#messages .archive-card').last
             expect(card).to_contain_text('周末书单')
+            link = page.locator('#messages .user .message-body a')
+            expect(link).to_have_attribute('href', url)
+            for theme in ('dark', 'light'):
+                page.emulate_media(color_scheme=theme)
+                link.hover()
+                expect(link).to_have_css('text-decoration-line', 'underline')
+            page.mouse.move(0, 0)
+            link.focus()
+            page.keyboard.press('Tab')
+            page.keyboard.press('Shift+Tab')
+            expect(link).to_be_focused()
+            expect(link).to_have_css('text-decoration-line', 'underline')
             for entry in [card, page.locator('#recent-items .recent-item').first]:
                 with page.expect_popup() as opened:
                     entry.dblclick(delay=50)
