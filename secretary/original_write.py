@@ -16,16 +16,24 @@ def _settle(root, db):
         raise ValueError('原件导入工作目录无效')
     if not stage.exists():
         return
-    for marker in stage.iterdir():
-        match = re.fullmatch(r'([a-f0-9]{32})-([a-f0-9]{64})', marker.name)
-        if not match:
+    if not stage.is_dir():
+        raise ValueError('原件导入工作目录无效')
+    operation = None
+    for entry in stage.iterdir():
+        if entry.is_symlink() or not entry.is_file():
+            raise ValueError('原件导入工作目录含有未知文件，已保留')
+        if entry.name in {'incoming', 'previous', 'new-file'}:
             continue
-        item_id, digest = match.groups()
+        marker = re.fullmatch(r'([a-f0-9]{32})-([a-f0-9]{64})', entry.name)
+        if not marker or operation:
+            raise ValueError('原件导入工作目录含有未知文件，已保留')
+        operation = marker.groups()
+    if operation:
+        item_id, digest = operation
         row = db.execute('SELECT digest,filename FROM items WHERE id=?', (item_id,)).fetchone()
-        if row and row['filename'] and row['digest'] == digest:
-            break
+        committed = row and row['filename'] and row['digest'] == digest
         target = root / 'files' / item_id
-        if not (stage / 'incoming').exists() and target.is_file():
+        if not committed and not (stage / 'incoming').exists() and target.is_file():
             # A later edit outside this import may already own the destination.
             with target.open('rb') as stream:
                 installed = hashlib.file_digest(stream, 'sha256').hexdigest() == digest
@@ -35,7 +43,6 @@ def _settle(root, db):
                     previous.replace(target)
                 elif (stage / 'new-file').exists():
                     target.unlink()
-        break
     shutil.rmtree(stage)
 
 
@@ -48,7 +55,7 @@ def locked(archive):
 
 
 def recover(archive):
-    if (archive.root / '.stellar-original-write').exists():
+    if os.path.lexists(archive.root / '.stellar-original-write'):
         with locked(archive):
             pass
 

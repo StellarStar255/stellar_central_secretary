@@ -108,6 +108,15 @@ class BackupImportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '无效路径'):
             import_backup(self.target, buffer.getvalue())
 
+    def test_recovery_preserves_unrecognized_work_directory_contents(self):
+        stage = self.target.root / '.stellar-original-write'
+        stage.mkdir()
+        original = stage / 'reading-list.txt'
+        original.write_bytes(b'Books about gardens')
+        with self.assertRaisesRegex(ValueError, '已保留'):
+            Archive(self.target.root)
+        self.assertEqual(original.read_bytes(), b'Books about gardens')
+
     def test_index_failure_rolls_back_rows_and_originals(self):
         self.source.archive.add('原件', '正文', filename='a.txt', data=b'original')
         with patch.object(self.target, '_index', side_effect=RuntimeError('index failure')):
