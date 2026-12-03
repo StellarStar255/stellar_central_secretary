@@ -79,6 +79,10 @@ def _import_backup(archive, data,stage):
             if filename and (PurePosixPath(filename).name != filename or '\\' in filename or filename in ('.', '..')):
                 raise ValueError('备份中的原文件名无效')
             url = item.get('url', '')
+            if not url and not filename and item.get('kind', 'note') == 'note':
+                url = links.bookmark_url(item.get('text', ''))
+                if url:
+                    item['url'] = url
             parsed = urlsplit(url)
             if url and (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password):
                 raise ValueError('备份包含无效的资料链接')
@@ -125,11 +129,14 @@ def _import_backup(archive, data,stage):
                 for item, content, digest,attachments,batches,batch_files in prepared:
                     url = item.get('url', '')
                     trash=item.get('trashed_at','')
-                    existing=db.execute("SELECT 1 FROM items WHERE trashed_at=? AND (digest=? OR (url=? AND ?!=''))",
+                    company_data = bool(item.get('company_data', bool(url)))
+                    existing=db.execute("SELECT id FROM items WHERE trashed_at=? AND (digest=? OR (url=? AND ?!=''))",
                                         (trash,digest,url,url)).fetchone()
                     if not existing and url:
-                        existing=db.execute("SELECT 1 FROM items WHERE trashed_at=? AND kind='note' AND url='' AND bookmark_url(text)=?",(trash,url)).fetchone()
+                        existing=db.execute("SELECT id FROM items WHERE trashed_at=? AND kind='note' AND url='' AND bookmark_url(text)=?",(trash,url)).fetchone()
                     if existing:
+                        if company_data:
+                            db.execute('UPDATE items SET company_data=1 WHERE id=? AND company_data=0', (existing['id'],))
                         skipped += 1
                         continue
                     item_id = uuid.uuid4().hex
@@ -153,7 +160,11 @@ def _import_backup(archive, data,stage):
                             with raw.open('rb') as src:shutil.copyfileobj(src,stream,1024*1024)
                         if batch['state']=='processing':batch.update(state='error',error='上次追加整理被中断，可重新生成补充摘要')
                     state = item.get('state', 'pending')
-                    if state in ('opening_browser','queued_capture','waiting_login','confirming_login','waiting_browser_close','reading'):
+                    error = item.get('error', '')
+                    if state in ('pending', 'processing') and not filename and url and links.bookmark_url(text) == url:
+                        state = 'ready' if summary else 'saved'
+                        error = ''
+                    elif state in ('opening_browser','queued_capture','waiting_login','confirming_login','waiting_browser_close','reading'):
                         state='ready' if summary else ('saved' if text.strip() else 'needs_content')
                     elif state not in ('ready', 'pending', 'error', 'needs_content', 'saved'):
                         state = 'ready' if summary else ('pending' if text.strip() else 'needs_content')
@@ -164,12 +175,12 @@ def _import_backup(archive, data,stage):
                                (item_id, item.get('title') or filename or url or '未命名资料',
                                 kind, url, filename, digest,
                                 text, summary, json.dumps(item.get('tags', []), ensure_ascii=False),
-                                item.get('category') or '未分类', state, item.get('error', ''),
+                                item.get('category') or '未分类', state, error,
                                 item.get('created') or now, item.get('updated') or now,int(item.get('tags_manual',0)),item.get('note',''),json.dumps(note_images,ensure_ascii=False),0))
                     db.execute('UPDATE items SET vision_text=?,user_context=? WHERE id=?',(item.get('vision_text','')[:60000],item.get('user_context','')[:20000],item_id))
                     db.execute('UPDATE items SET additions=?,group_links=? WHERE id=?',(json.dumps(batches,ensure_ascii=False),json.dumps(item.get('group_links',[]),ensure_ascii=False),item_id))
                     db.execute('UPDATE items SET favorite=?,pinned=?,last_viewed=?,trashed_at=? WHERE id=?',(int(item.get('favorite',False)),int(item.get('pinned',False)),item.get('last_viewed',''),item.get('trashed_at',''),item_id))
-                    db.execute('UPDATE items SET company_data=? WHERE id=?',(int(bool(item.get('company_data',bool(item.get('url'))))),item_id))
+                    db.execute('UPDATE items SET company_data=? WHERE id=?',(int(company_data),item_id))
                     selected={((batch_map.get(token.split(':')[0],token.split(':')[0]))+':'+token.split(':')[1]):entry for token,entry in item.get('pdf_reads',{}).items()}
                     db.execute('UPDATE items SET pdf_reads=? WHERE id=?',(json.dumps(selected,ensure_ascii=False),item_id))
                     db.execute('UPDATE items SET attachment_order=? WHERE id=?',(json.dumps(attachment_order.remap(item['attachment_order'],batch_map)),item_id))

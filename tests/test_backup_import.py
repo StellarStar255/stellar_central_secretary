@@ -108,6 +108,31 @@ class BackupImportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '无效路径'):
             import_backup(self.target, buffer.getvalue())
 
+    def test_legacy_bookmark_import_recognizes_url_and_restores_saved_state(self):
+        url = 'https://shelves.example.invalid/poems'
+        old = {'id': 'a' * 32, 'kind': 'note', 'text': '收藏：诗集\n' + url,
+               'state': 'processing', 'error': 'interrupted'}
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as backup:
+            backup.writestr('archive.json', json.dumps([old]))
+        data = buffer.getvalue()
+        self.assertEqual(import_backup(self.target, data)['imported'], 1)
+        row, = self.target.list()
+        self.assertEqual((row['kind'], row['url'], row['state']), ('link', url, 'saved'))
+        self.assertFalse(self.target.get(row['id'])['error'])
+        current = self.source.ingest({'text': '归档：本月选读\n' + url})['item']
+        self.assertEqual(import_backup(self.source.archive, data)['skipped'], 1)
+        self.assertEqual(self.source.archive.get(current['id'])['text'], current['text'])
+
+    def test_merge_keeps_company_protection_on_an_existing_copy(self):
+        content = 'Spring reading club programme'
+        existing, _ = self.target.add('My edition', content)
+        self.source.ingest({'text': content, 'company_data': True, 'archive_only': True})
+        self.assertEqual(import_backup(self.target, self.backup())['skipped'], 1)
+        current = self.target.get(existing)
+        self.assertTrue(current['company_data'])
+        self.assertEqual(current['title'], 'My edition')
+
     def test_recovery_preserves_unrecognized_work_directory_contents(self):
         stage = self.target.root / '.stellar-original-write'
         stage.mkdir()
