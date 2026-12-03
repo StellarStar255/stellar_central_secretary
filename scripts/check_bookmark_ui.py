@@ -12,7 +12,7 @@ from secretary.local_http import LocalHTTPServer
 from secretary.server import Service, handler
 from secretary.links import bookmark_url
 
-url = 'https://catalog.example.invalid/books/series_(two)?edition=2&sort=title#notes'
+url = 'https://catalog.example.invalid/books/series_(two)?edition=2&sort=title&collection='+('reading-list-'*12)+'2026#notes'
 body = '归档：\n\n周末书单\n' + url
 for plain in ['curl ' + url, '归档：\ncurl ' + url, '记录：\n```\n' + url + '\n```',
               '归档：\n' + url + '\nhttps://example.invalid/', '归档：\nhttps://a:b@example.invalid/']:
@@ -36,6 +36,28 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         context.grant_permissions(['clipboard-read','clipboard-write'],origin=base)
         page = context.new_page()
         page.goto(base)
+        def check_reading_link(selector, expected_url):
+            anchor = page.locator(selector)
+            expect(anchor).to_have_attribute('href', expected_url)
+            anchor.scroll_into_view_if_needed()
+            # Use a visible text fragment, since a wrapped anchor's bounding box
+            # also contains empty space after its last line.
+            x, y = anchor.evaluate('a => {const r=a.getClientRects()[0];return [r.left+r.width/2,r.top+r.height/2]}')
+            page.mouse.move(x, y)
+            assert anchor.evaluate("a => a.matches(':hover')")
+            expect(anchor).to_have_css('text-decoration-line', 'underline')
+            page.mouse.move(0, 0)
+            anchor.focus()
+            page.keyboard.press('Shift+Tab')
+            page.keyboard.press('Tab')
+            expect(anchor).to_be_focused()
+            expect(anchor).to_have_css('text-decoration-line', 'underline')
+            with page.expect_popup() as opened:
+                page.keyboard.press('Enter')
+            opened.value.wait_for_load_state()
+            assert opened.value.url == expected_url
+            opened.value.close()
+
         with patch('secretary.server.fetch_page', side_effect=AssertionError('Unexpected fetch')) as fetch:
             page.locator('#message-input').fill(body)
             page.locator('#send-button').click()
@@ -45,6 +67,14 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             expect(link).to_have_attribute('href', url)
             for theme in ('dark', 'light'):
                 page.emulate_media(color_scheme=theme)
+                link.scroll_into_view_if_needed()
+                points = link.evaluate('a => Array.from(a.getClientRects(), r => [r.left+r.width/2, r.top+r.height/2])')
+                assert len(points) >= 2, 'Expected the address to wrap'
+                for x, y in points:
+                    page.mouse.move(x, y)
+                    expect(link).to_have_css('text-decoration-line', 'underline')
+                page.mouse.move(0, 0)
+                expect(link).to_have_css('text-decoration-line', 'none')
                 link.hover()
                 expect(link).to_have_css('text-decoration-line', 'underline')
             page.mouse.move(0, 0)
@@ -53,6 +83,11 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             page.keyboard.press('Shift+Tab')
             expect(link).to_be_focused()
             expect(link).to_have_css('text-decoration-line', 'underline')
+            with page.expect_popup() as opened:
+                page.keyboard.press('Enter')
+            opened.value.wait_for_load_state()
+            assert opened.value.url == url
+            opened.value.close()
             for entry in [card, page.locator('#recent-items .recent-item').first]:
                 with page.expect_popup() as opened:
                     entry.dblclick(delay=50)
@@ -60,10 +95,17 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
                 assert opened.value.url == url
                 opened.value.close()
             card.click()
+            check_reading_link('#detail-content .archived-body a', url)
+            toggle = page.locator('#detail-reader-toggle')
+            toggle.click()
+            expect(toggle).to_have_attribute('aria-expanded', 'true')
+            check_reading_link('#detail-content .archived-body a', url)
+            toggle.click()
             expect(page.get_by_role('link',name='打开原链接')).to_have_attribute('href',url)
             page.locator('#copy-url').click()
             assert page.evaluate('navigator.clipboard.readText()') == url
             page.reload()
+            check_reading_link('#messages .user .message-body a', url)
             page.locator('#library-open').click()
             page.locator('#kind-filter').select_option('link')
             rows = page.locator('#items .library-row')
@@ -76,6 +118,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
             opened.value.close()
             old.click()
             expect(page.locator('#preview-original')).to_have_attribute('href',legacy_url)
+            check_reading_link('#preview-text a', legacy_url)
             page.locator('#preview-full').click()
             expect(page.get_by_role('link',name='打开原链接')).to_have_attribute('href',legacy_url)
             fetch.assert_not_called()
