@@ -33,6 +33,19 @@ def bookmark_url(text):
     return url
 
 
+def bookmark_context(text, previous):
+    """Keep the caption from a recognized bookmark when its page is first read."""
+    content = _SAVE_PREFIX.sub('', text.lstrip(), count=1)
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    caption = lines[0] if len(lines)==2 else ''
+    if not caption or caption in previous.split('\n\n'):
+        return previous
+    combined = '\n\n'.join(filter(None, (caption, previous)))
+    if len(combined)>20000:
+        raise ValueError('链接说明不能超过 20000 个字符')
+    return combined
+
+
 def extract(text):
     return list(dict.fromkeys(re.findall(r'https?://[^\s<>"，。！？；）)]+',text)))
 

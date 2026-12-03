@@ -541,7 +541,14 @@ class Service:
     def queue(self, item_id, force=False, full_pdf=False, pdf_new=False):
         item = self.archive.get(item_id)
         if self.stopping:return
-        if not (item['text'].strip() or item.get('user_context','').strip() or image_formats.is_image(item['filename']) or self.scan_summary_available(item) or pdf_reading.index_text(item.get('pdf_reads',{})).strip()) or (not force and not self.archive.settings()['auto_ai']): return
+        if not (item['text'].strip() or item.get('user_context','').strip() or image_formats.is_image(item['filename']) or self.scan_summary_available(item) or pdf_reading.index_text(item.get('pdf_reads',{})).strip()): return
+        if not force and not self.archive.settings()['auto_ai']:
+            with self.lock:
+                if item_id not in self.busy and item_id not in self.captures:
+                    current=self.archive.get(item_id)
+                    if current['state']=='pending':
+                        self.archive.update(item_id,state='ready' if current['summary'] else 'saved')
+            return
         if company_ai.restricted(item):
             try:self.model_backend(item_ids=[item_id])
             except company_ai.ApprovalRequired:
@@ -709,8 +716,8 @@ class Service:
             partial = result.get('partial',False)
             with self.lock:
                 if stop.is_set() or item_id in self.trash_cancellations:raise browser_reader.CaptureCancelled('已停止读取。')
-                self.archive.get(item_id)
-                if partial and item['text'] and not item['text'].startswith(browser_reader.PARTIAL_PREFIX):
+                item=self.archive.get(item_id)
+                if partial and item['text'] and not item['text'].startswith(browser_reader.PARTIAL_PREFIX) and links.bookmark_url(item['text'])!=item['url']:
                     # Keep an existing full archive and give the bounded view its own record.
                     digest=hashlib.sha256(result['text'].encode()).hexdigest()[:20]
                     url=item['url'].split('#')[0]+'#stellar-slice-'+digest
@@ -731,7 +738,10 @@ class Service:
                 if item_id not in self.trash_cancellations:
                     try:item=self.archive.get(item_id)
                     except KeyError:pass
-                    else:self.archive.update(item_id, state='ready' if item['summary'] else ('error' if item['text'] else 'needs_content'), error=str(exc)[:1600])
+                    else:
+                        state='ready' if item['summary'] else 'needs_content'
+                        if item['text'] and not item['summary']:state='saved' if stop.is_set() else 'error'
+                        self.archive.update(item_id,state=state,error='已停止读取，已有资料保持不变。' if stop.is_set() else str(exc)[:1600])
         finally:
             with self.lock:
                 self.capture_records.setdefault(item_id,{'started':time.monotonic(),'force_summary':force_summary}).update(ended=time.monotonic(),stage='stopped' if stop.is_set() else 'done' if completed else 'error')
@@ -791,7 +801,7 @@ class Service:
                 if item_id in self.capture_records:self.capture_records[item_id].update(ended=time.monotonic(),stage='stopped')
                 self.captures.pop(item_id,None);self.login_confirmations.pop(item_id,None);self.capture_futures.pop(item_id,None)
             if stop:
-                self.archive.update(item_id,state='ready' if item['summary'] else ('pending' if item['text'] else 'needs_content'),error='已停止读取，已有资料保持不变。')
+                self.archive.update(item_id,state='ready' if item['summary'] else ('saved' if item['text'] else 'needs_content'),error='已停止读取，已有资料保持不变。')
         if future and not future.cancelled():
             try:future.result(timeout=3)
             except Exception:pass
@@ -893,7 +903,7 @@ class Service:
                 self.archive.update(item_id,text=text,title=title or item['title'],state='saved',error='')
                 enriched=True
             elif different:
-                context=context or text
+                context=context or links.bookmark_context(text,'')
             contextual=self.archive.save_context(item_id,context,bookmark_only=True)
             if not active and not different and item['state'] in ('error','pending') and not item['summary'] and not item['additions']:
                 self.archive.update(item_id,state='saved',error='')
@@ -978,7 +988,11 @@ class Service:
                     expected=requested.split('\n',2)[-1] if requested else canonical
                     if content(existing,canonical)==expected:
                         return {'item':existing,'created':False,'updated':False,'reused':True}
-        item_id, created = self.archive.add(title,text,url,name,data,warning,dated_note=resolved.split('\n',2)[-1])
+        if url and text:
+            with self.lock:
+                item_id,created=self.archive.add(title,text,url,name,data,warning,active_items=self.busy | self.captures.keys())
+        else:
+            item_id,created=self.archive.add(title,text,url,name,data,warning,dated_note=resolved.split('\n',2)[-1])
         if created and resolved:
             self.archive.save_context(item_id,resolved)
             dated_title=resolve(title,reference)

@@ -199,7 +199,7 @@ class Archive:
                 db.execute("""UPDATE items SET state=CASE WHEN summary='' THEN 'saved' ELSE 'ready' END,error=''
                               WHERE state='pending' AND trashed_at='' AND filename='' AND bookmark_url(text)!=''
                               AND (bookmark_url(text)=url OR (kind='note' AND url=''))""")
-                db.execute("UPDATE items SET state='needs_content',error='上次登录读取已中断，请点击登录并读取重试。' WHERE state IN ('queued_capture','opening_browser','waiting_login','confirming_login','waiting_browser_close','reading')")
+                db.execute("UPDATE items SET state=CASE WHEN summary!='' THEN 'ready' WHEN trim(text)!='' THEN 'saved' ELSE 'needs_content' END,error='上次登录读取已中断，请点击登录并读取重试。' WHERE state IN ('queued_capture','opening_browser','waiting_login','confirming_login','waiting_browser_close','reading')")
             from .library import initialize
             initialize(db)
         if recover:self.finish_deletions()
@@ -318,19 +318,33 @@ class Archive:
                 source_chunks.append((cursor.lastrowid,offset,len(chunk)))
                 db.execute('INSERT INTO search VALUES (?,?,?)',(' '.join(terms(keywords+' '+chunk)),cursor.lastrowid,item_id))
             index_source(db,source_chunks,content)
-    def add(self, title='', text='', url='', filename='', data=None, warning='', *, dated_note='', bookmark_only=False):
+    def _fill_bookmark(self,db,item,title,text,url,now):
+        context=links.bookmark_context(item['text'],item['user_context'])
+        db.execute("""UPDATE items SET kind='link',url=?,title=?,text=?,user_context=?,summary='',
+                      tags=CASE WHEN tags_manual THEN tags ELSE '[]' END,category='未分类',
+                      state='pending',error='',updated=? WHERE id=?""",
+                   (url,title or item['title'],text,context,now,item['id']))
+
+    def add(self, title='', text='', url='', filename='', data=None, warning='', *, dated_note='', bookmark_only=False, active_items=()):
         if isinstance(data,Path):
             with data.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()
         else:digest = hashlib.sha256(data if data is not None else (url or text).encode()).hexdigest()
         if dated_note:digest=dated_digest(text,dated_note)
         now = datetime.now(timezone.utc).isoformat(); item_id = uuid.uuid4().hex
         with self.lock, self.db() as db:
-            old = db.execute("SELECT id,text FROM items WHERE trashed_at='' AND (digest=? OR (url=? AND ?!='')) ORDER BY created LIMIT 1", (digest, url, url)).fetchone()
+            old = db.execute("SELECT id,text,title,url,filename,user_context FROM items WHERE trashed_at='' AND (digest=? OR (url=? AND ?!='')) ORDER BY created LIMIT 1", (digest, url, url)).fetchone()
             if not old and url:
-                old=db.execute("SELECT id,text FROM items WHERE trashed_at='' AND kind='note' AND url='' AND bookmark_url(text)=? ORDER BY created LIMIT 1",(url,)).fetchone()
+                old=db.execute("SELECT id,text,title,url,filename,user_context FROM items WHERE trashed_at='' AND kind='note' AND url='' AND bookmark_url(text)=? ORDER BY created LIMIT 1",(url,)).fetchone()
             if old:
-                if text.strip() and not old['text'].strip() and not bookmark_only:
-                    db.execute("UPDATE items SET text=?,title=?,state='pending',error='',updated=? WHERE id=?", (text, title or filename or url, now, old['id']))
+                first_capture = (url and old['url'] in ('',url) and not old['filename']
+                                 and old['text']!=text and links.bookmark_url(old['text'])==url)
+                if not bookmark_only and text.strip() and (first_capture or not old['text'].strip()):
+                    if old['id'] in active_items:
+                        raise ValueError('资料正在处理，请稍后编辑或重试')
+                    if first_capture:
+                        self._fill_bookmark(db,old,title,text,url,now)
+                    else:
+                        db.execute("UPDATE items SET text=?,title=?,state='pending',error='',updated=? WHERE id=?", (text, title or filename or url, now, old['id']))
                     if data is not None:
                         bundles.copy_data(data,self.root / 'files' / old['id'])
                         db.execute("UPDATE items SET filename=? WHERE id=?", (filename, old['id']))
@@ -483,18 +497,25 @@ class Archive:
         return self.get(item_id)
 
     def replace_capture(self, item_id, title, text, partial=False):
-        previous = self.get(item_id)
-        if not text.strip(): raise ValueError('新采集正文为空，原正文已保留。')
-        if partial and (not text.startswith('【部分对话归档】') or previous['text'] and not previous['text'].startswith('【部分对话归档】')):
-            raise ValueError('部分采集不能覆盖已有完整正文。')
-        if not partial and previous['text'] and len(searchable_text(text))<len(searchable_text(previous['text']))*.85:
-            raise ValueError('新采集正文显著短于原正文，可能仍有消息未加载；原正文已保留。')
-        if text==previous['text']: return False
-        if previous['text']:
-            history=self.root/'capture-history';history.mkdir(exist_ok=True)
-            (history/(item_id+'-'+uuid.uuid4().hex+'.json')).write_text(json.dumps(previous,ensure_ascii=False))
-        self.update(item_id,text=text,title=title or previous['title'],summary='',tags=[],category='未分类',state='pending',error='')
-        return True
+        with self.lock:
+            previous = self.get(item_id)
+            if not text.strip(): raise ValueError('新采集正文为空，原正文已保留。')
+            bookmark=bool(previous['url'] and not previous['filename'] and links.bookmark_url(previous['text'])==previous['url'])
+            if partial and (not text.startswith('【部分对话归档】') or not bookmark and previous['text'] and not previous['text'].startswith('【部分对话归档】')):
+                raise ValueError('部分采集不能覆盖已有完整正文。')
+            if not partial and not bookmark and previous['text'] and len(searchable_text(text))<len(searchable_text(previous['text']))*.85:
+                raise ValueError('新采集正文显著短于原正文，可能仍有消息未加载；原正文已保留。')
+            if text==previous['text']:return False
+            if previous['text']:
+                history=self.root/'capture-history';history.mkdir(exist_ok=True)
+                (history/(item_id+'-'+uuid.uuid4().hex+'.json')).write_text(json.dumps(previous,ensure_ascii=False))
+            if bookmark:
+                with self.db() as db:
+                    self._fill_bookmark(db,previous,title,text,previous['url'],datetime.now(timezone.utc).isoformat())
+                    self._index(db,item_id,text)
+                return True
+            self.update(item_id,text=text,title=title or previous['title'],summary='',tags=[],category='未分类',state='pending',error='')
+            return True
     def set_flags(self,item_id,values):
         if not isinstance(values,dict) or not values or set(values)-{'favorite','pinned'} or any(type(value) is not bool for value in values.values()):raise ValueError('收藏与置顶选项格式无效')
         with self.lock,self.db() as db:

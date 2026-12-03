@@ -1,3 +1,5 @@
+import base64
+import json
 import tempfile
 import threading
 import unittest
@@ -68,6 +70,77 @@ class BookmarkArchiveTests(unittest.TestCase):
             finally:
                 service.captures.clear()
                 service.close()
+
+    def test_first_capture_fills_bookmark_and_preserves_caption(self):
+        from secretary import browser_reader, extension_chat
+        url = 'https://books.example.invalid/list?edition='+'s'*100
+        caption = '今年的书单'
+        for path in ('extension', 'file', 'browser', 'partial'):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as root:
+                service = Service(root)
+                try:
+                    service.archive.configure('codex',False)
+                    item = service.ingest({'text':'归档：\n'+caption+'\n'+url})['item']
+                    captured = 'Reading list for autumn.'
+                    if path=='partial':
+                        captured = browser_reader.PARTIAL_PREFIX+'\n'+captured
+                    if path=='extension':
+                        payload = {'text':captured,'url':url,'title':'Reading list',
+                                   'browser_extension':True,'extension_event_id':'b'*32}
+                        result = extension_chat.ingest(service,payload)
+                        self.assertTrue(result['updated'])
+                        self.assertTrue(result['chat_synced'])
+                        self.assertFalse(extension_chat.ingest(service,payload)['updated'])
+                    elif path=='file':
+                        body=json.dumps({'title':'Reading list','text':captured,'url':url}).encode()
+                        imported=service.ingest({'filename':'reading.knowledge.json','data':base64.b64encode(body).decode()})
+                        self.assertTrue(imported['updated'])
+                        self.assertEqual((service.archive.root/'files'/item['id']).read_bytes(),body)
+                    else:
+                        ident = item['id']
+                        service.login_confirmations[ident] = threading.Event()
+                        result = {'title':'Reading list','text':captured,'partial':path=='partial'}
+                        with patch('secretary.capture_worker.run',return_value=result):
+                            service.capture(ident,threading.Event(),False)
+                    saved = service.archive.get(item['id'])
+                    self.assertEqual(saved['state'],'saved')
+                    self.assertEqual(saved['text'],captured)
+                    self.assertEqual(saved['user_context'],caption)
+                    again=service.ingest({'text':'归档：\n'+caption+'\n'+url})
+                    self.assertFalse(again['updated'])
+                    self.assertEqual(again['item']['user_context'],caption)
+                    self.assertEqual(saved['url'],url)
+                    self.assertEqual(len(service.archive.list()),1)
+                    self.assertTrue(service.archive.retrieve(caption))
+                finally:
+                    service.close()
+
+    def test_cancelled_bookmark_capture_remains_saved_after_restart(self):
+        from secretary import browser_reader
+        text = '归档：春季书目\nhttps://books.example.invalid/spring'
+        with tempfile.TemporaryDirectory() as root:
+            service = Service(root)
+            try:
+                item = service.ingest({'text':text})['item']
+                started = threading.Event()
+                def wait_for_stop(kind,url,profile,notify,stop,*args,**kwargs):
+                    started.set()
+                    self.assertTrue(stop.wait(5))
+                    raise browser_reader.CaptureCancelled('已停止读取。')
+                with patch('secretary.capture_worker.run',side_effect=wait_for_stop):
+                    service.start_capture(item['id'])
+                    self.assertTrue(started.wait(5))
+                    self.assertTrue(service.cancel_capture(item['id'])['stopped'])
+                self.assertEqual(service.archive.get(item['id'])['state'],'saved')
+                # Simulate the next read being interrupted before its callback.
+                service.archive.update(item['id'],state='waiting_login')
+            finally:
+                service.close()
+            restarted = Service(root)
+            try:
+                self.assertEqual(restarted.archive.get(item['id'])['state'],'saved')
+            finally:
+                restarted.close()
 
     def test_repeat_restore_and_legacy_edits(self):
         url = 'https://catalog.example.invalid/collection?sort=date#spring'
