@@ -222,6 +222,7 @@ class Archive:
         db.row_factory = sqlite3.Row
         from .library import document,rank_values
         from .local_paths import target
+        db.create_function('bookmark_url',1,links.bookmark_url,deterministic=True)
         db.create_function('local_path_target',1,target,deterministic=True)
         db.create_function('library_document',13,document,deterministic=True);db.create_function('library_rank',6,rank_values,deterministic=True)
         try:
@@ -320,6 +321,8 @@ class Archive:
         now = datetime.now(timezone.utc).isoformat(); item_id = uuid.uuid4().hex
         with self.lock, self.db() as db:
             old = db.execute("SELECT id,text FROM items WHERE trashed_at='' AND (digest=? OR (url=? AND ?!='')) ORDER BY created LIMIT 1", (digest, url, url)).fetchone()
+            if not old and url:
+                old=db.execute("SELECT id,text FROM items WHERE trashed_at='' AND kind='note' AND url='' AND bookmark_url(text)=? ORDER BY created LIMIT 1",(url,)).fetchone()
             if old:
                 if text.strip() and not old['text'].strip():
                     db.execute("UPDATE items SET text=?,title=?,state='pending',error='',updated=? WHERE id=?", (text, title or filename or url, now, old['id']))
@@ -339,6 +342,9 @@ class Archive:
         with self.db() as db: row = db.execute('SELECT * FROM items WHERE id=?', (item_id,)).fetchone()
         if not row or row['trashed_at'] and not include_trashed: raise KeyError('资料不存在')
         item = dict(row)
+        if item['kind']=='note' and not item['url']:
+            source=links.bookmark_url(item['text'])
+            if source:item.update(kind='link',url=source)
         from .local_paths import target
         item['local_path_target']=target(item['text']) if item['kind']=='note' else ''
         item['attachment_order']=attachment_order.records(item['attachment_order']);item['pdf_reads']=pdf_reading.records(item['pdf_reads']);item['favorite']=bool(item['favorite']);item['pinned']=bool(item['pinned']); item['tags'] = json.loads(item['tags']);item['note_images']=json.loads(item['note_images']);item['additions']=additions.records(item['additions']);item['group_links']=links.records(json.loads(item['group_links']));item['has_group_links']=bool(item['group_links']);item['addition_count']=len(item['additions']);item['base_summary']=item['summary'];item['summary']=additions.combined_summary(date_summary(item['summary'],item['user_context']) if item['kind']=='note' else item['summary'],item['additions']); return item
@@ -438,6 +444,12 @@ class Archive:
         values['updated'] = datetime.now(timezone.utc).isoformat()
         if 'text' in values:values.setdefault('vision_text','')
         with self.lock, self.db() as db:
+            if 'text' in values:
+                # A legacy bookmark's source lives only in its old body. Persist it
+                # in this transaction before editing or replacing the captured text.
+                row=db.execute("SELECT text FROM items WHERE id=? AND kind='note' AND url=''",(item_id,)).fetchone()
+                source=links.bookmark_url(row['text']) if row else ''
+                if source:values.update(url=source,kind='link')
             if 'tags' in values:
                 current=db.execute('SELECT tags_manual FROM items WHERE id=?',(item_id,)).fetchone()
                 if not current:raise KeyError('资料不存在')
@@ -507,7 +519,7 @@ class Archive:
         # Conversational retrieval below keeps its broader relevance ranking.
         keywords=[q.casefold()] if literal and q else list(dict.fromkeys(q.casefold().split()))
         source_hits=self.retrieve(q,100) if keywords else []
-        columns="id,title,kind,url,filename,company_data,summary,tags,category,state,error,created,updated,last_viewed,favorite,pinned,trashed_at,length(text) AS text_length,CASE WHEN kind='note' THEN local_path_target(text) ELSE '' END AS local_path_target,note,user_context,additions,(group_links!='[]') AS has_group_links"
+        from .library import COLUMNS as columns
         with self.db() as db:
             rows=[dict(r) for r in db.execute('SELECT '+columns+(',text,vision_text,group_links,pdf_reads' if keywords else '')+(" FROM items ORDER BY created DESC" if include_trashed else " FROM items WHERE trashed_at='' ORDER BY created DESC"))]
         result=[]

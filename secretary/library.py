@@ -18,7 +18,10 @@ def rank(item,words):
 # One indexed document per record. Trigrams preserve substring search, including
 # punctuation and paths; short one/two-character terms use SQL substring checks.
 FIELDS=('title','summary','text','tags','category','note','user_context','vision_text','additions','group_links','pdf_reads','url','filename')
-COLUMNS="id,title,kind,url,filename,company_data,summary,tags,category,state,error,created,updated,last_viewed,favorite,pinned,trashed_at,length(text) AS text_length,CASE WHEN kind='note' THEN local_path_target(text) ELSE '' END AS local_path_target,note,user_context,additions,(group_links!='[]') AS has_group_links"
+# Older versions stored explicitly requested bookmarks as plain notes.
+LEGACY_URL="CASE WHEN kind='note' AND url='' THEN bookmark_url(text) ELSE '' END"
+DISPLAY_KIND=f"CASE WHEN ({LEGACY_URL})!='' THEN 'link' ELSE kind END"
+COLUMNS=f"id,title,{DISPLAY_KIND} AS kind,CASE WHEN url='' THEN ({LEGACY_URL}) ELSE url END AS url,filename,company_data,summary,tags,category,state,error,created,updated,last_viewed,favorite,pinned,trashed_at,length(text) AS text_length,CASE WHEN kind='note' THEN local_path_target(text) ELSE '' END AS local_path_target,note,user_context,additions,(group_links!='[]') AS has_group_links"
 
 def document_text(*values):
     import json
@@ -92,7 +95,7 @@ def filter_conditions(category,kind,state,days,favorite,active_ids):
     if str(favorite) not in ('','0','1') or state not in STATES or str(days) not in ('','0','7','30','90'):
         raise ValueError('无效的知识库筛选选项')
     where=["trashed_at=''"];params=[]
-    for name,value in (('category',category),('kind',kind)):
+    for name,value in (('category',category),(DISPLAY_KIND,kind)):
         if value:where.append(name+'=?');params.append(value)
     if days and int(days):where.append('created>=?');params.append((datetime.now(timezone.utc)-timedelta(days=int(days))).isoformat())
     if str(favorite)=='1':where.append('favorite=1')

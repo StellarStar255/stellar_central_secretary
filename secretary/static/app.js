@@ -397,7 +397,7 @@ function bindDetails(container,items=allItems){container.querySelectorAll('[data
   return;
  }
  const linkedRow=container===$('#messages')&&(button.classList.contains('archive-card')||button.classList.contains('source'));
- const url=linkedRow?originalLink(item):'';
+ const url=linkedRow||button.classList.contains('recent-item')?originalLink(item):'';
  const localTarget=item?.local_path_target;
  if(localTarget){
   let pending;button.title=t('单击查看资料；双击打开本地位置');

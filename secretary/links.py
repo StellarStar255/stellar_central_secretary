@@ -3,6 +3,36 @@ import re
 from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 
+_SAVE_PREFIX = re.compile(
+    r'^(?:(?:请帮我|麻烦|帮我|请)\s*)?(?:建档|建立档案|新建档案|存档|归档|收藏|保存|记录|记住|存下|存一下)'
+    r'(?:一下)?(?=[:：\s]|$)[:：\s]*|^(?:please\s+)?(?:archive|save|bookmark)\b[:：\s]*', re.I)
+
+
+def bookmark_url(text):
+    """Recognize an explicit bookmark with an optional caption and one web address."""
+    if not text or len(text)>20000 or '://' not in text:
+        return ''
+    command=_SAVE_PREFIX.match(text.lstrip())
+    if not command:
+        return ''
+    content=text.lstrip()[command.end():]
+    lines=[line.strip() for line in content.splitlines() if line.strip()]
+    if not 1<=len(lines)<=2 or any('://' in line or line.endswith('\\') for line in lines[:-1]) or '`' in content:
+        return ''
+    url=lines[-1].rstrip('。，；！？')
+    if not re.fullmatch(r'https?://[^\s<>"\\\x00-\x1f\x7f]+',url,re.I):
+        return ''
+    if re.search(r'[，。；、,;]https?://',url,re.I):
+        return ''
+    try:
+        parsed=urlsplit(url)
+        if not parsed.hostname or '@' in parsed.netloc or parsed.port==0:
+            return ''
+    except ValueError:
+        return ''
+    return url
+
+
 def extract(text):
     return list(dict.fromkeys(re.findall(r'https?://[^\s<>"，。！？；）)]+',text)))
 

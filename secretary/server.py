@@ -900,6 +900,8 @@ class Service:
         context=body.get('context','')
         if not isinstance(context,str) or len(context)>20000:raise ValueError('链接说明不能超过 20000 个字符')
         title = str(body.get('title', '')).strip(); data = None; warning = ''
+        bookmark=links.bookmark_url(text) if not (name or url) else ''
+        if bookmark:url=bookmark
         if url: validate_url(url)
         if name:
             data = base64.b64decode(body.get('data', ''), validate=True)
@@ -960,6 +962,8 @@ class Service:
             if dated_title:self.archive.update(item_id,title=dated_title.split('\n',2)[-1][:300])
         if browser_import or '公司网络或 VPN' in warning:company_ai.mark(self.archive,item_id)
         with self.lock:
+            if bookmark and not created and self.archive.get(item_id)['text']!=text:
+                context=context or text
             if url and context.strip() and (item_id in self.busy or item_id in self.captures):raise ValueError('资料正在处理，请稍后再补充链接说明')
             contextual=self.archive.save_context(item_id,context) if url else False
         item = self.archive.get(item_id)
