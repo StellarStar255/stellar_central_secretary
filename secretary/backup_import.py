@@ -124,8 +124,12 @@ def _import_backup(archive, data,stage):
                 db.execute('BEGIN IMMEDIATE')
                 for item, content, digest,attachments,batches,batch_files in prepared:
                     url = item.get('url', '')
-                    if db.execute("SELECT 1 FROM items WHERE trashed_at=? AND (digest=? OR (url=? AND ?!=''))",
-                                  (item.get('trashed_at',''), digest, url, url)).fetchone():
+                    trash=item.get('trashed_at','')
+                    existing=db.execute("SELECT 1 FROM items WHERE trashed_at=? AND (digest=? OR (url=? AND ?!=''))",
+                                        (trash,digest,url,url)).fetchone()
+                    if not existing and url:
+                        existing=db.execute("SELECT 1 FROM items WHERE trashed_at=? AND kind='note' AND url='' AND bookmark_url(text)=?",(trash,url)).fetchone()
+                    if existing:
                         skipped += 1
                         continue
                     item_id = uuid.uuid4().hex
@@ -149,12 +153,16 @@ def _import_backup(archive, data,stage):
                             with raw.open('rb') as src:shutil.copyfileobj(src,stream,1024*1024)
                         if batch['state']=='processing':batch.update(state='error',error='上次追加整理被中断，可重新生成补充摘要')
                     state = item.get('state', 'pending')
-                    if state not in ('ready', 'pending', 'error', 'needs_content'):
+                    if state in ('opening_browser','queued_capture','waiting_login','confirming_login','waiting_browser_close','reading'):
+                        state='ready' if summary else ('saved' if text.strip() else 'needs_content')
+                    elif state not in ('ready', 'pending', 'error', 'needs_content', 'saved'):
                         state = 'ready' if summary else ('pending' if text.strip() else 'needs_content')
+                    kind='file' if filename else ('link' if url else 'note')
+                    if url and item.get('kind')=='link':kind='link'
                     db.execute('''INSERT INTO items(id,title,kind,url,filename,digest,text,summary,tags,category,state,error,created,updated,tags_manual,note,note_images,note_version)
                                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                                (item_id, item.get('title') or filename or url or '未命名资料',
-                                'file' if filename else ('link' if url else 'note'), url, filename, digest,
+                                kind, url, filename, digest,
                                 text, summary, json.dumps(item.get('tags', []), ensure_ascii=False),
                                 item.get('category') or '未分类', state, item.get('error', ''),
                                 item.get('created') or now, item.get('updated') or now,int(item.get('tags_manual',0)),item.get('note',''),json.dumps(note_images,ensure_ascii=False),0))

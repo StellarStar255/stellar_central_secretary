@@ -16,7 +16,7 @@ from xml.etree import ElementTree as ET
 from html.parser import HTMLParser
 
 from .rich_text import searchable_text
-from . import additions,links,bundles,pdf_reading,origins,attachment_order
+from . import additions,links,bundles,pdf_reading,origins,attachment_order,original_write
 
 
 class PageText(HTMLParser):
@@ -202,6 +202,7 @@ class Archive:
                 db.execute("UPDATE items SET state=CASE WHEN summary!='' THEN 'ready' WHEN trim(text)!='' THEN 'saved' ELSE 'needs_content' END,error='上次登录读取已中断，请点击登录并读取重试。' WHERE state IN ('queued_capture','opening_browser','waiting_login','confirming_login','waiting_browser_close','reading')")
             from .library import initialize
             initialize(db)
+        original_write.recover(self)
         if recover:self.finish_deletions()
 
     @staticmethod
@@ -341,9 +342,7 @@ class Archive:
         else:digest = hashlib.sha256(data if data is not None else (url or text).encode()).hexdigest()
         if dated_note:digest=dated_digest(text,dated_note)
         now = datetime.now(timezone.utc).isoformat(); item_id = uuid.uuid4().hex
-        with self.lock, self.db() as db:
-            # Serialize deduplication with offline importers using another connection.
-            db.execute('BEGIN IMMEDIATE')
+        with self.lock, original_write.transaction(self) as (db, install_original):
             old = db.execute("SELECT * FROM items WHERE trashed_at='' AND (digest=? OR (url=? AND ?!='')) ORDER BY created LIMIT 1", (digest, url, url)).fetchone()
             if not old and url:
                 old=db.execute("SELECT * FROM items WHERE trashed_at='' AND kind='note' AND url='' AND bookmark_url(text)=? ORDER BY created LIMIT 1",(url,)).fetchone()
@@ -365,14 +364,26 @@ class Archive:
                     else:
                         db.execute("UPDATE items SET text=?,title=?,state=?,error='',updated=? WHERE id=?", (text,title or (old['title'] if bookmark_only else filename or url),content_state,now,old['id']))
                     if data is not None:
-                        bundles.copy_data(data,self.root / 'files' / old['id'])
-                        db.execute("UPDATE items SET filename=? WHERE id=?", (filename, old['id']))
+                        install_original(old['id'],data,digest)
+                        db.execute("UPDATE items SET filename=?,digest=? WHERE id=?", (filename,digest,old['id']))
+                elif (not busy and not different and data is not None and url and old['url']==url
+                      and old['filename'].endswith('.knowledge.json') and filename==old['filename']
+                      and old['digest']!=digest):
+                    # An earlier enrichment kept the bookmark's digest. Repair only
+                    # when the submitted original and the saved bytes agree.
+                    original=self.root/'files'/old['id']
+                    if original.is_file():
+                        with original.open('rb') as stream:
+                            matches=hashlib.file_digest(stream,'sha256').hexdigest()==digest
+                        if matches:
+                            db.execute('UPDATE items SET digest=? WHERE id=?',(digest,old['id']))
+                            self._index(db,old['id'],text)
                 annotated=self._save_context(db,old['id'],context,save_only) if context and not dated_note else False
                 if enriched and not annotated:self._index(db,old['id'],text)
                 if bookmark_only and not busy and not different and old['state'] in ('error','pending') and not old['summary'] and old['additions']=='[]':
                     db.execute("UPDATE items SET state='saved',error='',updated=? WHERE id=?",(now,old['id']))
                 return old['id'],False,enriched or annotated
-            if data is not None: bundles.copy_data(data,self.root / 'files' / item_id)
+            if data is not None: install_original(item_id,data,digest)
             from .pdf_preview import SCAN_WARNING
             state = content_state if text.strip() or warning==SCAN_WARNING else 'needs_content'
             db.execute('INSERT INTO items(id,title,kind,url,filename,digest,text,state,error,created,updated,company_data,group_links) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -631,5 +642,11 @@ class Archive:
                 if len(selected) >= limit:
                     break
             return (list(selected.values()) + list(partial.values()))[:limit]
+    @contextmanager
+    def backup_snapshot(self):
+        # The mutex covers local edits. SQLite also guards offline importers.
+        with self.lock, original_write.locked(self):
+            yield
+
     def export(self):
         with self.db() as db: return [self.get(r['id'],include_trashed=True) for r in db.execute('SELECT id FROM items')]

@@ -213,7 +213,7 @@ class Backups:
                 with backup_workspace.workspace(self.folder,self.archive.root) as work:
                     temporary=work/backup_workspace.PART
                     snapshot=work/backup_workspace.DATABASE
-                    with self.archive.lock:
+                    with self.archive.backup_snapshot():
                         with closing(sqlite3.connect(snapshot)) as dst,self.archive.db() as src:src.backup(dst)
                         with closing(sqlite3.connect(snapshot)) as db:record_count=db.execute('SELECT count(*) FROM items').fetchone()[0]
                         with zipfile.ZipFile(temporary,'w',zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=True) as output:

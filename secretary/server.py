@@ -1339,7 +1339,7 @@ class Service:
     def backup(self):
         buffer = io.BytesIO()
         # Hold the archive mutation lock so JSON and original files describe one snapshot.
-        with self.archive.lock, zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as z:
+        with self.archive.backup_snapshot(), zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as z:
             z.writestr('archive.json', json.dumps(self.archive.export(), ensure_ascii=False, indent=2))
             # Include a transactionally consistent SQLite snapshot for complete recovery.
             import sqlite3

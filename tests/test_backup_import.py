@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import io
 import json
 import tempfile
@@ -41,6 +43,55 @@ class BackupImportTest(unittest.TestCase):
         self.assertEqual(import_backup(self.target, self.backup())['skipped'], 1)
         self.assertEqual(self.target.get(restored['id'])['summary'], '本机修改保留')
         self.assertEqual(len(self.target.list()), 2)
+
+    def test_failed_capture_import_keeps_original_and_successful_retry_verifies(self):
+        url='https://fieldnotes.example.invalid/garden'
+        def capture(text):
+            raw=json.dumps({'url':url,'text':text,'archive_only':True}).encode()
+            body={'filename':'garden.knowledge.json','data':base64.b64encode(raw).decode()}
+            return body,raw
+        empty,old_bytes=capture('')
+        complete,new_bytes=capture('The public garden opens in spring.')
+        ident=self.source.ingest(empty)['item']['id']
+        original=self.source.archive.root/'files'/ident
+        before=self.source.archive.get(ident)
+        with patch.object(self.source.archive,'_index',side_effect=RuntimeError('index failure')):
+            with self.assertRaisesRegex(RuntimeError,'index failure'):
+                self.source.ingest(complete)
+        self.assertEqual(self.source.archive.get(ident),before)
+        self.assertEqual(original.read_bytes(),old_bytes)
+        self.assertTrue(self.source.ingest(complete)['updated'])
+        self.assertEqual(original.read_bytes(),new_bytes)
+        self.assertEqual(self.source.archive.get(ident)['digest'],hashlib.sha256(new_bytes).hexdigest())
+        self.assertEqual(self.source.backups.create()['verification']['state'],'verified')
+        # A historical record may retain the digest of its first link-only file.
+        with self.source.archive.db() as db:
+            db.execute('UPDATE items SET digest=? WHERE id=?',(hashlib.sha256(old_bytes).hexdigest(),ident))
+        self.assertFalse(self.source.ingest(complete)['updated'])
+        self.assertEqual(self.source.backups.create()['verification']['state'],'verified')
+        with patch.object(self.source.archive,'_index',side_effect=RuntimeError('index failure')):
+            with self.assertRaises(RuntimeError):
+                self.source.archive.add(filename='new.txt',text='Second book',data=b'Another original')
+        self.assertEqual(list(original.parent.iterdir()),[original])
+
+    def test_saved_capture_retains_kind_policy_and_identity_after_merge(self):
+        url='https://fieldnotes.example.invalid/list'
+        saved=self.source.ingest({'text':'归档：花园书单\n'+url})['item']
+        raw=json.dumps({'url':url,'text':'A garden reading list.','archive_only':True}).encode()
+        body={'filename':'list.knowledge.json','data':base64.b64encode(raw).decode()}
+        self.source.ingest(body)
+        backup=self.backup()
+        self.assertEqual(import_backup(self.target,backup)['imported'],1)
+        self.assertEqual(import_backup(self.target,backup)['skipped'],1)
+        row,=self.target.list()
+        item=self.target.get(row['id'])
+        self.assertEqual((item['kind'],item['state'],item['user_context']),('link','saved','花园书单'))
+        self.assertTrue(item['company_data'])
+        self.assertEqual((self.target.root/'files'/item['id']).read_bytes(),raw)
+        legacy=Archive(Path(self.temp.name)/'legacy')
+        legacy.add('花园书单',saved['text'])
+        self.assertEqual(import_backup(legacy,backup)['skipped'],1)
+        self.assertEqual(len(legacy.list()),1)
 
     def test_invalid_archive_does_not_mutate(self):
         item, _ = self.source.archive.add('测试', '完整原件正文', filename='a.txt', data=b'original')
