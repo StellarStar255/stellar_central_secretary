@@ -96,6 +96,7 @@ class NativeDesktopTest(unittest.TestCase):
                         time.sleep(.2)
                     else:raise AssertionError('Desktop page did not load')
                     self.assertEqual(evaluate("document.querySelector('#interface-toggle').textContent"),'切到网页模式')
+                    wait_for(lambda:evaluate("""Boolean(document.querySelector('[data-message="m1"]'))"""))
                     self.assertEqual(evaluate("currentChat()?.title"),'共享历史记录')
                     self.assertTrue(evaluate("""(() => {
                         const message = document.querySelector('[data-message="m1"]');
