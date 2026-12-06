@@ -1663,6 +1663,7 @@ def handler(service):
                         return self.send(200,{'native':True})
                     if native:service.video_request={'id':secrets.token_hex(16),'url':file['preview_url'],'name':file['name'],'state':video_state.read(service.archive.root,service.video_identity(file['path']))}
                     return self.send(200,{'native':native})
+                if path=='/api/storage/overview':return self.send(200,service.storage.overview())
                 if path=='/api/storage/preview':return self.send(200,service.storage.preview())
                 if path=='/api/storage/clean':return self.send(200,service.storage.clean(body))
                 if path=='/api/dashboard':

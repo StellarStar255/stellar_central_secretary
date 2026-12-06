@@ -2,14 +2,49 @@
 (()=>{
  let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',other:'其他本机文件'};
  const field=selector=>dialog.querySelector(selector);
- const size=bytes=>(bytes/1048576).toFixed(2)+' MB';
+ const cacheKey='stellar.storage-usage';
+ let library='',lastScan=0,dialogLanguage;
+ function size(bytes){
+  const units=['B','KB','MB','GB','TB'];
+  let unit=0;
+  while(bytes>=1000&&unit<units.length-1){bytes/=1000;unit++}
+  return new Intl.NumberFormat(StellarI18n.locale,{maximumFractionDigits:2}).format(bytes)+' '+units[unit];
+ }
+ function remember(data){
+  if(data.scanned_at<lastScan)return;
+  lastScan=data.scanned_at;
+  document.querySelector('#sidebar-storage-size').textContent=size(data.total_bytes);
+  if(library)try{localStorage.setItem(cacheKey,JSON.stringify({library,total_bytes:data.total_bytes,scanned_at:lastScan}))}catch{}
+ }
+ async function syncLibrary(folder){
+  if(!folder||folder===library)return;
+  library=folder;
+  lastScan=0;
+  const label=document.querySelector('#sidebar-storage-size');
+  label.textContent='…';
+  try{
+   const cached=JSON.parse(localStorage.getItem(cacheKey));
+   if(cached?.library===folder&&Number.isSafeInteger(cached.total_bytes)&&cached.total_bytes>=0&&Number.isFinite(cached.scanned_at)){
+    lastScan=cached.scanned_at;
+    label.textContent=size(cached.total_bytes);
+    if(Date.now()/1000-lastScan<86400)return;
+   }
+  }catch{}
+  try{
+   const data=await api('/api/storage/overview',{});
+   if(folder===library)remember(data);
+  }catch{if(folder===library&&!lastScan)label.textContent='—'}
+ }
  function create(){
-  if(dialog)return;
+  if(dialog&&dialogLanguage===StellarI18n.language)return;
+  dialog?.remove();
+  confirmation?.remove();
+  dialogLanguage=StellarI18n.language;
   dialog=document.createElement('dialog');
   dialog.id='storage-dialog';
   dialog.innerHTML=`<form method="dialog" class="dialog-head"><h2>${t('存储空间与清理')}</h2><button type="submit" class="icon-button">×</button></form>
    <p class="muted">${t('先选择明细再清理。原件、数据库和编辑工作文件不会列为清理对象；每个备份目录至少保留最新一份备份。')}</p>
-   <div data-storage-overview></div><p role="status" data-storage-status></p>
+   <strong data-storage-total></strong><div data-storage-overview></div><p role="status" data-storage-status></p>
    <button type="button" class="secondary" data-storage-select-all aria-controls="storage-candidates" hidden>${t('全选')}</button>
    <div id="storage-candidates" data-storage-items></div><p data-storage-selected></p>
    <button type="button" class="secondary" data-storage-refresh>${t('重新扫描')}</button>
@@ -42,7 +77,17 @@
    selection();
   };
  }
- function overview(data){const target=dialog.querySelector('[data-storage-overview]');target.replaceChildren();for(const [key,value] of Object.entries(data.groups)){const row=document.createElement('p');row.textContent=t(names[key])+' · '+size(value.bytes)+' · '+value.files;target.append(row)}}
+ function overview(data){
+  remember(data);
+  field('[data-storage-total]').textContent=t('知识库与备份')+' · '+size(data.total_bytes);
+  const target=field('[data-storage-overview]');
+  target.replaceChildren();
+  for(const [key,value] of Object.entries(data.groups)){
+   const row=document.createElement('p');
+   row.textContent=t(names[key])+' · '+size(value.bytes)+' · '+value.files;
+   target.append(row);
+  }
+ }
  function selection(){
   const boxes=dialog.querySelectorAll('[data-storage-id]'),ids=new Set();
   for(const box of boxes){
@@ -111,11 +156,17 @@
   feedback.textContent=t('正在清理所选项目…');
   try{
    const result=await api('/api/storage/clean',request);
+   overview(result.overview);
    feedback.textContent=t('已清理项目：')+result.removed.length+(result.failed.length?' · '+t('部分文件被占用，未能清理：')+result.failed.join(', '):'');
    try{await scan()}
    catch(error){field('[data-storage-status]').textContent=error.message}
   }catch(error){feedback.textContent=error.message}
   finally{busy=false;selection()}
  }
- globalThis.StellarStorage={bind(options){({api}=options);document.querySelector('#storage-open').onclick=()=>{create();dialog.showModal();void load()}}};
+ function open(){create();dialog.showModal();void load()}
+ globalThis.StellarStorage={syncLibrary,bind(options){
+  ({api}=options);
+  document.querySelector('#storage-open').onclick=open;
+  document.querySelector('#sidebar-storage').onclick=open;
+ }};
 })();
