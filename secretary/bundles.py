@@ -187,6 +187,7 @@ class Member:
                                 if value<0:raise ValueError('Invalid seek')
                                 self.position=min(value,info.file_size);raw.seek(start+self.position);return self.position
                             def tell(self):return self.position
+                            def readable(self):return True
                             def readinto(self,buffer):
                                 data=self.read(len(buffer));buffer[:len(data)]=data;return len(data)
                             def read(self,size=-1):

@@ -575,10 +575,10 @@ class Mobile:
                                 try:result=manager.service.ask_library(question)
                                 finally:mobile_privacy.active.reset(token)
                                 result={key:result.get(key) for key in ('answer','sources','retrieval_notice')}
-                            return self.send(200,result)
                         finally:
                             with manager.service.lock:manager.service.questions-=1
                             manager.operations.release()
+                        return self.send(200,result)
                     return self.send(404,{'error':'不存在'})
                 except ChatBusy as exc:return self.send(409,{'error':str(exc)})
                 except mobile_privacy.ApprovalRequired as exc:return self.send(403,{'error':str(exc),'model_consent_required':True})

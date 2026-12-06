@@ -51,6 +51,18 @@ class RecoveryStreamsTest(unittest.TestCase):
                     self.assertEqual(other.list()[0]['filename'],'materials.stellar.zip')
                     result=service.delete_attachment(item['id'],None,file['id'],{'confirmed':True,'expected_updated':item['updated']})
                     self.assertTrue(result['recovery_saved']);self.assertEqual(service.item_detail(item['id'])['all_attachments'],[])
+                    recovery=service.storage.overview()['groups']['deleted_attachments']
+                    self.assertEqual(recovery['files'],2)  # Saved member and its metadata.
+                    from secretary import attachment_recovery
+                    attachment_recovery.restore(service.archive,item['id'],result['recovery_id'])
+                    _,restored=bundles.member(container,file['id'])
+                    with restored.open() as copy,source.open('rb') as original:
+                        self.assertEqual(hashlib.file_digest(copy,'sha256').digest(),
+                                         hashlib.file_digest(original,'sha256').digest())
+                    from secretary.attachment_editor import local_copy
+                    working,_,conflict=local_copy(service.archive,item['id'],key=file['id'])
+                    self.assertFalse(conflict)
+                    self.assertEqual(working.stat().st_size,source.stat().st_size)
             finally:service.close()
 
     def test_upload_offsets_paths_and_content_dedup(self):

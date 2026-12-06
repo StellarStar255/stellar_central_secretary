@@ -33,6 +33,13 @@ def fingerprint(paths):
 class Storage:
     def __init__(self,service):self.service=service;self.lock=threading.RLock();self.plans={}
 
+    def revision(self):
+        """Changes to archived originals and backup state, without walking the library."""
+        backups=self.service.backups
+        try:originals=(self.service.archive.root/'files').stat().st_mtime_ns
+        except OSError:originals=0
+        return f"{backups.binding}:{originals}:{backups.config.get('revision',0)}:{backups.state.get('revision',0)}"
+
     def _external_backup_files(self, folder):
         if folder.is_symlink():
             return
@@ -46,6 +53,7 @@ class Storage:
 
     def overview(self):
         root=self.service.archive.root.resolve();totals={key:{'bytes':0,'files':0} for key in KINDS}
+        revision=self.revision()
         seen=set()
         # Count backup directories first, including ones reachable inside the library.
         for location in [*self.service.backups.folders(),root]:
@@ -59,13 +67,17 @@ class Storage:
                     if relative is None:kind='backups'
                     elif relative and relative.parts[0]=='files':kind='originals'
                     elif relative and relative.parts[0]=='uploads':kind='uploads'
-                    elif relative and relative.parts[0]=='open-files':kind='deleted_attachments' if any('-deleted-' in part for part in relative.parts) else 'working_files'
+                    elif relative and relative.parts[0]=='open-files':
+                        parts=relative.parts
+                        deleted=(len(parts)>=7 and parts[2]=='edits' and parts[4]=='history'
+                                 and '-deleted-' in parts[5])
+                        kind='deleted_attachments' if deleted else 'working_files'
                     elif relative and relative.parts[0]=='video-cache':kind='video_cache'
                     elif relative and relative.name.startswith('archive.sqlite3'):kind='database'
                     else:kind='other'
                     totals[kind]['bytes']+=path.stat().st_size;totals[kind]['files']+=1
                 except OSError:continue
-        return {'groups':totals,'total_bytes':sum(value['bytes'] for value in totals.values()),'scanned_at':time.time()}
+        return {'groups':totals,'total_bytes':sum(value['bytes'] for value in totals.values()),'scanned_at':time.time(),'revision':revision}
     def candidates(self):
         service=self.service;root=service.archive.root;result=[]
         backup_folders=service.backups.folders()

@@ -2,6 +2,29 @@ import json,tempfile,time,unittest
 from pathlib import Path
 from secretary.server import Service
 class StorageTest(unittest.TestCase):
+ def test_working_copy_with_deleted_in_its_filename_and_single_file_recovery(self):
+  from secretary import attachment_editor,attachment_recovery
+  with tempfile.TemporaryDirectory() as temp:
+   service=Service(temp)
+   try:
+    size=8*1024**2
+    data=b'0123456789abcdef'*(size//16)
+    name='catalog-deleted-entries.csv'
+    ident,_=service.archive.add(filename=name,data=data,text='catalog')
+    working,_,_=attachment_editor.local_copy(service.archive,ident)
+    groups=service.storage.overview()['groups']
+    self.assertEqual(groups['deleted_attachments']['bytes'],0)
+    self.assertGreaterEqual(groups['working_files']['bytes'],size)
+    deleted=service.delete_attachment(ident,None,None,{'confirmed':True,'expected_updated':service.archive.get(ident)['updated']})
+    groups=service.storage.overview()['groups']
+    self.assertEqual(groups['originals']['bytes'],0)
+    self.assertGreaterEqual(groups['deleted_attachments']['bytes'],size)
+    self.assertLess(groups['deleted_attachments']['bytes'],size+4096)
+    attachment_recovery.restore(service.archive,ident,deleted['recovery_id'])
+    self.assertEqual((service.archive.root/'files'/ident).read_bytes(),data)
+    self.assertEqual(working.read_bytes(),data)
+   finally:service.close()
+
  def test_preview_selection_staleness_and_protected_files(self):
   with tempfile.TemporaryDirectory() as temp:
    service=Service(Path(temp)/'data')

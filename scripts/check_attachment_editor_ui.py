@@ -1,7 +1,6 @@
 """Real browser, owned working files and synthetic Excel bytes; OS launch is mocked."""
 import base64,io,json,os,sys,tempfile,threading,zipfile
 from pathlib import Path
-from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parent.parent;sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'tests'))
@@ -9,13 +8,14 @@ from test_attachment_editor import sheet
 from pdf_fixture import pdf_bytes
 from secretary import attachment_editor as editor,bundles
 from secretary.server import Service,handler
+from secretary.local_http import LocalHTTPServer
 
 with tempfile.TemporaryDirectory() as root:
  service=Service(root);service.archive.configure('codex',False)
  parent=service.ingest({'filename':'parent.pdf','data':base64.b64encode(pdf_bytes()).decode()})['item']
  batch=service.append_material(parent['id'],{'text':'Synthetic appended workbook','attachments':[{'name':'Research workbook.xlsx','data':base64.b64encode(sheet('OldCell')).decode()}],'summarize':False,'expected_updated':parent['updated']})['item']['additions'][0]
  key=batch['attachments'][0]['id'];original=(service.archive.root/'files'/parent['id']).read_bytes()
- server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
+ server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
  opened=[]
  try:
   with patch.object(editor,'launch',side_effect=lambda path,reveal=False:opened.append((path,reveal))),patch('secretary.ai.run') as model,sync_playwright() as pw:

@@ -54,3 +54,4 @@ class AttachmentDeleteTest(unittest.TestCase):
         with patch.object(self.service.archive,'db',side_effect=db):
             with self.assertRaises(OSError):self.delete(item,key)
         self.assertEqual(path.read_bytes(),before);self.assertEqual(self.service.archive.get(item['id']),record)
+        self.assertEqual(self.service.storage.overview()['groups']['deleted_attachments']['files'],0)

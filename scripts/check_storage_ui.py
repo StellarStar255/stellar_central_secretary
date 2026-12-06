@@ -1,5 +1,5 @@
 """Storage cleanup requires an explicit selection and keeps active/original files."""
-import os,re,sys,tempfile,threading,time,json
+import base64,os,re,sys,tempfile,threading,time,json
 from pathlib import Path
 from shutil import copyfile
 ROOT=Path(__file__).resolve().parent.parent;sys.path.insert(0,str(ROOT))
@@ -9,6 +9,40 @@ from playwright.sync_api import sync_playwright,expect
 
 class StorageTestServer(LocalHTTPServer):
  request_queue_size=32
+
+def check_attachment_cycle(page,service):
+ url=page.url.rstrip('/')
+ headers={'X-Knowledge-Token':page.request.get(url+'/api/status').json()['token']}
+ def post(path,body):
+  response=page.request.post(url+path,data=body,headers=headers)
+  assert response.ok,(path,response.status)
+  return response.json()
+ cache="JSON.parse(localStorage.getItem('stellar.storage-usage'))"
+ def after_scan(action):
+  previous=page.evaluate(cache)['scanned_at']
+  result=action()
+  page.wait_for_function("([previous,revision])=>{const value="+cache+
+                         ";return value.scanned_at>previous && value.revision===revision}",
+                         arg=[previous,service.storage.revision()],timeout=12000)
+  return result
+ payload=os.urandom(8*1024**2)
+ original_before=service.storage.overview()['groups']['originals']['bytes']
+ item=after_scan(lambda:post('/api/ingest',{'filename':'fixture.bin','data':base64.b64encode(payload).decode(),'archive_only':True}))['item']
+ assert service.storage.overview()['groups']['originals']['bytes']==original_before+len(payload)
+ total=page.evaluate(cache)['total_bytes']
+ assert total>=original_before+len(payload)
+ expect(page.locator('#sidebar-storage-size')).to_have_text(f'{total/1_000_000:.2f}'.rstrip('0').rstrip('.')+' MB')
+ item_url='/api/items/'+item['id']
+ deleted=after_scan(lambda:post(item_url+'/delete-attachment',{'confirmed':True,'expected_updated':item['updated']}))
+ assert service.storage.overview()['groups']['originals']['bytes']==original_before
+ after_scan(lambda:post(item_url+'/deleted-attachments/'+deleted['recovery_id']+'/restore',{}))
+ assert (service.archive.root/'files'/item['id']).read_bytes()==payload
+ before_backup=page.evaluate(cache)['total_bytes']
+ after_scan(lambda:post('/api/backups/create',{'folder':str(service.backups.folder)}))
+ assert page.evaluate(cache)['total_bytes']>before_backup
+ scanned_at=page.evaluate(cache)['scanned_at']
+ for _ in range(3):page.evaluate('()=>refresh()')
+ assert page.evaluate(cache)['scanned_at']==scanned_at
 
 def check_sidebar_recovery(browser, url):
  context=browser.new_context(viewport={'width':390,'height':640})
@@ -194,6 +228,10 @@ with tempfile.TemporaryDirectory() as temp:
     service.archive.update(ident,title='changed')
     backups.restore(snapshot['id'],folder=str(backups.folder))
     assert service.archive.get(ident)['title']=='Keep'
+    mirror.close()
+    page.keyboard.press('Escape')
+    page.keyboard.press('Escape')
+    check_attachment_cycle(page,service)
     assert not errors,errors
     print('PASS: sidebar cache and retry, narrow layout, cross-tab totals, selection, cleanup confirmation, retained backups and originals')
    finally:browser.close()

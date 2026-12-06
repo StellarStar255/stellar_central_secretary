@@ -64,13 +64,16 @@ def remove(archive,item_id,batch_id,key,body):
         (recovery/'state').mkdir(mode=0o700,parents=True)
         backup_name=Path(file['name'].replace('\\','/')).name
         if not backup_name or backup_name in ('.','..'):raise ValueError('附件文件名无效')
-        atomic(recovery/backup_name,content)
+        payload=recovery/backup_name
         reads=item['pdf_reads']
         selected_read=reads.pop(pdf_reading.key(batch_id,key),None)
-        atomic(recovery/'state/metadata.json',json.dumps({'kind':'attachment-deletion','item_id':item_id,'batch_id':batch_id,'attachment':file,'pdf_read':selected_read,'summary':batch['summary'] if batch else item['base_summary']},ensure_ascii=False).encode())
-        container=recovery/'state'/'container';atomic(container,original)
+        # The saved leaf is also the complete rollback source for a single file.
+        rollback=recovery/'state'/'container' if key else payload
         now=datetime.now(timezone.utc).isoformat();replaced=False
         try:
+            atomic(payload,content)
+            if key:atomic(rollback,original)
+            atomic(recovery/'state/metadata.json',json.dumps({'kind':'attachment-deletion','item_id':item_id,'batch_id':batch_id,'attachment':file,'pdf_read':selected_read,'summary':batch['summary'] if batch else item['base_summary']},ensure_ascii=False).encode())
             with archive.db() as db:
                 if batch:
                     batches=item['additions'];current=next(value for value in batches if value['id']==batch_id)
@@ -92,10 +95,16 @@ def remove(archive,item_id,batch_id,key,body):
                 replaced=True
                 archive._index(db,item_id,text)
         except BaseException as error:
-            if replaced:atomic(path,container)
+            if replaced:atomic(path,rollback)
+            shutil.rmtree(recovery)
             if isinstance(error,sqlite3.IntegrityError):raise ValueError('删除后的资料与另一份归档冲突，原附件未删除。') from error
             raise
-        bundles.cleanup(updated)
+        finally:
+            bundles.cleanup(updated)
+        if key:
+            # Restoring a leaf merges it into the current bundle, preserving later edits.
+            try:rollback.unlink()
+            except OSError:pass  # A locked rollback copy remains available for normal cleanup.
         from .attachment_recovery import entries
         recovery_id=next(entry['id'] for entry in entries(archive,item_id) if entry['_path']==recovery/'state/metadata.json')
         return {'recovery_id':recovery_id,'ok':True,'deleted_attachment':file['id'],'name':file['name'],'recovery_saved':True}

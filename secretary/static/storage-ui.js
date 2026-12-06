@@ -6,7 +6,7 @@
  const cacheLifetime=86400;
  // Browser clocks can be rounded even for a scan from the same machine.
  const clockTolerance=2;
- let library='',lastScan=0,nextCheck=0,pendingFolder='',dialogLanguage;
+ let library='',lastScan=0,scannedRevision,retryAfter=0,pendingFolder='',dialogLanguage;
  function size(bytes){
   const units=['B','KB','MB','GB','TB'];
   let unit=0;
@@ -15,7 +15,8 @@
  }
  function showTotal(data){
   lastScan=data.scanned_at;
-  nextCheck=lastScan+cacheLifetime;
+  scannedRevision=data.revision;
+  retryAfter=0;
   document.querySelector('#sidebar-storage-size').textContent=size(data.total_bytes);
  }
  function readCache(raw){
@@ -28,19 +29,21 @@
  function remember(data){
   if(data.scanned_at<lastScan&&lastScan<=Date.now()/1000+clockTolerance)return;
   showTotal(data);
-  if(library)try{localStorage.setItem(cacheKey,JSON.stringify({library,total_bytes:data.total_bytes,scanned_at:lastScan}))}catch{}
+  if(library)try{localStorage.setItem(cacheKey,JSON.stringify({library,total_bytes:data.total_bytes,scanned_at:lastScan,revision:scannedRevision}))}catch{}
  }
- async function syncLibrary(folder){
+ async function syncLibrary(folder,revision){
   if(!folder)return;
   const now=Date.now()/1000;
   const label=document.querySelector('#sidebar-storage-size');
   if(folder!==library){
    library=folder;
-   nextCheck=lastScan=0;
+   retryAfter=lastScan=0;
+   scannedRevision=undefined;
    label.textContent='…';
    try{readCache(localStorage.getItem(cacheKey))}catch{}
   }
-  if(pendingFolder===folder||(now<nextCheck&&lastScan<=now+clockTolerance))return;
+  const fresh=scannedRevision===revision&&now-lastScan<cacheLifetime&&lastScan<=now+clockTolerance;
+  if(pendingFolder===folder||now<retryAfter||fresh)return;
   pendingFolder=folder;
   const before=lastScan;
   try{
@@ -49,7 +52,7 @@
   }catch{
    if(folder===library&&lastScan===before){
     if(!lastScan)label.textContent='—';
-    nextCheck=Date.now()/1000+60;
+    retryAfter=Date.now()/1000+60;
    }
   }finally{if(pendingFolder===folder)pendingFolder=''}
  }
