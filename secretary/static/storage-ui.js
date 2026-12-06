@@ -3,37 +3,55 @@
  let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',other:'其他本机文件'};
  const field=selector=>dialog.querySelector(selector);
  const cacheKey='stellar.storage-usage';
- let library='',lastScan=0,dialogLanguage;
+ const cacheLifetime=86400;
+ // Browser clocks can be rounded even for a scan from the same machine.
+ const clockTolerance=2;
+ let library='',lastScan=0,nextCheck=0,pendingFolder='',dialogLanguage;
  function size(bytes){
   const units=['B','KB','MB','GB','TB'];
   let unit=0;
   while(bytes>=1000&&unit<units.length-1){bytes/=1000;unit++}
   return new Intl.NumberFormat(StellarI18n.locale,{maximumFractionDigits:2}).format(bytes)+' '+units[unit];
  }
- function remember(data){
-  if(data.scanned_at<lastScan)return;
+ function showTotal(data){
   lastScan=data.scanned_at;
+  nextCheck=lastScan+cacheLifetime;
   document.querySelector('#sidebar-storage-size').textContent=size(data.total_bytes);
+ }
+ function readCache(raw){
+  try{
+   const cached=JSON.parse(raw);
+   if(cached?.library===library&&Number.isSafeInteger(cached.total_bytes)&&cached.total_bytes>=0&&
+      Number.isFinite(cached.scanned_at)&&cached.scanned_at>lastScan&&cached.scanned_at<=Date.now()/1000+clockTolerance)showTotal(cached);
+  }catch{}
+ }
+ function remember(data){
+  if(data.scanned_at<lastScan&&lastScan<=Date.now()/1000+clockTolerance)return;
+  showTotal(data);
   if(library)try{localStorage.setItem(cacheKey,JSON.stringify({library,total_bytes:data.total_bytes,scanned_at:lastScan}))}catch{}
  }
  async function syncLibrary(folder){
-  if(!folder||folder===library)return;
-  library=folder;
-  lastScan=0;
+  if(!folder)return;
+  const now=Date.now()/1000;
   const label=document.querySelector('#sidebar-storage-size');
-  label.textContent='…';
-  try{
-   const cached=JSON.parse(localStorage.getItem(cacheKey));
-   if(cached?.library===folder&&Number.isSafeInteger(cached.total_bytes)&&cached.total_bytes>=0&&Number.isFinite(cached.scanned_at)){
-    lastScan=cached.scanned_at;
-    label.textContent=size(cached.total_bytes);
-    if(Date.now()/1000-lastScan<86400)return;
-   }
-  }catch{}
+  if(folder!==library){
+   library=folder;
+   nextCheck=lastScan=0;
+   label.textContent='…';
+   try{readCache(localStorage.getItem(cacheKey))}catch{}
+  }
+  if(pendingFolder===folder||(now<nextCheck&&lastScan<=now+clockTolerance))return;
+  pendingFolder=folder;
+  const before=lastScan;
   try{
    const data=await api('/api/storage/overview',{});
-   if(folder===library)remember(data);
-  }catch{if(folder===library&&!lastScan)label.textContent='—'}
+   if(folder===library&&lastScan===before)remember(data);
+  }catch{
+   if(folder===library&&lastScan===before){
+    if(!lastScan)label.textContent='—';
+    nextCheck=Date.now()/1000+60;
+   }
+  }finally{if(pendingFolder===folder)pendingFolder=''}
  }
  function create(){
   if(dialog&&dialogLanguage===StellarI18n.language)return;
@@ -42,7 +60,8 @@
   dialogLanguage=StellarI18n.language;
   dialog=document.createElement('dialog');
   dialog.id='storage-dialog';
-  dialog.innerHTML=`<form method="dialog" class="dialog-head"><h2>${t('存储空间与清理')}</h2><button type="submit" class="icon-button">×</button></form>
+  dialog.setAttribute('aria-labelledby','storage-title');
+  dialog.innerHTML=`<form method="dialog" class="dialog-head"><h2 id="storage-title">${t('存储空间与清理')}</h2><button type="submit" class="icon-button" aria-label="${t('关闭')}">×</button></form>
    <p class="muted">${t('先选择明细再清理。原件、数据库和编辑工作文件不会列为清理对象；每个备份目录至少保留最新一份备份。')}</p>
    <strong data-storage-total></strong><div data-storage-overview></div><p role="status" data-storage-status></p>
    <button type="button" class="secondary" data-storage-select-all aria-controls="storage-candidates" hidden>${t('全选')}</button>
@@ -105,12 +124,12 @@
   return [...ids];
  }
  async function scan(){
-  const status=field('[data-storage-status]'),target=field('[data-storage-items]');
   plan=null;
-  target.replaceChildren();
+  field('[data-storage-items]').replaceChildren();
   selection();
-  status.textContent=t('正在扫描存储空间…');
+  field('[data-storage-status]').textContent=t('正在扫描存储空间…');
   plan=await api('/api/storage/preview',{});
+  const target=field('[data-storage-items]');
   overview(plan.overview);
   for(const item of plan.items){
    const label=document.createElement('label'),box=document.createElement('input');
@@ -130,7 +149,7 @@
     target.append(row);
    }else target.append(label);
   }
-  status.textContent=t(plan.items.length?'预览有效期 10 分钟；清理恢复副本后将无法撤销该附件删除。':'没有可清理的过期上传、恢复副本或旧备份。');
+  field('[data-storage-status]').textContent=t(plan.items.length?'预览有效期 10 分钟；清理恢复副本后将无法撤销该附件删除。':'没有可清理的过期上传、恢复副本或旧备份。');
  }
  async function load(){
   if(busy)return;
@@ -168,5 +187,8 @@
   ({api}=options);
   document.querySelector('#storage-open').onclick=open;
   document.querySelector('#sidebar-storage').onclick=open;
+  window.addEventListener('storage',event=>{
+   if(event.key===cacheKey&&event.storageArea===localStorage)readCache(event.newValue);
+  });
  }};
 })();

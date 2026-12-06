@@ -2,6 +2,7 @@
 import hashlib,json,os,re,shutil,threading,time,uuid
 from collections import Counter
 from pathlib import Path
+from . import backup_index, backup_workspace
 from .backup_index import directory_key
 
 KINDS=('originals','backups','deleted_attachments','uploads','working_files','video_cache','database','other')
@@ -31,12 +32,28 @@ def fingerprint(paths):
 
 class Storage:
     def __init__(self,service):self.service=service;self.lock=threading.RLock();self.plans={}
+
+    def _external_backup_files(self, folder):
+        if folder.is_symlink():
+            return
+        for entry in backup_index.entries(folder):
+            if self.service.backups.owns(entry):
+                for suffix in ('.zip', '.json'):
+                    path = folder / (entry['id'] + suffix)
+                    if not path.is_symlink() and path.is_file():
+                        yield path
+        yield from backup_workspace.library_files(folder, self.service.archive.root)
+
     def overview(self):
         root=self.service.archive.root.resolve();totals={key:{'bytes':0,'files':0} for key in KINDS}
         seen=set()
         # Count backup directories first, including ones reachable inside the library.
         for location in [*self.service.backups.folders(),root]:
-            for path in files(location,seen):
+            if location.resolve().is_relative_to(root):
+                managed = files(location,seen)
+            else:
+                managed = self._external_backup_files(location)
+            for path in managed:
                 try:
                     relative=path.relative_to(root) if location==root else None
                     if relative is None:kind='backups'

@@ -85,6 +85,22 @@ class SharedBackupTests(unittest.TestCase):
         self.assertEqual(b.verify(foreign['id'])['verification']['state'], 'verified')
         self.assertFalse(self.service.storage.preview()['items'])
 
+    def test_storage_only_counts_our_files_in_an_external_backup_folder(self):
+        ours = self.a.create()
+        self.b.create()
+        (self.a.folder/'unrelated.bin').write_bytes(b'unrelated')
+        root = self.a.archive.root
+        from secretary.backup_workspace import workspace, PART
+        with workspace(self.a.folder, root) as active, workspace(self.b.folder, self.b.archive.root) as foreign:
+            (active/PART).write_bytes(b'ours')
+            (foreign/PART).write_bytes(b'not ours')
+            expected = [self.a.folder/(ours['id']+ext) for ext in ('.zip', '.json')]
+            expected.extend(p for p in active.iterdir() if p.is_file())
+            # The library directory and its default backup folder are both local.
+            local = sum(p.stat().st_size for p in root.rglob('*') if p.is_file())
+            result = self.service.storage.overview()
+            self.assertEqual(result['total_bytes'], local + sum(p.stat().st_size for p in expected))
+
     def test_failed_rotation_and_index_recovery_preserve_other_library(self):
         a, b = self.a, self.b
         for backups in (a, b):

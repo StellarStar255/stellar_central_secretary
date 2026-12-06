@@ -116,6 +116,12 @@ class NativeDesktopTest(unittest.TestCase):
                             NSEventTypeKeyDown,(0,0),NSEventModifierFlagCommand,0,
                             delegate.window_controller[0].windowNumber(),None,'w','w',False,13)
                         self.assertTrue(app.mainMenu().performKeyEquivalent_(event))
+                    evaluate("document.querySelector('#sidebar-storage').click(); undefined")
+                    wait_for(lambda:evaluate("Boolean(document.querySelector('[data-storage-total]')?.textContent)"))
+                    self.assertTrue(evaluate("document.querySelector('#storage-dialog').open && document.querySelector('[data-storage-total]').textContent===document.querySelector('#sidebar-storage').textContent"))
+                    callAfter(close_with_shortcut)
+                    wait_for(lambda:not evaluate("document.querySelector('#storage-dialog').open"))
+                    self.assertTrue(delegate.window_controller[0].isVisible())
                     evaluate("document.querySelector('#library-dialog').showModal(); document.querySelector('#detail-dialog').showModal(); StellarImageViewer.open([{name:'photo.png',src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZV8AAAAASUVORK5CYII='}]); undefined")
                     wait_for(lambda:evaluate("document.querySelector('#image-viewer img').naturalWidth > 0"))
                     self.assertTrue(evaluate("""(() => {

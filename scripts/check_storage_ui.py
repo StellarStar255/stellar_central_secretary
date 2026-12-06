@@ -10,18 +10,75 @@ from playwright.sync_api import sync_playwright,expect
 class StorageTestServer(LocalHTTPServer):
  request_queue_size=32
 
+def check_sidebar_recovery(browser, url):
+ context=browser.new_context(viewport={'width':390,'height':640})
+ try:
+  page=context.new_page()
+  page.goto(url)
+  page.locator('#sidebar-toggle').click()
+  footer=page.locator('#sidebar-storage')
+  expect(footer).to_be_in_viewport()
+  value=page.locator('#sidebar-storage-size')
+  amount=re.compile(r'[\d.,]+ [KMG]?B')
+  expect(value).to_have_text(amount)
+  key='stellar.storage-usage'
+  saved=json.loads(page.evaluate('(key)=>localStorage.getItem(key)',key))
+  peer=context.new_page()
+  peer.goto(url)
+  expect(peer.locator('#sidebar-storage-size')).to_have_text(value.inner_text())
+  # A background tab's rounded clock can lag the scan timestamp slightly.
+  peer.evaluate('()=>{const clock=Date.now.bind(Date);Date.now=()=>clock()-500}')
+  page.evaluate("""([key,saved])=>localStorage.setItem(key,JSON.stringify({
+   ...saved,total_bytes:12345,scanned_at:Date.now()/1000
+  }))""",[key,saved])
+  expect(peer.locator('#sidebar-storage-size')).to_have_text('12.35 KB')
+  peer.close()
+  for invalid in (dict(saved,scanned_at=time.time()+86400),dict(saved,library='/another-library'),dict(saved,scanned_at=time.time()-90000)):
+   page.evaluate('([key,value])=>localStorage.setItem(key,value)',[key,json.dumps(dict(invalid,total_bytes=987654321))])
+   with page.expect_response('**/api/storage/overview'):
+    page.reload()
+   expect(value).to_have_text(amount)
+   expect(value).not_to_have_text('987.65 MB')
+
+  page.evaluate('(key)=>localStorage.removeItem(key)',key)
+  page.route('**/api/storage/overview',lambda route:route.fulfill(status=503,json={'error':'Storage temporarily unavailable'}))
+  page.reload()
+  expect(value).to_have_text('—')
+  page.unroute('**/api/storage/overview')
+  # Let the next normal status poll retry after a minute, without waiting in real time.
+  with page.expect_response('**/api/storage/overview'):
+   page.evaluate('''()=>{const clock=Date.now.bind(Date);Date.now=()=>clock()+61000;return refresh()}''')
+  expect(value).to_have_text(amount)
+  page.locator('#sidebar-toggle').click()
+  footer.click()
+  expect(page.locator('[data-storage-total]')).to_have_text(re.compile(r'知识库与备份 · [\d.,]+ [KMG]?B'))
+  expect(footer).to_have_text(page.locator('[data-storage-total]').inner_text())
+  page.route('**/api/storage/preview',lambda route:route.fulfill(status=503,json={'error':'Scan unavailable'}))
+  page.locator('[data-storage-refresh]').click()
+  expect(page.locator('[data-storage-status]')).to_have_text('Scan unavailable')
+  expect(page.locator('[data-storage-clean]')).to_be_disabled()
+  page.unroute('**/api/storage/preview')
+  page.locator('[data-storage-refresh]').click()
+  expect(page.locator('[data-storage-refresh]')).to_be_enabled()
+  expect(page.locator('[data-storage-status]')).not_to_have_text('Scan unavailable')
+  page.keyboard.press('Escape')
+  expect(footer).to_be_focused()
+ finally:context.close()
+
 with tempfile.TemporaryDirectory() as temp:
  service=Service(Path(temp)/'data');ident,_=service.archive.add('Keep','original',filename='keep.txt',data=b'KEEP')
- expired=[service.uploads.start(name,10) for name in ('expired-one.bin','expired-two.bin')]
+ expired=[service.uploads.start(name,200_000) for name in ('expired-one.bin','expired-two.bin')]
  active=service.uploads.start('active.bin',10)
  for upload in expired:
+  service.uploads.path(upload['id']).write_bytes(b'x'*200_000)
   meta=service.uploads.path(upload['id']).with_suffix('.json');value=json.loads(meta.read_text());value['updated']=time.time()-90000;meta.write_text(json.dumps(value))
  server=StorageTestServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
  try:
   with sync_playwright() as pw:
    browser=pw.chromium.launch(headless=True,executable_path=os.environ.get('CHROME_PATH') or ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' if sys.platform=='darwin' else None))
    try:
-    page=browser.new_page();errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+    check_sidebar_recovery(browser,f'http://127.0.0.1:{server.server_port}')
+    context=browser.new_context();page=context.new_page();errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
     overview_requests=[]
     page.on('request',lambda request:overview_requests.append(request.url) if request.url.endswith('/api/storage/overview') else None)
     page.goto(f'http://127.0.0.1:{server.server_port}')
@@ -29,16 +86,30 @@ with tempfile.TemporaryDirectory() as temp:
     expect(footer).to_contain_text(re.compile(r'知识库与备份 · [\d.,]+ [KMG]?B'))
     footer.click()
     total=page.locator('[data-storage-total]')
-    expect(total).to_have_text(footer.inner_text())
+    expect(total).to_have_text(re.compile(r'知识库与备份 · [\d.,]+ [KMG]?B'))
+    expect(footer).to_have_text(total.inner_text())
     page.keyboard.press('Escape')
     cached=footer.inner_text()
     page.reload()
     expect(footer).to_have_text(cached)
     assert len(overview_requests)==1,overview_requests
+    mirror=context.new_page()
+    mirror.goto(page.url)
+    expect(mirror.locator('#sidebar-storage')).to_have_text(cached)
+    # Reopen in English before a slow Chinese preview finishes.
+    delayed=[]
+    page.route('**/api/storage/preview',lambda route:delayed.append(route))
+    with page.expect_request('**/api/storage/preview'):
+     footer.click()
+    expect(page.locator('[data-storage-status]')).to_have_text('正在扫描存储空间…')
+    page.keyboard.press('Escape')
     page.locator('#settings-open').click()
     page.locator('#ui-language').select_option('en')
     expect(page.locator('#settings-title')).to_have_text('Models & settings')
     page.locator('#storage-open').click()
+    assert len(delayed)==1
+    delayed[0].continue_()
+    page.unroute('**/api/storage/preview')
     boxes=page.locator('[data-storage-id]')
     selected=page.locator('[data-storage-id]:checked')
     toggle=page.locator('[data-storage-select-all]')
@@ -64,6 +135,7 @@ with tempfile.TemporaryDirectory() as temp:
     page.locator('[data-storage-refresh]').click()
     expect(total).not_to_have_text(prior_total)
     expect(footer).to_have_text(total.inner_text())
+    expect(mirror.locator('#sidebar-storage-size')).to_have_text(page.locator('#sidebar-storage-size').inner_text())
     expect(boxes).to_have_count(2)
     expect(selected).to_have_count(0)
     toggle.click()
@@ -81,11 +153,15 @@ with tempfile.TemporaryDirectory() as temp:
     expect(confirmation).to_be_hidden()
     assert all(service.uploads.path(upload['id']).exists() for upload in expired)
     clean.click()
+    before_cleanup=footer.inner_text()
     confirmation.get_by_role('button',name='Confirm cleanup').click()
     expect(page.locator('[data-storage-result]')).to_have_text('Removed entries: 2')
     expect(page.locator('[data-storage-status]')).to_contain_text('no eligible expired uploads')
     expect(boxes).to_have_count(0)
     expect(toggle).to_be_hidden()
+    expect(footer).not_to_have_text(before_cleanup)
+    expect(total).to_have_text(footer.inner_text())
+    expect(mirror.locator('#sidebar-storage-size')).to_have_text(page.locator('#sidebar-storage-size').inner_text())
     assert not any(service.uploads.path(upload['id']).exists() for upload in expired)
     assert service.uploads.path(active['id']).exists()
     assert (service.archive.root/'files'/ident).read_bytes()==b'KEEP'
@@ -119,6 +195,6 @@ with tempfile.TemporaryDirectory() as temp:
     backups.restore(snapshot['id'],folder=str(backups.folder))
     assert service.archive.get(ident)['title']=='Keep'
     assert not errors,errors
-    print('PASS: select/deselect all, reset on scan, cancel and confirm, duplicate folder selection, restore of retained copy, active uploads and originals preserved')
+    print('PASS: sidebar cache and retry, narrow layout, cross-tab totals, selection, cleanup confirmation, retained backups and originals')
    finally:browser.close()
  finally:server.shutdown();server.server_close();service.close()

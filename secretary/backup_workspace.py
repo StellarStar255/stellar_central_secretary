@@ -69,6 +69,19 @@ def recover(folder, library):
         return
 
 
+def library_files(folder, library):
+    """Files in this library's temporary workspace on a shared backup drive."""
+    slot = _slot(folder, library)
+    try:
+        if _valid_slot(slot):
+            for name in (*FILES, '.stellar-library.lock'):
+                path = slot / name
+                if _plain(path, stat.S_ISREG):
+                    yield path
+    except OSError:
+        return  # External volumes can disconnect during a scan.
+
+
 def temporary_bytes(folder):
     total = 0
     try:
