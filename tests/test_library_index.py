@@ -28,6 +28,25 @@ class LibraryIndexTest(unittest.TestCase):
    with archive.db() as db:db.execute('UPDATE items SET trashed_at=? WHERE id=?',('now',ident))
    self.assertEqual(query(archive,q='summary')['total'],0)
 
+ def test_custom_link_index_upgrade_replace_and_clear(self):
+  with tempfile.TemporaryDirectory() as temp:
+   archive=Archive(temp)
+   ident,_=archive.add('Sketchbook','Sample notes')
+   query(archive)
+   with archive.db() as db:
+    db.execute('DROP TRIGGER library_update')
+    db.execute('CREATE TRIGGER library_update AFTER UPDATE OF url ON items BEGIN INSERT OR IGNORE INTO library_dirty VALUES(new.id); END')
+    db.execute('UPDATE items SET custom_url=? WHERE id=?',('https://example.org/old-sketch',ident))
+   reopened=Archive(temp)
+   self.assertEqual(query(reopened,q='old-sketch')['total'],1)
+   reopened.update(ident,custom_url='https://example.org/新图册')
+   for search in ('old-sketch','新图册'):
+    expected=int(search=='新图册')
+    self.assertEqual(query(reopened,q=search)['total'],expected)
+    self.assertEqual(len(reopened.list(search)),expected)
+   reopened.update(ident,custom_url='')
+   self.assertEqual(query(reopened,q='新图册')['total'],0)
+
  def test_old_program_connection_can_write_after_index_migration(self):
   import sqlite3
   with tempfile.TemporaryDirectory() as temp:

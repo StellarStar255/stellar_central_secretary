@@ -370,7 +370,7 @@ async function openLocalOriginal(item){
 async function openLibraryOriginal(item){
  if(!item)return;
  const path='/api/items/'+item.id,url=originalLink(item);
- if(item.local_path_target)return openLocalOriginal(item);
+ if(!url&&item.local_path_target)return openLocalOriginal(item);
  if(url||item.original_file_action==='preview'){
   window.open(url||path+'/preview','_blank','noopener,noreferrer');
  }else if(item.original_file_action==='open'){
@@ -385,7 +385,7 @@ function bindDetails(container,items=allItems){container.querySelectorAll('[data
  const show=()=>{const action=inLibrary&&globalThis.StellarLibraryPreview?.select;return (action?action(button.dataset.id):detail(button.dataset.id,true).then(()=>locateCitedPassage(button))).catch(error=>toast(error.message))};
  const item=items.find(item=>item.id===button.dataset.id);
  if(inLibrary&&button.classList.contains('library-row')){
-  button.title=t(item?.local_path_target?'单击查看资料；双击打开本地位置':originalLink(item)?'单击查看资料；双击打开原始链接':item?.original_file_action?'单击预览资料；双击打开原件':'单击预览资料；双击打开完整资料');
+  button.title=t(originalLink(item)?'单击查看资料；双击打开原始链接':item?.local_path_target?'单击查看资料；双击打开本地位置':item?.original_file_action?'单击预览资料；双击打开原件':'单击预览资料；双击打开完整资料');
   button.onclick=event=>{if(!(event?.detail>1))void show()};
   let opening=false;
   button.ondblclick=async event=>{
@@ -399,7 +399,7 @@ function bindDetails(container,items=allItems){container.querySelectorAll('[data
  const linkedRow=container===$('#messages')&&(button.classList.contains('archive-card')||button.classList.contains('source'));
  const url=linkedRow||button.classList.contains('recent-item')?originalLink(item):'';
  const localTarget=item?.local_path_target;
- if(localTarget){
+ if(localTarget&&!url){
   let pending;button.title=t('单击查看资料；双击打开本地位置');
   button.onclick=event=>{clearTimeout(pending);if(!event?.detail){void show();return}if(event.detail>1)return;pending=setTimeout(()=>{if(button.isConnected)void show()},200)};
   let opening=false;
@@ -409,7 +409,7 @@ function bindDetails(container,items=allItems){container.querySelectorAll('[data
 
  let origin;try{origin=JSON.parse(button.dataset.sourceOrigin||'null')}catch{}
  if(origin?.page){button.onclick=()=>{const path='/api/items/'+button.dataset.id+(origin.batch_id?'/additions/'+origin.batch_id:'')+(origin.attachment_id?'/attachments/'+origin.attachment_id:'');StellarPDF.open(path,origin.name,origin.page)};return}
- if(!url){button.onclick=show;return}
+ if(!url){button.ondblclick=null;if(button.classList.contains('recent-item'))button.title=item?.title||'';button.onclick=show;return}
  let pending;
  button.title=t(button.classList.contains('source')?'双击打开原链接':'单击查看资料；双击打开原始链接');
  // Keep the first click from opening a modal over the second mouse click.
@@ -959,7 +959,7 @@ async function confirmLogin(id){
 
 function archiveReply(result){const i=result.item;
  if(result.created===false&&result.updated===false)return t('这份资料已经在知识库里了，可以直接打开查看。');
- if(i.local_path_target)return t('本地位置已保存，双击卡片可打开。');
+ if(i.local_path_target&&!i.custom_url)return t('本地位置已保存，双击卡片可打开。');
  if(i.kind==='note'&&i.user_context?.startsWith('【日期解析】')&&!i.summary)return t('已归档：')+'\n\n'+i.user_context.split('\n').slice(2).join('\n');
  if(i.scan_summary_available&&!i.summary){
   if(i.state==='error')return t('PDF 原件已归档。')+' '+StellarI18n.message(i.error);

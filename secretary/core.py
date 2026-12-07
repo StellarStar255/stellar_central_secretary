@@ -226,11 +226,11 @@ class Archive:
         mode = 'rwc' if create else 'rw'
         db = sqlite3.connect(self._database_uri+'?mode='+mode, timeout=30, uri=True)
         db.row_factory = sqlite3.Row
-        from .library import document,rank_values
+        from .library import FIELDS,document,rank_values
         from .local_paths import target
         db.create_function('bookmark_url',1,links.bookmark_url,deterministic=True)
         db.create_function('local_path_target',1,target,deterministic=True)
-        db.create_function('library_document',13,document,deterministic=True);db.create_function('library_rank',6,rank_values,deterministic=True)
+        db.create_function('library_document',len(FIELDS),document,deterministic=True);db.create_function('library_rank',6,rank_values,deterministic=True)
         try:
             with db: yield db
         finally: db.close()
@@ -596,7 +596,7 @@ class Archive:
             batches=additions.records(row.pop('additions'));row['summary']=additions.combined_summary(date_summary(row['summary'],row['user_context']) if row['kind']=='note' else row['summary'],batches);row['addition_count']=len(batches)
             if category and row['category']!=category or kind and row['kind']!=kind:continue
             if keywords:
-                fields=[str(row.get(key) or '') for key in ('title','summary','filename','url','category','note','user_context')]
+                fields=[str(row.get(key) or '') for key in ('title','summary','filename','url','custom_url','category','note','user_context')]
                 fields.extend(row['tags']);fields.append(selected);fields.append(searchable_text(body));fields.append(visual);fields.append(additions.index_text(batches));fields.append(links.source(group_values))
                 source='\n'.join(fields)
                 haystack=source.casefold() if literal else (source+'\n'+search_aliases(source)).casefold()

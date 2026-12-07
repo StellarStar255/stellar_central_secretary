@@ -17,7 +17,7 @@ def rank(item,words):
 
 # One indexed document per record. Trigrams preserve substring search, including
 # punctuation and paths; short one/two-character terms use SQL substring checks.
-FIELDS=('title','summary','text','tags','category','note','user_context','vision_text','additions','group_links','pdf_reads','url','filename')
+FIELDS=('title','summary','text','tags','category','note','user_context','vision_text','additions','group_links','pdf_reads','url','filename','custom_url')
 # Older versions stored explicitly requested bookmarks as plain notes.
 LEGACY_URL="CASE WHEN kind='note' AND url='' THEN bookmark_url(text) ELSE '' END"
 DISPLAY_KIND=f"CASE WHEN ({LEGACY_URL})!='' THEN 'link' ELSE kind END"
@@ -28,7 +28,7 @@ def document_text(*values):
     from .rich_text import searchable_text
     from . import additions,links,pdf_reading
     row=dict(zip(FIELDS,values));batches=additions.records(row['additions'])
-    return '\n'.join([str(row[name] or '') for name in ('title','summary','filename','url','category','note','user_context','vision_text')]+json.loads(row['tags'])+[searchable_text(row['text']),additions.index_text(batches),links.source(links.records(json.loads(row['group_links']))),pdf_reading.index_text(row['pdf_reads'])])
+    return '\n'.join([str(row[name] or '') for name in ('title','summary','filename','url','custom_url','category','note','user_context','vision_text')]+json.loads(row['tags'])+[searchable_text(row['text']),additions.index_text(batches),links.source(links.records(json.loads(row['group_links']))),pdf_reading.index_text(row['pdf_reads'])])
 
 def document(*values):
     from .core import search_aliases
@@ -38,6 +38,9 @@ def document(*values):
 def initialize(db):
     exists=db.execute("SELECT 1 FROM sqlite_master WHERE name='library_search'").fetchone()
     db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS library_search USING fts5(content,tokenize='trigram')")
+    previous_trigger=db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='library_update'").fetchone()
+    if exists and previous_trigger and 'custom_url' not in previous_trigger[0]:
+        db.execute("INSERT OR IGNORE INTO library_dirty SELECT id FROM items WHERE custom_url!=''")
     db.executescript('CREATE TABLE IF NOT EXISTS library_dirty(item_id TEXT PRIMARY KEY);'+
         'DROP TRIGGER IF EXISTS library_insert; DROP TRIGGER IF EXISTS library_update; DROP TRIGGER IF EXISTS library_delete;'+
         'CREATE TRIGGER library_insert AFTER INSERT ON items BEGIN INSERT OR IGNORE INTO library_dirty VALUES(new.id); END;'+

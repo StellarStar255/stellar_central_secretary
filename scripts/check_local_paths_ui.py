@@ -86,6 +86,38 @@ with tempfile.TemporaryDirectory() as root:
                 assert run.call_count+launch.call_count==count+1
                 # One click remains a normal detail view.
                 recent.click();expect(page.locator('#detail-dialog')).to_be_visible()
+                # An explicitly chosen web link overrides the card shortcut until cleared.
+                link=f'http://127.0.0.1:{server.server_port}/api/status?custom=location'
+                def save_link(value):
+                    page.locator('#edit-link').click()
+                    page.locator('#archive-url').fill(value)
+                    page.locator('#link-editor [type=submit]').click()
+                    expect(page.locator('#link-dialog')).to_be_hidden()
+                    page.locator('#detail-dialog .dialog-head button').last.click()
+                    page.evaluate('refresh()')
+                def opens_custom_link(control):
+                    before=run.call_count+launch.call_count
+                    with page.expect_popup() as popup:
+                        control.dblclick()
+                    popup.value.wait_for_load_state()
+                    assert popup.value.url==link
+                    popup.value.close()
+                    assert run.call_count+launch.call_count==before
+                save_link(link)
+                opens_custom_link(recent)
+                opens_custom_link(card)
+                page.locator('#library-open').click()
+                page.locator('#search').fill('custom=location')
+                row=page.locator('#items [data-id="'+saved['id']+'"]')
+                expect(row).to_be_visible()
+                opens_custom_link(row)
+                page.locator('#library-dialog .dialog-head button').last.click()
+                recent.click()
+                save_link('')
+                count=run.call_count+launch.call_count
+                recent.dblclick()
+                expect(page.locator('#toast')).to_have_text('已打开本地文件夹')
+                assert run.call_count+launch.call_count==count+1
                 assert service.archive.get(saved['id'])['text']=='Project location\n'+str(folder)
                 assert not errors,errors
                 print('PASS: source preserved; existing paths survive reload; single click selects; double-click opens Finder; Enter reveals file without execution; missing and forged paths rejected; conversation paths render; no page errors')
