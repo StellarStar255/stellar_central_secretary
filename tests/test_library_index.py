@@ -32,12 +32,16 @@ class LibraryIndexTest(unittest.TestCase):
   with tempfile.TemporaryDirectory() as temp:
    archive=Archive(temp)
    ident,_=archive.add('Sketchbook','Sample notes')
-   query(archive)
+   cleared,_=archive.add('Paper sample','Color notes')
+   archive.update(cleared,custom_url='https://example.org/discarded-palette')
+   self.assertEqual(query(archive,q='discarded-palette')['total'],1)
    with archive.db() as db:
     db.execute('DROP TRIGGER library_update')
     db.execute('CREATE TRIGGER library_update AFTER UPDATE OF url ON items BEGIN INSERT OR IGNORE INTO library_dirty VALUES(new.id); END')
     db.execute('UPDATE items SET custom_url=? WHERE id=?',('https://example.org/old-sketch',ident))
+    db.execute("UPDATE items SET custom_url='' WHERE id=?",(cleared,))
    reopened=Archive(temp)
+   self.assertEqual(query(reopened,q='discarded-palette')['total'],0)
    self.assertEqual(query(reopened,q='old-sketch')['total'],1)
    reopened.update(ident,custom_url='https://example.org/新图册')
    for search in ('old-sketch','新图册'):

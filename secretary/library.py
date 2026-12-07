@@ -39,9 +39,13 @@ def initialize(db):
     exists=db.execute("SELECT 1 FROM sqlite_master WHERE name='library_search'").fetchone()
     db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS library_search USING fts5(content,tokenize='trigram')")
     previous_trigger=db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='library_update'").fetchone()
-    if exists and previous_trigger and 'custom_url' not in previous_trigger[0]:
-        db.execute("INSERT OR IGNORE INTO library_dirty SELECT id FROM items WHERE custom_url!=''")
-    db.executescript('CREATE TABLE IF NOT EXISTS library_dirty(item_id TEXT PRIMARY KEY);'+
+    db.execute('CREATE TABLE IF NOT EXISTS library_dirty(item_id TEXT PRIMARY KEY)')
+    if exists and (not previous_trigger or 'custom_url' not in previous_trigger[0]):
+        # A previous version could clear a URL without invalidating its indexed text.
+        db.execute("""INSERT OR IGNORE INTO library_dirty SELECT id FROM items WHERE custom_url!=''
+                      UNION SELECT items.id FROM library_search JOIN items ON items.rowid=library_search.rowid
+                      WHERE library_search MATCH 'http' """)
+    db.executescript(
         'DROP TRIGGER IF EXISTS library_insert; DROP TRIGGER IF EXISTS library_update; DROP TRIGGER IF EXISTS library_delete;'+
         'CREATE TRIGGER library_insert AFTER INSERT ON items BEGIN INSERT OR IGNORE INTO library_dirty VALUES(new.id); END;'+
         'CREATE TRIGGER library_update AFTER UPDATE OF '+','.join(FIELDS)+' ON items BEGIN INSERT OR IGNORE INTO library_dirty VALUES(new.id); END;'+

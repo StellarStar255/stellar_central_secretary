@@ -138,11 +138,16 @@ class Service:
         self.desktop_peer=None;self.desktop_heartbeat_at=0;self.pdf_jobs=pdf_jobs.PdfJobs(self);self.storage=storage.Storage(self)
         from .semantic import SemanticIndex
         self.semantic=SemanticIndex(self.archive)
-        self.backups=local_backups.Backups(self.archive,on_restored=self.semantic.library_restored)
+        self.link_edit_context=secrets.token_hex(16)
+        self.backups=local_backups.Backups(self.archive,on_restored=self.library_restored)
         from .question_jobs import QuestionJobs
         self.question_jobs=QuestionJobs(self)
         from .mobile import Mobile
         self.mobile=Mobile(self)
+    def library_restored(self):
+        self.link_edit_context=secrets.token_hex(16)
+        self.semantic.library_restored()
+
     def notify_summary_finished(self,item_id,stage):
         if re.fullmatch('[a-f0-9]{32}',item_id) and stage in ('done','error') and self.archive.settings()['completion_notifications']:
             try:self.archive.get(item_id)
@@ -994,8 +999,9 @@ class Service:
     def item_detail(self,item_id):
         # A worker updates content before clearing busy under this same lock.
         # Capture both together so a stale body cannot look like a finished job.
-        with self.lock:
+        with self.lock,self.archive.lock:
             item=self.archive.get(item_id)
+            item['link_edit_context']=self.link_edit_context
             item['append_busy']=item_id in self.busy or item_id in self.captures
         item=self.with_progress(item)
         if self.scan_summary_available(item):item['scan_summary_available']=True
@@ -1863,6 +1869,8 @@ def handler(service):
                     if path.endswith('/link'):
                         url = links.custom_url(body.get('url'))
                         with service.archive.lock:
+                            if 'edit_context' in body and body['edit_context'] != service.link_edit_context:
+                                raise ValueError('知识库已切换、恢复或重启，请重新打开资料后修改链接。')
                             current = service.archive.get(item_id)['custom_url']
                             if current != url:
                                 if current != body.get('expected_url'):

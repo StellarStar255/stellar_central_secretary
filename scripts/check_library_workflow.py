@@ -488,11 +488,15 @@ with tempfile.TemporaryDirectory() as folder:
     replacement=base+'/api/status?archive=updated'
     page.locator('#archive-url').fill(replacement)
     endpoint='**/api/items/'+linked+'/link'
-    def lose_reply(route):
-     assert route.fetch().ok
-     route.abort('failed')
-    page.route(endpoint,lose_reply,times=1)
+    held=[]
+    page.route(endpoint,lambda route:held.append(route),times=1)
     page.locator('#link-editor [type=submit]').click()
+    expect(page.locator('#archive-url')).to_be_disabled()
+    page.mouse.click(1,1)
+    page.keyboard.press('Escape')
+    expect(page.locator('#link-dialog')).to_be_visible()
+    assert held[0].fetch().ok
+    held[0].abort('failed')
     expect(page.locator('#link-error')).not_to_be_empty()
     expect(page.locator('#archive-url')).to_have_value(replacement)
     page.locator('#link-editor [type=submit]').click()
@@ -506,6 +510,17 @@ with tempfile.TemporaryDirectory() as folder:
     page.locator('#items [data-id="'+linked+'"]').click()
     expect(page.locator('#preview-original')).to_have_attribute('href',replacement)
     print('PASS: retry after lost save reply, independent title draft and preview link')
+    backup=service.backups.create()
+    page.locator('#preview-full').click()
+    page.locator('#edit-link').click()
+    page.locator('#archive-url').fill(base+'/pending-before-restore')
+    service.backups.restore(backup['id'])
+    page.locator('#link-editor [type=submit]').click()
+    expect(page.locator('#link-error')).not_to_be_empty()
+    expect(page.locator('#archive-url')).to_have_value(base+'/pending-before-restore')
+    assert service.archive.get(linked)['custom_url']==replacement
+    page.locator('#cancel-link').click()
+    print('PASS: a link draft opened before backup restore cannot overwrite restored data')
     assert not errors,errors
     print('PASS: search history and one-click removal of all active filters with query and sort preserved')
    except Exception:

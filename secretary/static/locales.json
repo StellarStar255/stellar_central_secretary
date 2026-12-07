@@ -1593,5 +1593,6 @@
   "归档链接": "Archive link",
   "留空可移除自定义链接。": "Leave blank to remove the custom link.",
   "链接已保存": "Link saved",
-  "链接已在其他窗口修改，请重新打开资料。": "The link changed in another window. Reopen the item to edit it."
+  "链接已在其他窗口修改，请重新打开资料。": "The link changed in another window. Reopen the item to edit it.",
+  "知识库已切换、恢复或重启，请重新打开资料后修改链接。": "The library was switched, restored or restarted. Reopen the item to edit its link."
 }

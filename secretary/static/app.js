@@ -827,7 +827,7 @@ $('#chat-scroll').onclick=()=>document.body.classList.remove('mobile-sidebar');
 document.addEventListener('compositionstart',event=>{if(event.target.matches('#rename-title,#preview-title-input'))event.target.dataset.composing='true'});
 document.addEventListener('compositionend',event=>{if(event.target.matches('#rename-title,#preview-title-input'))delete event.target.dataset.composing});
 document.addEventListener('pointerdown',event=>{
- if(event.button!==0||event.target.closest('button,a,input,textarea,select,summary,label,[contenteditable]'))return;
+ if(event.button!==0||event.target.closest('#link-dialog,button,a,input,textarea,select,summary,label,[contenteditable]'))return;
  for(const selector of ['#title-editor','#preview-title-editor']){
   const form=$(selector),input=form?.querySelector('input');
   if(form&&!form.hidden&&form.closest('dialog')?.open&&!form.contains(event.target)&&input&&!input.disabled&&!input.dataset.composing)form.requestSubmit();
@@ -842,7 +842,7 @@ document.querySelectorAll('dialog').forEach(dialog=>{
  dialog.addEventListener('click',event=>{
   const dismiss=startedOutside&&event.target===dialog&&outside(event);
   startedOutside=false;
-  if(dismiss)dialog.close();
+  if(dismiss&&(dialog.id!=='link-dialog'||dialog.dispatchEvent(new Event('cancel',{cancelable:true}))))dialog.close();
  });
  dialog.addEventListener('close',()=>{startedOutside=false});
 });
@@ -1320,7 +1320,7 @@ function editArchiveLink(item){
   try{
    if(url&&!originalLink({url}))throw Error(t('请输入 http 或 https 网页链接'));
    save.disabled=cancel.disabled=input.disabled=true;
-   await api('/api/items/'+item.id+'/link',{url,expected_url:item.custom_url||''});
+   await api('/api/items/'+item.id+'/link',{url,expected_url:item.custom_url||'',edit_context:item.link_edit_context});
    if(selectedId===item.id&&$('#archive-link-actions')){
     ++detailRequestRevision;
     renderArchiveLinkActions({...item,custom_url:url});
