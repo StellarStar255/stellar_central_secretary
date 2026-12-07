@@ -482,6 +482,30 @@ with tempfile.TemporaryDirectory() as folder:
     assert service.archive.get(linked)['custom_url']==custom_link
     print('PASS: archive link draft survives refresh, Unicode copy and concurrent edit conflict')
     second.close()
+    page.locator('#edit-title').click()
+    page.locator('#rename-title').fill('Pending archive name')
+    page.locator('#edit-link').click()
+    replacement=base+'/api/status?archive=updated'
+    page.locator('#archive-url').fill(replacement)
+    endpoint='**/api/items/'+linked+'/link'
+    def lose_reply(route):
+     assert route.fetch().ok
+     route.abort('failed')
+    page.route(endpoint,lose_reply,times=1)
+    page.locator('#link-editor [type=submit]').click()
+    expect(page.locator('#link-error')).not_to_be_empty()
+    expect(page.locator('#archive-url')).to_have_value(replacement)
+    page.locator('#link-editor [type=submit]').click()
+    expect(page.locator('#link-dialog')).to_be_hidden()
+    expect(page.locator('#archive-link-actions a')).to_have_attribute('href',replacement)
+    expect(page.locator('#rename-title')).to_have_value('Pending archive name')
+    page.locator('#cancel-title').click()
+    page.reload()
+    page.locator('#library-open').click()
+    page.locator('#search').fill('Updated archive title')
+    page.locator('#items [data-id="'+linked+'"]').click()
+    expect(page.locator('#preview-original')).to_have_attribute('href',replacement)
+    print('PASS: retry after lost save reply, independent title draft and preview link')
     assert not errors,errors
     print('PASS: search history and one-click removal of all active filters with query and sort preserved')
    except Exception:

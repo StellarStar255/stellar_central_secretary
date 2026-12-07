@@ -1514,7 +1514,7 @@ def handler(service):
                 if preview_match:
                     from .rich_text import searchable_text
                     item=service.material_attachments(service.archive.get(preview_match[1]));text=searchable_text(item['text'])
-                    return self.send(200,{**{key:item[key] for key in ('id','title','url','filename','created','updated','kind','tags','favorite','pinned','error')},'summary':item['summary'][:12000],'summary_truncated':len(item['summary'])>12000,'text':text[:6000],'truncated':len(text)>6000,'pdf_coverage':pdf_reading.coverage(item),'all_attachments':item['all_attachments'],'deleted_attachment_count':item['deleted_attachment_count']})
+                    return self.send(200,{**{key:item[key] for key in ('id','title','url','custom_url','filename','created','updated','kind','tags','favorite','pinned','error')},'summary':item['summary'][:12000],'summary_truncated':len(item['summary'])>12000,'text':text[:6000],'truncated':len(text)>6000,'pdf_coverage':pdf_reading.coverage(item),'all_attachments':item['all_attachments'],'deleted_attachment_count':item['deleted_attachment_count']})
                 if path.startswith('/api/items/'):
                     parts = path.split('/'); item = service.archive.get(parts[3])
                     if len(parts)==5 and parts[4]=='preview':
@@ -1863,9 +1863,11 @@ def handler(service):
                     if path.endswith('/link'):
                         url = links.custom_url(body.get('url'))
                         with service.archive.lock:
-                            if service.archive.get(item_id)['custom_url'] != body.get('expected_url'):
-                                raise ValueError('链接已在其他窗口修改，请重新打开资料。')
-                            service.archive.update(item_id, custom_url=url)
+                            current = service.archive.get(item_id)['custom_url']
+                            if current != url:
+                                if current != body.get('expected_url'):
+                                    raise ValueError('链接已在其他窗口修改，请重新打开资料。')
+                                service.archive.update(item_id, custom_url=url)
                         return self.send(200, {'ok':True})
                     if path.endswith('/tags'):
                         return self.send(200,{'ok':True,'item':service.archive.set_tags(item_id,body.get('tags'),body.get('expected_tags'))})

@@ -269,3 +269,5 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 
 .message-body a,.archived-body a{overflow-wrap:anywhere}
 .message-body a[href]:is(:hover,:focus-visible),.archived-body a[href]:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
+
+#archive-link-actions{display:contents}
