@@ -846,7 +846,7 @@ document.querySelectorAll('dialog').forEach(dialog=>{
  });
  dialog.addEventListener('close',()=>{startedOutside=false});
 });
-document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&['k','j'].includes(e.key.toLowerCase())){e.preventDefault();if(e.repeat)return;e.key.toLowerCase()==='k'?toggleLibrary().catch(e=>toast(e.message)):newChat()}});
+document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&['k','j'].includes(e.key.toLowerCase())){e.preventDefault();if(e.repeat||$('#link-dialog').open)return;e.key.toLowerCase()==='k'?toggleLibrary().catch(e=>toast(e.message)):newChat()}});
 function resizeInput(){const input=$('#message-input');input.style.height='auto';input.style.height=Math.min(input.scrollHeight,220)+'px';updateSend()}
 function updateSend(){$('#send-button').disabled=sending||(!$('#message-input').value.trim()&&!attachedFiles.length)}
 $('#message-input').oninput=resizeInput;
@@ -1312,6 +1312,12 @@ function editArchiveLink(item){
  input.value=item.custom_url||item.url||'';error.textContent='';
  dialog.showModal();input.focus();input.select();
  cancel.onclick=()=>dialog.close();
+ dialog.onclose=()=>{
+  if(!dialog.open&&selectedId===item.id&&$('#detail-dialog').open&&
+     (document.activeElement===document.body||document.activeElement===$('#detail-dialog'))){
+   $('#edit-link')?.focus({preventScroll:true});
+  }
+ };
  dialog.oncancel=event=>{if(save.disabled)event.preventDefault()};
  form.onsubmit=async event=>{
   event.preventDefault();
@@ -1328,7 +1334,7 @@ function editArchiveLink(item){
    dialog.close();toast(t('链接已保存'));
    void refresh().catch(e=>toast(e.message));
   }catch(e){error.textContent=e.message}
-  finally{save.disabled=cancel.disabled=input.disabled=false}
+  finally{save.disabled=cancel.disabled=input.disabled=false;if(dialog.open)input.focus()}
  };
 }
 async function detail(id,recordView=false,background=false){
@@ -1339,6 +1345,7 @@ async function detail(id,recordView=false,background=false){
  if(background&&(!canRefreshDetail(id)||item.updated===detailVersion))return;
  if(recordView)void api('/api/items/'+id+'/view',{}).catch(()=>{});
  const visionOpen=selectedId===id&&$('#detail-dialog').open?$('.archive-vision-reading')?.open:undefined;
+ const restoreLinkFocus=selectedId===id&&document.activeElement?.id==='edit-link';
  const restoreReading=selectedId===id&&$('#detail-dialog').open?globalThis.StellarBundles?.preserveReading($('#detail-dialog')):null;
  if(selectedId!==id)setDetailReading(false);
  selectedId=id;detailVersion=item.updated;
@@ -1402,6 +1409,7 @@ async function detail(id,recordView=false,background=false){
  };
 
  restoreReading?.();
+ if(restoreLinkFocus)$('#edit-link').focus({preventScroll:true});
 }
 async function applyUILanguage(language){
  const changed=StellarI18n.language!==language;StellarI18n.setLanguage(language);$('#ui-language').value=language;$('#tutorial-open').href='/tutorial?lang='+language;

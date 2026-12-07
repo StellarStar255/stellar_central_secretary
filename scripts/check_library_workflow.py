@@ -521,6 +521,25 @@ with tempfile.TemporaryDirectory() as folder:
     assert service.archive.get(linked)['custom_url']==replacement
     page.locator('#cancel-link').click()
     print('PASS: a link draft opened before backup restore cannot overwrite restored data')
+    page.reload()
+    page.locator('#message-input').fill('Unsent notebook entry')
+    page.evaluate('id=>detail(id)',linked)
+    page.locator('#edit-link').click()
+    page.locator('#archive-url').fill(custom_link)
+    for shortcut in ('Meta+j','Control+j','Meta+k','Control+k'):
+     page.keyboard.press(shortcut)
+     expect(page.locator('#message-input')).to_have_value('Unsent notebook entry')
+     expect(page.locator('#library-dialog')).not_to_be_visible()
+     expect(page.locator('#archive-url')).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(page.locator('#link-dialog')).to_be_hidden()
+    page.evaluate('refresh()')
+    expect(page.locator('#edit-link')).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(page.locator('#archive-url')).to_have_value(custom_link)
+    page.keyboard.press('Escape')
+    expect(page.locator('#edit-link')).to_be_focused()
+    print('PASS: link editing isolates shortcuts and retains keyboard focus through save, refresh and cancel')
     assert not errors,errors
     print('PASS: search history and one-click removal of all active filters with query and sort preserved')
    except Exception:
