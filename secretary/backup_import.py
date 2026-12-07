@@ -83,6 +83,7 @@ def _import_backup(archive, data,stage):
                 url = links.bookmark_url(item.get('text', ''))
                 if url:
                     item['url'] = url
+            item['custom_url'] = links.custom_url(item.get('custom_url', ''))
             parsed = urlsplit(url)
             if url and (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password):
                 raise ValueError('备份包含无效的资料链接')
@@ -180,7 +181,7 @@ def _import_backup(archive, data,stage):
                     db.execute('UPDATE items SET vision_text=?,user_context=? WHERE id=?',(item.get('vision_text','')[:60000],item.get('user_context','')[:20000],item_id))
                     db.execute('UPDATE items SET additions=?,group_links=? WHERE id=?',(json.dumps(batches,ensure_ascii=False),json.dumps(item.get('group_links',[]),ensure_ascii=False),item_id))
                     db.execute('UPDATE items SET favorite=?,pinned=?,last_viewed=?,trashed_at=? WHERE id=?',(int(item.get('favorite',False)),int(item.get('pinned',False)),item.get('last_viewed',''),item.get('trashed_at',''),item_id))
-                    db.execute('UPDATE items SET company_data=? WHERE id=?',(int(company_data),item_id))
+                    db.execute('UPDATE items SET company_data=?,custom_url=? WHERE id=?',(int(company_data),item['custom_url'],item_id))
                     selected={((batch_map.get(token.split(':')[0],token.split(':')[0]))+':'+token.split(':')[1]):entry for token,entry in item.get('pdf_reads',{}).items()}
                     db.execute('UPDATE items SET pdf_reads=? WHERE id=?',(json.dumps(selected,ensure_ascii=False),item_id))
                     db.execute('UPDATE items SET attachment_order=? WHERE id=?',(json.dumps(attachment_order.remap(item['attachment_order'],batch_map)),item_id))

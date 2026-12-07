@@ -174,7 +174,7 @@ class Archive:
             if source_migration:db.execute("ALTER TABLE chunks ADD COLUMN origin TEXT NOT NULL DEFAULT '{}'")
             from .semantic import initialize as initialize_semantic
             columns={row[1] for row in db.execute('PRAGMA table_info(items)')}
-            for name,definition in [('attachment_order',"TEXT NOT NULL DEFAULT '[]'"),('pdf_reads',"TEXT NOT NULL DEFAULT '{}'"),('company_data','INTEGER NOT NULL DEFAULT 0'),('favorite','INTEGER NOT NULL DEFAULT 0'),('pinned','INTEGER NOT NULL DEFAULT 0'),('trashed_at',"TEXT NOT NULL DEFAULT ''"),('last_viewed',"TEXT NOT NULL DEFAULT ''"),('note',"TEXT NOT NULL DEFAULT ''"),('note_images',"TEXT NOT NULL DEFAULT '[]'"),('note_version','INTEGER NOT NULL DEFAULT 0'),('vision_text',"TEXT NOT NULL DEFAULT ''"),('user_context',"TEXT NOT NULL DEFAULT ''"),('additions',"TEXT NOT NULL DEFAULT '[]'"),('group_links',"TEXT NOT NULL DEFAULT '[]'")]:
+            for name,definition in [('custom_url',"TEXT NOT NULL DEFAULT ''"),('attachment_order',"TEXT NOT NULL DEFAULT '[]'"),('pdf_reads',"TEXT NOT NULL DEFAULT '{}'"),('company_data','INTEGER NOT NULL DEFAULT 0'),('favorite','INTEGER NOT NULL DEFAULT 0'),('pinned','INTEGER NOT NULL DEFAULT 0'),('trashed_at',"TEXT NOT NULL DEFAULT ''"),('last_viewed',"TEXT NOT NULL DEFAULT ''"),('note',"TEXT NOT NULL DEFAULT ''"),('note_images',"TEXT NOT NULL DEFAULT '[]'"),('note_version','INTEGER NOT NULL DEFAULT 0'),('vision_text',"TEXT NOT NULL DEFAULT ''"),('user_context',"TEXT NOT NULL DEFAULT ''"),('additions',"TEXT NOT NULL DEFAULT '[]'"),('group_links',"TEXT NOT NULL DEFAULT '[]'")]:
                 if name not in columns:
                     db.execute('ALTER TABLE items ADD COLUMN '+name+' '+definition)
                     if name=='company_data':db.execute("UPDATE items SET company_data=1 WHERE url!=''")
@@ -488,7 +488,7 @@ class Archive:
             try:shutil.rmtree(stage)
             except OSError as error:raise ValueError('归档已移除，但部分文件仍被占用。请关闭原文件后重启程序完成清理。') from error
     def update(self, item_id, **values):
-        allowed = {'title','text','summary','tags','category','state','error','vision_text','group_links','pdf_reads'}
+        allowed = {'custom_url','title','text','summary','tags','category','state','error','vision_text','group_links','pdf_reads'}
         if not values or not set(values) <= allowed: raise ValueError('无效更新')
         if 'summary' in values and 'pdf_reads' not in values:
             with self.db() as db:row=db.execute('SELECT pdf_reads FROM items WHERE id=?',(item_id,)).fetchone()

@@ -21,7 +21,7 @@ FIELDS=('title','summary','text','tags','category','note','user_context','vision
 # Older versions stored explicitly requested bookmarks as plain notes.
 LEGACY_URL="CASE WHEN kind='note' AND url='' THEN bookmark_url(text) ELSE '' END"
 DISPLAY_KIND=f"CASE WHEN ({LEGACY_URL})!='' THEN 'link' ELSE kind END"
-COLUMNS=f"id,title,{DISPLAY_KIND} AS kind,CASE WHEN url='' THEN ({LEGACY_URL}) ELSE url END AS url,filename,company_data,summary,tags,category,state,error,created,updated,last_viewed,favorite,pinned,trashed_at,length(text) AS text_length,CASE WHEN kind='note' THEN local_path_target(text) ELSE '' END AS local_path_target,note,user_context,additions,(group_links!='[]') AS has_group_links"
+COLUMNS=f"id,title,{DISPLAY_KIND} AS kind,CASE WHEN url='' THEN ({LEGACY_URL}) ELSE url END AS url,custom_url,filename,company_data,summary,tags,category,state,error,created,updated,last_viewed,favorite,pinned,trashed_at,length(text) AS text_length,CASE WHEN kind='note' THEN local_path_target(text) ELSE '' END AS local_path_target,note,user_context,additions,(group_links!='[]') AS has_group_links"
 
 def document_text(*values):
     import json

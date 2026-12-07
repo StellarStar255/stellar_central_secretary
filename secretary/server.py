@@ -1849,7 +1849,7 @@ def handler(service):
                     append_match=re.fullmatch(r'/api/items/([a-f0-9]{32})/additions(?:/([a-f0-9]{32})/summarize)?',path)
                     if append_match:
                         return self.send(200,service.retry_addition(append_match[1],append_match[2]) if append_match[2] else service.append_material(append_match[1],body))
-                    if not re.fullmatch(r'/api/items/[a-f0-9]{32}(?:/(?:capture|cancel-capture|confirm-login|reextract|title|tags|notes|open-file|delete|view|flags|trash))?', path):
+                    if not re.fullmatch(r'/api/items/[a-f0-9]{32}(?:/(?:capture|cancel-capture|confirm-login|reextract|title|link|tags|notes|open-file|delete|view|flags|trash))?', path):
                         return self.send(404, {'error':'不支持的资料操作'})
                     item_id = path.split('/')[3]; service.archive.get(item_id)
                     if path.endswith('/flags'):return self.send(200,service.archive.set_flags(item_id,body))
@@ -1860,6 +1860,13 @@ def handler(service):
                         return self.send(200,service.delete_item(item_id,body.get('expected_updated')))
                     if path.endswith('/notes'):
                         return self.send(200,{'ok':True,'item':notes.set_note(service.archive,item_id,body.get('text'),body.get('images'),body.get('version'))})
+                    if path.endswith('/link'):
+                        url = links.custom_url(body.get('url'))
+                        with service.archive.lock:
+                            if service.archive.get(item_id)['custom_url'] != body.get('expected_url'):
+                                raise ValueError('链接已在其他窗口修改，请重新打开资料。')
+                            service.archive.update(item_id, custom_url=url)
+                        return self.send(200, {'ok':True})
                     if path.endswith('/tags'):
                         return self.send(200,{'ok':True,'item':service.archive.set_tags(item_id,body.get('tags'),body.get('expected_tags'))})
                     if path.endswith('/open-file'):return self.send(200,service.open_pdf(item_id))

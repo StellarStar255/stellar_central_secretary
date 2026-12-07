@@ -1587,5 +1587,11 @@
   "PDF 原件已归档，正在整理前几页的图像。": "The original PDF is archived. A summary of its opening page images is being prepared.",
   "扫描 PDF 已保存，可读取前 5 页图像生成摘要，纯文字模型使用本机 OCR。": "Scanned PDF saved. Summaries use up to five opening page images, with local OCR for text-only models.",
   "本机 OCR 未识别到文字。请启用支持图片输入的模型后重试。": "Local OCR found no text. Enable an image-capable model and retry.",
-  "扩展只采集当前已显示内容。长对话请先滚动加载完整内容。": "The extension captures only the content currently visible. Scroll through long conversations before capturing."
+  "扩展只采集当前已显示内容。长对话请先滚动加载完整内容。": "The extension captures only the content currently visible. Scroll through long conversations before capturing.",
+  "设置链接": "Set link",
+  "修改链接": "Edit link",
+  "归档链接": "Archive link",
+  "留空可移除自定义链接。": "Leave blank to remove the custom link.",
+  "链接已保存": "Link saved",
+  "链接已在其他窗口修改，请重新打开资料。": "The link changed in another window. Reopen the item to edit it."
 }

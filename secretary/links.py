@@ -8,6 +8,24 @@ _SAVE_PREFIX = re.compile(
     r'(?:一下)?(?=[:：\s]|$)[:：\s]*|^(?:please\s+)?(?:archive|save|bookmark)\b[:：\s]*', re.I)
 
 
+def custom_url(value):
+    message = '请输入 http 或 https 网页链接'
+    if not isinstance(value, str):
+        raise ValueError(message)
+    value = value.strip()
+    if value:
+        try:
+            parsed = urlsplit(value)
+            valid = (len(value) <= 8192 and parsed.scheme in ('http', 'https')
+                     and parsed.hostname and parsed.username is None
+                     and parsed.port != 0 and not re.search(r'[\s\\\x00-\x1f\x7f]', value))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError(message)
+    return value
+
+
 def bookmark_url(text):
     """Recognize an explicit bookmark with an optional caption and one web address."""
     if not text or len(text)>20000 or '://' not in text:
