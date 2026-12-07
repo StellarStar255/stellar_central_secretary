@@ -279,7 +279,8 @@ class Archive:
             if previous!=enabled:db.execute("DELETE FROM settings WHERE key='company_model_approval'")
 
     def set_language(self,language):
-        if language not in ('zh','en'):raise ValueError('Unsupported display language')
+        from .i18n import LANGUAGES
+        if not isinstance(language,str) or language not in LANGUAGES:raise ValueError('Unsupported display language')
         with self.db() as db:db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',('ui_language',language))
     def set_font_size(self,size):
         if type(size) is not int or not 12<=size<=24:raise ValueError('界面字号必须是 12–24 之间的整数')

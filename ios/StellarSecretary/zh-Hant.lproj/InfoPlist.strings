@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "知識秘書";
+"NSBluetoothAlwaysUsageDescription" = "發現附近的 Mac，與 Wi-Fi 配合連線已配對知識庫。";
+"NSCameraUsageDescription" = "掃描電腦顯示的配對二維碼，或拍攝照片用於隨手歸檔和聊天。";
+"NSLocalNetworkUsageDescription" = "尋找並連線已配對的 Mac，共用知識庫。";
+"NSPhotoLibraryAddUsageDescription" = "將你選中的圖片原件儲存到 iPhone 的照片相簿。";

@@ -26,6 +26,7 @@ from pathlib import Path
 from PIL import Image
 
 from .core import Archive, PageText, extract
+from .i18n import LANGUAGES
 from . import memory_setup, summary_language
 from . import ai, browser_reader, web_reader, capture_worker, notes, paths, updater, bundles, additions, links, model_api, summary_jobs, attachment_editor, network
 from . import image_formats, library_location, mobile_privacy
@@ -333,7 +334,7 @@ class Service:
                 if type(value.get(key,0)) is not int or value.get(key,0)<0:raise ValueError('桌面状态无效')
                 fields[key]=value.get(key,0)
             self.desktop_peer=owner;self.desktop_heartbeat_at=time.monotonic()
-            self.desktop={**fields,'enabled':True,'supports_window':True,'platform':platform,'mode':value['mode'],'state':value['state'],'language':'en' if value.get('language')=='en' else 'zh'}
+            self.desktop={**fields,'enabled':True,'supports_window':True,'platform':platform,'mode':value['mode'],'state':value['state'],'language':value['language'] if isinstance(value.get('language'),str) and value['language'] in LANGUAGES else 'zh'}
         return {'ok':True}
 
     def save_settings(self,body):

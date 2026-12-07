@@ -978,7 +978,7 @@ function archiveReply(result){const i=result.item;
  if(i.state==='reading')return i.error||t('已确认登录，正在识别目标会话消息。');
  if(i.user_context&&!i.text&&!i.summary&&i.state!=='error')return t('已按你提供的说明归档，原链接也已保留；尚未读取网页正文。')+(i.state==='processing'?t('正在根据说明整理摘要。'):'');
  if(i.state==='needs_content'&&i.addition_count)return i.summary?t('已整理这份资料：\n\n')+i.summary:t('追加资料已保存，可打开归档查看；原网页正文尚未读取。');
- if(i.state==='needs_content')return i.url?t('这条资料目前只收藏了链接，还没有读到正文，因此尚未生成总结。')+(StellarI18n.language==='en'?' ':'')+(canReadChatGPT(i.url)?t('点击下方按钮重新读取；长对话默认只读取最近最多 20 轮，无需加载全部历史。可在「模型与设置」切换范围，需要登录时程序会提示。'):t('可点击「浏览器读取网页」登录并采集已加载内容，也可用扩展或手动补充正文。')):t('原件已保存，但暂未取得正文。')+(i.error?t('原因：')+i.error:t('请在资料详情中查看解析状态。'))+t(' 可打开资料后重新解析原文件，或手动补充正文。');
+ if(i.state==='needs_content')return i.url?t('这条资料目前只收藏了链接，还没有读到正文，因此尚未生成总结。')+(!StellarI18n.language.startsWith('zh')?' ':'')+(canReadChatGPT(i.url)?t('点击下方按钮重新读取；长对话默认只读取最近最多 20 轮，无需加载全部历史。可在「模型与设置」切换范围，需要登录时程序会提示。'):t('可点击「浏览器读取网页」登录并采集已加载内容，也可用扩展或手动补充正文。')):t('原件已保存，但暂未取得正文。')+(i.error?t('原因：')+i.error:t('请在资料详情中查看解析状态。'))+t(' 可打开资料后重新解析原文件，或手动补充正文。');
  if(i.state==='error')return t('正文已保存并建立检索索引，但自动总结失败了。具体原因在资料详情中，可以重新整理。');
  if(i.summary)return t('已整理这份资料：\n\n')+i.summary;
  if(!result.created&&!result.updated)return t('正文已在知识库中。')+(i.state==='processing'?t('正在生成总结，请稍候。'):t('尚未生成总结，可点击资料中的「重新整理」。'));

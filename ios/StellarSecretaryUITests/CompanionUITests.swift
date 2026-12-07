@@ -75,6 +75,22 @@ final class CompanionUITests: XCTestCase {
         tabs.buttons["检索"].tap()
         XCTAssertTrue(app.navigationBars.staticTexts["知识库"].waitForExistence(timeout:5))
     }
+    @MainActor func testAdditionalLanguagesOnPairingScreen() {
+        let app = XCUIApplication()
+        app.launch()
+        let picker = app.buttons["phone-language-picker"]
+        for (name, scan) in [("Deutsch", "Kopplungscode scannen"), ("Italiano", "Scansiona il codice di abbinamento"),
+                             ("Português", "Escanear código de pareamento"), ("繁體中文", "掃描 Mac 配對碼")] {
+            picker.tap()
+            app.buttons[name].tap()
+            XCTAssertTrue(app.buttons[scan].waitForExistence(timeout:5), name)
+        }
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["掃描 Mac 配對碼"].waitForExistence(timeout:5))
+        picker.tap()
+        app.buttons["简体中文"].tap()
+    }
     @MainActor func testReviewDemoWithoutPairing() {
         continueAfterFailure = false
         let app = XCUIApplication()

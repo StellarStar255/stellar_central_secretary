@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-from .i18n import translate
+from .i18n import LANGUAGES, translate
 
 _app = None
 
@@ -16,7 +16,12 @@ def choose(problem):
     from PySide6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
     _app = QApplication.instance() or QApplication([sys.argv[0]])
     _app.setQuitOnLastWindowClosed(False)
-    language = 'zh' if QLocale.system().language() == QLocale.Language.Chinese else 'en'
+    locale = QLocale.system()
+    language = locale.bcp47Name().split('-')[0]
+    if language == 'zh' and locale.script() == QLocale.Script.TraditionalHanScript:
+        language = 'zh-Hant'
+    elif language not in LANGUAGES:
+        language = 'en'
 
     def tr(value):
         return translate(value, language)

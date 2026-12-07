@@ -92,7 +92,7 @@ recoveryPractice.addEventListener('click', event=>{
  }
 });
 function updateMemoryGuideLink(){
- memoryGuideLink.href = StellarI18n.language === 'en' ? englishMemoryGuide : chineseMemoryGuide;
+ memoryGuideLink.href = !StellarI18n.language.startsWith('zh') ? englishMemoryGuide : chineseMemoryGuide;
 }
 $('#tutorial-language').value=StellarI18n.language;
 updateMemoryGuideLink();

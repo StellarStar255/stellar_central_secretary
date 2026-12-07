@@ -305,3 +305,6 @@
 "正在准备上传附件…" = "Preparing to upload attachment…";
 "自动重命名拍摄的照片" = "Automatically rename camera photos";
 "长按并拖动照片调整顺序" = "Touch and hold a photo, then drag to reorder";
+"狗" = "Dog";
+"猫" = "Cat";
+"人物" = "Person";

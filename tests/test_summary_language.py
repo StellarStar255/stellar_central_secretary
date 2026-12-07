@@ -16,6 +16,19 @@ class SummaryLanguageTests(unittest.TestCase):
         with summary_language.preferences({'summary_language':'auto','ui_language':'en'}):
             self.assertEqual(summary_language.resolve('123'), 'en')
 
+    def test_additional_summary_languages(self):
+        samples = {'de': 'Der Garten ist am Samstag geöffnet.', 'it': 'Il giardino sarà aperto al pubblico.',
+                   'pt': 'O jardim está aberto para todos os visitantes.', 'zh-Hant': '這份會議記錄已經整理完成。'}
+        for code, sample in samples.items():
+            with self.subTest(code=code):
+                self.assertEqual(summary_language.detect(sample), code)
+                with summary_language.preferences({'summary_language':code,'ui_language':'zh'}):
+                    self.assertEqual(summary_language.resolve('123'), code)
+                self.assertIn(summary_language.LANGUAGES[code], ai.model_rules(code))
+                scope = summary_language.scope_text('【PDF OCR概览：第 3–5 页 / 共 80 页】',code)
+                self.assertIn('3–5',scope)
+                self.assertIn('80',scope)
+
     def test_stored_preference_applies_to_summary_jobs_without_changing_existing_summaries(self):
         with tempfile.TemporaryDirectory() as folder:
             service = Service(folder)

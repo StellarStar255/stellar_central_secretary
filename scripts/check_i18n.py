@@ -23,6 +23,27 @@ with tempfile.TemporaryDirectory() as temp:
     assert page.locator('#auto-ai').is_checked(),'unsaved settings must survive language switching'
     assert page.locator('#message-input').input_value()=='未发送的中文草稿'
     assert page.locator('#tutorial-open').get_attribute('href')=='/tutorial?lang=en'
+    for code,label in [('de','Modelle und Einstellungen'),('it','Modelli e impostazioni'),('pt','Modelos e configurações'),('zh-Hant','模型與設定')]:
+     page.locator('#ui-language').select_option(code)
+     expect(page.locator('html')).to_have_attribute('lang',code)
+     expect(page.locator('#settings-open')).to_contain_text(label)
+     assert service.archive.settings()['ui_language']==code
+     assert page.locator('#message-input').input_value()=='未发送的中文草稿'
+     assert page.locator('#auto-ai').is_checked()
+     guide=browser.new_page()
+     guide.goto((ROOT/'docs/tutorial.html').as_uri()+'?lang='+code)
+     expect(guide.locator('html')).to_have_attribute('lang',code)
+     assert guide.locator('#tutorial-language').input_value()==code
+     guide.locator('#import-sample').click()
+     expect(guide.locator('#next')).to_be_enabled()
+     guide.locator('#next').click()
+     search=guide.locator('#practice-search')
+     search.fill(search.get_attribute('placeholder'))
+     expect(guide.locator('#search-results .result')).to_have_count(1)
+     expect(guide.locator('#next')).to_be_enabled()
+     guide.close()
+    page.locator('#ui-language').select_option('en')
+    expect(page.locator('html')).to_have_attribute('lang','en')
     old_error=': Timeout 15000ms exceeded.\nCall log:\n  - <ws connecting> ws://127.0.0.1:9371/devtools/browser/fixture'
     controls=page.evaluate("(error)=>captureControls({id:'fixture',state:'needs_content',url:'https://chatgpt.com/c/test',error})",old_error)
     assert 'Dedicated Chrome took too long' in controls and 'Capture page again' in controls
@@ -84,6 +105,6 @@ with tempfile.TemporaryDirectory() as temp:
     assert [{k:v for k,v in item.items() if k!='last_viewed'} for item in service.archive.export()]==[{k:v for k,v in item.items() if k!='last_viewed'} for item in before],'display language must not alter archived content'
     assert service.archive.settings()['ui_language']=='zh','tutorial language must not change real app preference'
     assert not errors,errors
-    print('PASS: live Chinese/English switching, saved preference, draft/unsaved-setting preservation, raw titles/text/summaries unchanged, English six-step tutorial, tutorial progress/name retention, offline English and mobile layout')
+    print('PASS: live switching in all six display languages, saved preference, draft/unsaved-setting preservation, raw titles/text/summaries unchanged, English six-step tutorial, tutorial progress/name retention, offline English and mobile layout')
    finally:browser.close()
  finally:server.shutdown();server.server_close();service.close()

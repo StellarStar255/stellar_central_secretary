@@ -1,12 +1,20 @@
 // !$*UTF8*$!
 { archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
-C50000000000000000000001 = {isa = PBXVariantGroup; children = (C50000000000000000000002,C50000000000000000000003); name = Localizable.strings; sourceTree = "<group>";};
+C50000000000000000000001 = {isa = PBXVariantGroup; children = (C50000000000000000000002,C50000000000000000000010,C50000000000000000000012,C50000000000000000000014,C50000000000000000000016,C50000000000000000000003); name = Localizable.strings; sourceTree = "<group>";};
 C50000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>";};
+C50000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "de"; path = "de.lproj/Localizable.strings"; sourceTree = "<group>";};
+C50000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "it"; path = "it.lproj/Localizable.strings"; sourceTree = "<group>";};
+C50000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt"; path = "pt.lproj/Localizable.strings"; sourceTree = "<group>";};
+C50000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>";};
 C50000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>";};
 C50000000000000000000004 = {isa = PBXBuildFile; fileRef = C50000000000000000000001;};
-C50000000000000000000005 = {isa = PBXVariantGroup; children = (C50000000000000000000006,C50000000000000000000008); name = InfoPlist.strings; sourceTree = "<group>";};
+C50000000000000000000005 = {isa = PBXVariantGroup; children = (C50000000000000000000006,C50000000000000000000011,C50000000000000000000013,C50000000000000000000015,C50000000000000000000017,C50000000000000000000008); name = InfoPlist.strings; sourceTree = "<group>";};
 C50000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>";};
 C50000000000000000000007 = {isa = PBXBuildFile; fileRef = C50000000000000000000005;};
+C50000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "de"; path = "de.lproj/InfoPlist.strings"; sourceTree = "<group>";};
+C50000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "it"; path = "it.lproj/InfoPlist.strings"; sourceTree = "<group>";};
+C50000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt"; path = "pt.lproj/InfoPlist.strings"; sourceTree = "<group>";};
+C50000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>";};
 C50000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>";};
 
 C30000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairedComputers.swift; sourceTree = "<group>";};
@@ -28,7 +36,7 @@ F00000000000000000000006 = {isa = PBXBuildFile; fileRef = F000000000000000000000
 C40000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDemoView.swift; sourceTree = "<group>";};
 C40000000000000000000002 = {isa = PBXBuildFile; fileRef = C40000000000000000000001;};
 
-A00000000000000000000001 = {buildConfigurationList = A00000000000000000000002; targets = (CC0000000000000000000001,A00000000000000000000005,B00000000000000000000001); developmentRegion = en; knownRegions = (en,"zh-Hans",Base); isa = PBXProject; compatibilityVersion = "Xcode 14.0"; productRefGroup = A00000000000000000000004; projectDirPath = ""; attributes = {LastUpgradeCheck = 1600;}; hasScannedForEncodings = 0; projectRoot = ""; mainGroup = A00000000000000000000003;};
+A00000000000000000000001 = {buildConfigurationList = A00000000000000000000002; targets = (CC0000000000000000000001,A00000000000000000000005,B00000000000000000000001); developmentRegion = en; knownRegions = (en,"zh-Hans",de,it,pt,"zh-Hant",Base); isa = PBXProject; compatibilityVersion = "Xcode 14.0"; productRefGroup = A00000000000000000000004; projectDirPath = ""; attributes = {LastUpgradeCheck = 1600;}; hasScannedForEncodings = 0; projectRoot = ""; mainGroup = A00000000000000000000003;};
 A00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000006,A00000000000000000000007); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
 A00000000000000000000003 = {isa = PBXGroup; sourceTree = "<group>"; children = (CC0000000000000000000002,A00000000000000000000008,A00000000000000000000004,B00000000000000000000002);};
 A00000000000000000000004 = {isa = PBXGroup; name = Products; children = (CC0000000000000000000003,A00000000000000000000009,B00000000000000000000003); sourceTree = "<group>";};

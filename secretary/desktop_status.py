@@ -23,7 +23,7 @@ def _presentation(status):
 def presentation(status):
     from .i18n import translate
     value=_presentation(status);language=status.get('settings',{}).get('ui_language','zh')
-    if language=='en':
+    if language!='zh':
         value={key:translate(text,language) if isinstance(text,str) else text for key,text in value.items()}
         import re
         value['detail']=re.sub(r' (\d+) 项',r': \1',value['detail'])

@@ -20,4 +20,6 @@ class CompletionConsumer:
 
 def message(event,language='zh'):
     if language=='en':return ('Material organized','Open the library to view it.') if event['stage']=='done' else ('Organization failed','Open Tasks for the reason and retry.')
-    return ('资料已整理','可在知识库中查看。') if event['stage']=='done' else ('资料整理失败','打开任务中心查看原因并重试。')
+    from .i18n import translate
+    labels = ('资料已整理','可在知识库中查看。') if event['stage']=='done' else ('资料整理失败','打开任务中心查看原因并重试。')
+    return tuple(translate(label, language) for label in labels)

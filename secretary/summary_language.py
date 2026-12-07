@@ -3,7 +3,9 @@ import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-MODES = ('auto', 'zh', 'en')
+from .i18n import LANGUAGES, catalogue
+
+MODES = ('auto', *LANGUAGES)
 _preference = ContextVar('summary_language_preference', default=('zh', 'zh'))
 output = ContextVar('summary_output_language', default=None)
 
@@ -17,6 +19,15 @@ def preferences(settings):
         _preference.reset(token)
 
 
+# Distinguish the supported Latin-script languages using common function words.
+_COMMON_WORDS = {
+    'en': set('the is are of with and this that for in on will from to our was by'.split()),
+    'de': set('der die das dem den des und ein eine einer mit zur zum ist sind für im am auf wird werden wir nicht sich diese über von'.split()),
+    'it': set('il lo la le un una gli della delle nel nella sul sono per con che si non è alla al questo questa nostro sarà oggi'.split()),
+    'pt': set('o a os as um uma de do da dos das no na nos nas pelo pela são para com que não é este esta será hoje'.split()),
+}
+
+
 def detect(source):
     # File names, URLs and archival labels can be in a different language from the body.
     source = re.sub(r'https?://\S+|\[第 \d+ 页\]', ' ', source[:100000])
@@ -25,22 +36,28 @@ def detect(source):
     han = len(re.findall(r'[\u3400-\u9fff\uf900-\ufaff]', source))
     latin = len(re.findall(r"[A-Za-z]{2,}(?:'[A-Za-z]+)?", source))
     if han >= 4 and han >= 2 * latin:
+        if re.search('[這個們與學會議記錄時開關資檔體語說書實點為發現準備臺灣測試報導總結後來園週劃閱讀請將於設應從進種據關鍵題]', source):
+            return 'zh-Hant'
         return 'zh'
     if latin >= 3 and latin >= han:
-        return 'en'
+        words = set(re.findall(r"[^\W\d_]+", source.casefold()))
+        scores = {code: len(words & vocabulary) for code, vocabulary in _COMMON_WORDS.items()}
+        best = max(scores, key=scores.get)
+        if scores[best] and list(scores.values()).count(scores[best]) == 1:
+            return best
     return None
 
 
 def resolve(source):
     mode, interface = _preference.get()
-    return mode if mode in ('zh', 'en') else detect(source) or ('en' if interface == 'en' else 'zh')
+    return mode if mode in LANGUAGES else detect(source) or (interface if interface in LANGUAGES else 'zh')
 
 
 def run_model(run, prompt, backend, language, **options):
     token = output.set(language)
     try:
-        if language == 'en':
-            prompt = ('Write the generated title, summary, category, tags, and intermediate notes in English. '
+        if language in LANGUAGES and language != 'zh':
+            prompt = (f'Write the generated title, summary, category, tags, and intermediate notes in {LANGUAGES[language]}. '
                       'Preserve names, original quotations and commands as needed. Use Chinese only for a separate answer field.\n'
                       + prompt)
         return run(prompt, backend, **options)
@@ -50,40 +67,46 @@ def run_model(run, prompt, backend, language, **options):
 
 def scope_text(text, language):
     """Translate app-generated coverage notes while retaining page counts and file names."""
-    if language != 'en' or not text:
+    if language not in LANGUAGES or language == 'zh' or not text:
         return text
-    replacements = {
-        '【组合资料概览】': '[Grouped material overview]',
-        '【追加资料概览】': '[Added material overview]',
-        '【图片概览】': '[Image overview]',
-        '图片以分析用缩略图读取，原件完整保留。': ' Images are analyzed using previews. The originals are preserved.',
-        ' 当前 API 未启用图片输入，仅整理文字，图片原件已保存但未识别。': ' Image input is disabled for this API. The summary covers text only. Original images were saved.',
-        ' 附件长文仅分析有界片段，PDF 默认仅概览前 5 页；未覆盖全部文字。': ' Long attachments are sampled. PDF overviews normally cover the first five pages.',
-        '【PDF 摘要覆盖页码】': '[PDF pages covered]',
-        '仅覆盖列出的已提取文字；未列出页面不作推断。': 'Only extracted text from the listed pages is covered.',
-        '【PDF 前 5 页概览】仅基于文件前 5 页可读取文字，未总结后续页面。': '[First five PDF pages] This summary covers readable text from the first five pages.',
-        'PDF 仅概览前 5 页可读取文字，未覆盖后续页面；原件完整保留。': 'PDF overview covers readable text from the first five pages. The complete original is preserved.',
-        '【PDF 开头概览】未取得页码信息，仅基于正文开头最多 2.4 万字符。': '[PDF opening overview] Page numbers were unavailable. This covers up to the first 24,000 characters.',
-        ' 本次仅处理其中前 4 万字符。': ' This summary covers up to the first 40,000 characters.',
-        '【PDF 全文摘要】基于全部已提取文字分段整理。': '[Full PDF summary] Covers all extracted text.',
-        '【PDF 新增页补充摘要】': '[Summary of newly read PDF pages]',
-        '【附用户说明】用户说明与网页正文分开提供。': '[User notes] The user’s notes were supplied separately from the webpage text.',
-        '【用户说明归档】仅根据用户提供的说明整理，尚未读取网页正文，不推断页面内容。': '[User notes] This summary covers the user’s notes. Webpage text has not been captured.',
-    }
+    def label(key):
+        return catalogue(language)[key]
+
     if text.startswith('【部分对话归档】'):
         details = re.search(r'共\s*(\d+)\s*条消息', text)
-        suffix = f' Captured {details[1]} messages.' if details else ''
+        suffix = label(' 已采集 {count} 条消息。').format(count=details[1]) if details else ''
         if '最近4万字符' in text:
-            suffix += ' This summary covers the last 40,000 characters of the captured excerpt.'
-        return '[Partial conversation capture] This summary covers only the captured excerpt.' + suffix
+            suffix += label(' 仅概览已采集片段的最后 4 万字符。')
+        return label('【部分对话归档】仅概览已采集的片段。') + suffix
     if text.startswith('【网页已加载内容归档】'):
         timestamp = re.search(r'文字快照时间：([^。]+)', text)
-        return '[Loaded webpage capture] Covers the visible text at capture time.' + (f' Captured at {timestamp[1]}.' if timestamp else '')
+        return label('【网页已加载内容归档】仅概览采集时可见的文字。') + (label(' 采集时间：{time}。').format(time=timestamp[1]) if timestamp else '')
     text = re.sub(r'【PDF (图像|OCR)概览：第 ([\d–-]+) 页 / 共 (\d+) 页】',
-                  lambda m:f"[PDF {'image' if m[1]=='图像' else 'OCR'} overview: pages {m[2]} of {m[3]}]",text)
-    text = re.sub(r'【(?:大 )?PDF 前部概览：第 ([\d–-]+) 页 / 共 (\d+) 页】', r'[PDF overview: pages \1 of \2]', text)
+                  lambda m: label('【PDF '+m[1]+'概览：第 {pages} 页 / 共 {total} 页】').format(pages=m[2], total=m[3]), text)
+    text = re.sub(r'【(?:大 )?PDF 前部概览：第 ([\d–-]+) 页 / 共 (\d+) 页】',
+                  lambda m: label('【PDF 前部概览：第 {pages} 页 / 共 {total} 页】').format(pages=m[1], total=m[2]), text)
     text = re.sub(r' 本组 (\d+) 个链接，已读取 (\d+) 个；未读取来源仅保存链接，不推断正文。',
-                  r' Captured \2 of \1 links. Unread links were saved as bookmarks.', text)
-    for source, translated in replacements.items():
-        text = text.replace(source, translated)
+                  lambda m: label(' 本组 {total} 个链接，已读取 {read} 个；未读取来源仅保存链接，不推断正文。').format(total=m[1], read=m[2]), text)
+    for source in _SCOPE_LABELS:
+        text = text.replace(source, label(source))
     return text
+
+
+_SCOPE_LABELS = (
+    '【组合资料概览】',
+    '【追加资料概览】',
+    '【图片概览】',
+    '图片以分析用缩略图读取，原件完整保留。',
+    ' 当前 API 未启用图片输入，仅整理文字，图片原件已保存但未识别。',
+    ' 附件长文仅分析有界片段，PDF 默认仅概览前 5 页；未覆盖全部文字。',
+    '【PDF 摘要覆盖页码】',
+    '仅覆盖列出的已提取文字；未列出页面不作推断。',
+    '【PDF 前 5 页概览】仅基于文件前 5 页可读取文字，未总结后续页面。',
+    'PDF 仅概览前 5 页可读取文字，未覆盖后续页面；原件完整保留。',
+    '【PDF 开头概览】未取得页码信息，仅基于正文开头最多 2.4 万字符。',
+    ' 本次仅处理其中前 4 万字符。',
+    '【PDF 全文摘要】基于全部已提取文字分段整理。',
+    '【PDF 新增页补充摘要】',
+    '【附用户说明】用户说明与网页正文分开提供。',
+    '【用户说明归档】仅根据用户提供的说明整理，尚未读取网页正文，不推断页面内容。',
+)

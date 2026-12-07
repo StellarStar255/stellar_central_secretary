@@ -123,7 +123,7 @@ Model calls use HTTP / Mixed ports for Claude, Codex, Gemini and custom APIs. Th
 
 For Gemini, install the current [Gemini CLI](https://geminicli.com/docs/get-started/installation/) (`npm install -g @google/gemini-cli`), run `gemini` once to sign in, then select **Gemini · Gemini CLI** in Models & settings. Text and explicitly attached images are supported; a Gemini website sign-in alone does not sign in the CLI. The adapter is verified with CLI 0.66.0 using a local simulated Gemini API.
 
-In **Models & settings → Display language**, choose **English** or **简体中文**. The interface updates immediately and remembers your choice across desktop and browser modes. Saved titles, originals and existing summaries are not translated.
+In **Models & settings → Display language**, choose **Deutsch**, **English**, **Italiano**, **Português**, **简体中文** or **繁體中文**. The interface updates immediately and remembers your choice across desktop and browser modes. Saved titles, originals and existing summaries are not translated.
 
 Use **Models & settings → Version & updates → Check for updates** to install a newer release. Updates preserve your data and verify installer checksums; macOS also verifies the developer signature. Wait for active tasks to finish before updating.
 

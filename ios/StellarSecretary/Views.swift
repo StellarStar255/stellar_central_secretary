@@ -9,11 +9,16 @@ import CryptoKit
 enum PhoneLanguage {
     static let setting = "phoneInterfaceLanguage"
     static let chinese = "zh-Hans"
-    private static let englishBundle = Bundle.main.url(forResource:"en",withExtension:"lproj")
-        .flatMap { Bundle(url:$0) }
+    static let choices = [("zh-Hans", "简体中文"), ("en", "English"), ("de", "Deutsch"),
+                          ("it", "Italiano"), ("pt", "Português"), ("zh-Hant", "繁體中文")]
+    private static let bundles = Dictionary(uniqueKeysWithValues: choices.compactMap { code, _ in
+        Bundle.main.url(forResource:code, withExtension:"lproj").flatMap { Bundle(url:$0) }.map { (code, $0) }
+    })
 
     static func text(_ message: String, in locale: Locale) -> String {
-        guard locale.language.languageCode?.identifier == "en", let bundle = englishBundle else { return message }
+        let code = locale.language.languageCode?.identifier ?? chinese
+        let resource = code == "zh" ? "zh-" + (locale.language.script?.identifier ?? "Hans") : code
+        guard resource != chinese, let bundle = bundles[resource] else { return message }
         func translate(_ key: String) -> String { bundle.localizedString(forKey:key,value:key,table:nil) }
         let translated = translate(message)
         if translated != message {return translated}
@@ -40,8 +45,9 @@ private struct PhoneLanguagePicker: View {
 
     var body: some View {
         Picker("显示语言",selection:$language) {
-            Text(verbatim:"简体中文").tag(PhoneLanguage.chinese)
-            Text(verbatim:"English").tag("en")
+            ForEach(PhoneLanguage.choices, id: \.0) { code, name in
+                Text(verbatim:name).tag(code)
+            }
         }.pickerStyle(.menu).accessibilityIdentifier("phone-language-picker")
     }
 }
@@ -204,17 +210,17 @@ private func cameraPhotoSubject(_ data: Data, locale: Locale) -> String {
     try? handler.perform([animals,people])
 
     // Prefer a substantial visible subject over a background texture.
-    let chinese = locale.language.languageCode?.identifier == "zh"
+    func subject(_ name: String) -> String { PhoneLanguage.text(name, in: locale) }
     var subjects: [(area:CGFloat, name:String)] = []
     for animal in animals.results ?? [] {
         guard let label = animal.labels.first, label.confidence >= 0.5 else { continue }
-        let names = ["Dog":chinese ? "狗" : "Dog", "Cat":chinese ? "猫" : "Cat"]
+        let names = ["Dog":subject("狗"), "Cat":subject("猫")]
         if let name = names[label.identifier] {
             subjects.append((animal.boundingBox.width * animal.boundingBox.height,name))
         }
     }
     for person in people.results ?? [] where person.confidence >= 0.5 {
-        subjects.append((person.boundingBox.width * person.boundingBox.height,chinese ? "人物" : "Person"))
+        subjects.append((person.boundingBox.width * person.boundingBox.height,subject("人物")))
     }
     if let subject = subjects.max(by:{ $0.area < $1.area }), subject.area >= 0.04 { return subject.name }
 
