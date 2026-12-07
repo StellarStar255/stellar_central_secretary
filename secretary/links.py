@@ -1,6 +1,6 @@
 """Bounded grouped-link fetching. Login-only URLs remain explicit unread sources."""
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 
 _SAVE_PREFIX = re.compile(
@@ -16,8 +16,13 @@ def custom_url(value):
     if value:
         try:
             parsed = urlsplit(value)
+            host = unquote(parsed.hostname or '', errors='strict')
+            if ':' in host:
+                valid_host = re.fullmatch(r'\[[0-9a-fA-F:.]+\](?::[0-9]*)?', parsed.netloc) is not None
+            else:
+                valid_host = bool(host) and not re.search(r'[\x00-\x20#%/:<>?@\[\]\\^|\x7f]', host)
             valid = (len(value) <= 8192 and parsed.scheme in ('http', 'https')
-                     and parsed.hostname and parsed.username is None
+                     and valid_host and parsed.username is None
                      and parsed.port != 0 and not re.search(r'[\s\\\x00-\x1f\x7f]', value))
         except ValueError:
             valid = False

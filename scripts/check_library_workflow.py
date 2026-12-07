@@ -457,6 +457,30 @@ with tempfile.TemporaryDirectory() as folder:
     suggestions.get_by_role('button',name='robot',exact=True).click()
     expect(search).to_have_value('robot')
     expect(page.locator('#result-count')).to_have_text('106 items')
+    # A separate detail refresh must not replace an open link editor's draft.
+    custom_link='https://example.org/图册?页=二#目录'
+    for tab in (page,second):
+     tab.evaluate('id=>detail(id)',linked)
+     tab.locator('#edit-link').click()
+     tab.locator('#archive-url').fill(custom_link)
+    second.locator('#archive-url').fill(base+'/competing-edit')
+    service.archive.update(linked,title='Updated archive title')
+    for tab in (page,second):
+     tab.evaluate('id=>detail(id)',linked)
+    expect(page.locator('#archive-url')).to_have_value(custom_link)
+    page.locator('#link-editor [type=submit]').click()
+    expect(page.locator('#link-dialog')).to_be_hidden()
+    context.grant_permissions(['clipboard-read','clipboard-write'],origin=base)
+    page.bring_to_front()
+    page.locator('#copy-url').click()
+    page.wait_for_function('async url=>await navigator.clipboard.readText()===url',arg=custom_link)
+    second.locator('#link-editor [type=submit]').click()
+    expect(second.locator('#link-error')).not_to_be_empty()
+    expect(second.locator('#archive-url')).to_have_value(base+'/competing-edit')
+    second.keyboard.press('Escape')
+    expect(second.locator('#link-dialog')).to_be_hidden()
+    assert service.archive.get(linked)['custom_url']==custom_link
+    print('PASS: archive link draft survives refresh, Unicode copy and concurrent edit conflict')
     second.close()
     assert not errors,errors
     print('PASS: search history and one-click removal of all active filters with query and sort preserved')
