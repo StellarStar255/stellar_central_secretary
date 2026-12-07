@@ -1,4 +1,5 @@
 """Exercise the settings dialog in the Mac app's actual WKWebView."""
+import json
 import sys
 import tempfile
 import threading
@@ -101,9 +102,16 @@ def main():
             wait(lambda: js("""document.documentElement.lang === 'en' &&
                 document.querySelector('#settings-save').textContent === 'Save settings'"""))
             assert_layout()
+            for code, title in [('de','Modelle und Einstellungen'), ('it','Modelli e impostazioni'),
+                                ('pt','Modelos e configurações'), ('zh-Hant','模型與設定')]:
+                js(f"language.value={json.dumps(code)};language.dispatchEvent(new Event('change'));true")
+                wait(lambda: js("document.documentElement.lang") == code)
+                assert service.archive.settings()['ui_language'] == code
+                assert js("document.querySelector('#settings-title').textContent") == title
+                assert_layout()
             js('document.querySelector("#settings-dialog .dialog-head button").click();true')
             assert not js('document.querySelector("#settings-dialog").open')
-            print('PASS: Mac WKWebView Chinese and English settings, resize, scroll, pinned Save, persisted settings and Close')
+            print('PASS: Mac WKWebView settings in all six display languages, resize, scroll, pinned Save, persisted settings and Close')
         finally:
             window.orderOut_(None)
             view.stopLoading()

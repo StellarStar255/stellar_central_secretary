@@ -1619,5 +1619,10 @@
   "【PDF 图像概览：第 {pages} 页 / 共 {total} 页】": "[PDF image overview: pages {pages} of {total}]",
   "【PDF OCR概览：第 {pages} 页 / 共 {total} 页】": "[PDF OCR overview: pages {pages} of {total}]",
   "【PDF 前部概览：第 {pages} 页 / 共 {total} 页】": "[PDF overview: pages {pages} of {total}]",
-  " 本组 {total} 个链接，已读取 {read} 个；未读取来源仅保存链接，不推断正文。": " Captured {read} of {total} links. Unread links were saved as bookmarks."
+  " 本组 {total} 个链接，已读取 {read} 个；未读取来源仅保存链接，不推断正文。": " Captured {read} of {total} links. Unread links were saved as bookmarks.",
+  "网页片段": "Loaded webpage",
+  "未展开、分页及尚未加载的内容不包含。": "Collapsed, paginated and unloaded content is not included.",
+  "进度数值按当时显示值记录，不跟踪后续变化。": "Progress values are recorded as displayed; subsequent changes are not tracked.",
+  "本次最多保留前 12 万字符。": "Only the first 120,000 characters are included.",
+  "包含同站点或飞书/Lark 文档域中可见嵌入页面的已加载文字。": "Includes visible embedded content from the same site or Feishu/Lark document domains."
 }

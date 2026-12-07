@@ -351,7 +351,7 @@ def summary_fields(item, backend, full_pdf=False):
             item['text']=scope_note+'\n\n'+item['text'][-40000:]
     if item['text'].startswith(('【网页已加载内容归档】','[Loaded webpage capture]')):
         scope_note=item['text'].splitlines()[0]
-        scope_tag='网页片段' if item['text'].startswith('【') else 'Loaded webpage'
+        scope_tag='网页片段'
     is_pdf=str(item.get('filename','')).lower().endswith('.pdf')
     partial_pdf=is_pdf and item['text'].startswith(('【大 PDF 前部概览','【PDF 前部概览'))
     if partial_pdf and full_pdf:raise ValueError('这份 PDF 仅提取了前 5 页，无法生成全文摘要；可按页读取 / OCR 补充所需页面的文字。')
@@ -390,8 +390,7 @@ def summary_fields(item, backend, full_pdf=False):
         raise ValueError('摘要格式不正确，请重试')
     tags=[str(t)[:60] for t in tags[:6]]
     if scope_tag:
-        if language=='en':scope_tag={'前部概览':'Opening overview','部分对话':'Partial conversation','网页片段':'Loaded webpage'}.get(scope_tag,scope_tag)
-        elif language != 'zh':scope_tag=translate(scope_tag,language)
+        scope_tag=translate(scope_tag,language)
         tags=list(dict.fromkeys(tags[:5]+[scope_tag]))
     scope_note=summary_language.scope_text(scope_note,language)
     summary=(scope_note+'\n\n' if scope_note else '')+result['summary']

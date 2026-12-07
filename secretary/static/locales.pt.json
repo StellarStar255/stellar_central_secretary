@@ -1611,13 +1611,18 @@
   "【PDF 新增页补充摘要】": "[Sumário de páginas PDF recém-leituradas]",
   "【附用户说明】用户说明与网页正文分开提供。": "[Notas do usuário] As notas do usuário foram fornecidas separadamente do texto da página web.",
   "【用户说明归档】仅根据用户提供的说明整理，尚未读取网页正文，不推断页面内容。": "[Notas do usuário] Este resumo cobre as notas do usuário. O texto da página Web não foi capturado.",
-  " 已采集 {count} 条消息。": " Capturado {count}  mensagens.",
+  " 已采集 {count} 条消息。": " Mensagens capturadas: {count}.",
   " 仅概览已采集片段的最后 4 万字符。": " Este resumo abrange os últimos 40.000 caracteres do trecho capturado.",
   "【部分对话归档】仅概览已采集的片段。": "Este resumo cobre apenas o trecho capturado.",
   "【网页已加载内容归档】仅概览采集时可见的文字。": "[Captura da página web carregada] Cobre o texto visível na hora da captura.",
-  " 采集时间：{time}。": " Capturado em {time}.",
+  " 采集时间：{time}。": " Data e hora da captura: {time}.",
   "【PDF 图像概览：第 {pages} 页 / 共 {total} 页】": "[PDF · Páginas {pages} / {total}]",
   "【PDF OCR概览：第 {pages} 页 / 共 {total} 页】": "[OCR · Páginas {pages} / {total}]",
   "【PDF 前部概览：第 {pages} 页 / 共 {total} 页】": "[PDF · Páginas {pages} / {total}]",
-  " 本组 {total} 个链接，已读取 {read} 个；未读取来源仅保存链接，不推断正文。": " {read} de {total} links capturados. Os links não lidos foram salvos como favoritos."
+  " 本组 {total} 个链接，已读取 {read} 个；未读取来源仅保存链接，不推断正文。": " {read} de {total} links capturados. Os links não lidos foram salvos como favoritos.",
+  "网页片段": "Trecho da página web",
+  "未展开、分页及尚未加载的内容不包含。": "O conteúdo recolhido, paginado ou ainda não carregado está excluído.",
+  "进度数值按当时显示值记录，不跟踪后续变化。": "Os valores de progresso correspondem ao momento da captura. Alterações posteriores não são acompanhadas.",
+  "本次最多保留前 12 万字符。": "Somente os primeiros 120.000 caracteres estão incluídos.",
+  "包含同站点或飞书/Lark 文档域中可见嵌入页面的已加载文字。": "Inclui conteúdo incorporado visível do mesmo site ou de domínios de documentos Feishu/Lark."
 }

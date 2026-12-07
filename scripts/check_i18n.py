@@ -30,6 +30,12 @@ with tempfile.TemporaryDirectory() as temp:
      assert service.archive.settings()['ui_language']==code
      assert page.locator('#message-input').input_value()=='未发送的中文草稿'
      assert page.locator('#auto-ai').is_checked()
+     page.set_viewport_size({'width':320,'height':700})
+     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),code
+     for field in ['model-proxy-example','capture-proxy-mode']:
+      bounds=page.locator('#'+field).bounding_box()
+      assert bounds and bounds['x']>=0 and bounds['x']+bounds['width']<=320,(code,field,bounds)
+     page.set_viewport_size({'width':1280,'height':950})
      guide=browser.new_page()
      guide.goto((ROOT/'docs/tutorial.html').as_uri()+'?lang='+code)
      expect(guide.locator('html')).to_have_attribute('lang',code)

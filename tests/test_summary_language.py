@@ -16,6 +16,22 @@ class SummaryLanguageTests(unittest.TestCase):
         with summary_language.preferences({'summary_language':'auto','ui_language':'en'}):
             self.assertEqual(summary_language.resolve('123'), 'en')
 
+    def test_short_texts_and_english_capture_headers(self):
+        header = ('[Loaded webpage capture] Text snapshot at 2026-07-01T12:34:56+00:00. '
+                  'Scope: displayed, already-loaded text. Collapsed, paginated and unloaded content is not included. '
+                  'Only the first 120,000 characters are included.')
+        for sample, code in [('Add a small button.', 'en'), ('A água é azul.', 'pt'), ('È già qui.', 'it'),
+                             ('鳥兒飛過藍天。', 'zh-Hant'), ('這是一場音乐会，欢迎大家参加。', 'zh')]:
+            with self.subTest(sample=sample):
+                self.assertEqual(summary_language.detect(header+'\n\n'+sample), code)
+                scope = summary_language.scope_text(header, code)
+                self.assertIn('2026-07-01T12:34:56+00:00', scope)
+                cap = '本次最多保留前 12 万字符。'
+                self.assertIn(cap if code=='zh' else summary_language.catalogue(code)[cap],scope)
+                if code != 'en':
+                    self.assertNotIn('Text snapshot at', scope)
+        self.assertIsNone(summary_language.detect(header))
+
     def test_additional_summary_languages(self):
         samples = {'de': 'Der Garten ist am Samstag geöffnet.', 'it': 'Il giardino sarà aperto al pubblico.',
                    'pt': 'O jardim está aberto para todos os visitantes.', 'zh-Hant': '這份會議記錄已經整理完成。'}

@@ -145,9 +145,25 @@ function parseArchivedConversation(text){
  if(current)turns.push({...current,text:current.lines.join('\n').trim()});
  return turns.length>=2&&turns.some(t=>t.role==='user')&&turns.some(t=>t.role==='assistant')?turns:[];
 }
+// A saved summary can use any supported language, independently of the current UI.
+function savedLabels(keys){
+ const labels=new Set(keys);
+ for(const catalogue of Object.values(globalThis.StellarTranslations||{})){
+  for(const key of keys)if(catalogue[key])labels.add(catalogue[key].trim());
+ }
+ return [...labels];
+}
+const groupedSummaryLabels=savedLabels(['【组合资料概览】','【追加资料概览】','【图片概览】']);
+const partialSummaryLabels=savedLabels([
+ '【部分对话归档】仅概览已采集的片段。','【网页已加载内容归档】仅概览采集时可见的文字。',
+ '【PDF 前 5 页概览】仅基于文件前 5 页可读取文字，未总结后续页面。','【PDF 开头概览】未取得页码信息，仅基于正文开头最多 2.4 万字符。',
+ '【用户说明归档】仅根据用户提供的说明整理，尚未读取网页正文，不推断页面内容。'
+]).concat(['【部分对话归档】','【网页已加载内容归档】','【PDF 前 5 页概览】','【PDF 开头概览】','【用户说明归档】','[Loaded webpage capture]']);
+const summaryLabels=partialSummaryLabels.concat(savedLabels(['【PDF 全文摘要】基于全部已提取文字分段整理。','【附用户说明】用户说明与网页正文分开提供。']),['【PDF 全文摘要】','【附用户说明】']);
+const partialSummaryTags=new Set(savedLabels(['部分对话','网页片段','前部概览']));
 function archiveSummaryText(value){
  const parts=value.trim().split(/\n\s*\n/);
- const scope=parts.length>1 && /^(?:【(?:组合资料概览|追加资料概览|图片概览)】|\[(?:Grouped material overview|Added material overview|Image overview)\])/.test(parts[0])?parts.shift():'';
+ const scope=parts.length>1 && groupedSummaryLabels.some(label=>parts[0].startsWith(label))?parts.shift():'';
  const blocks=[];
  for(const paragraph of parts){
   if(paragraph.includes('\n') || /^[-*] /.test(paragraph)){blocks.push(readerMarkdown(paragraph));continue}
@@ -510,9 +526,12 @@ async function refreshNow(){
 }
 function libraryPresentation(item){
  let summary=(item.summary||'').trim(),scope='';
- const scopeStart=/^(?:【(?:部分对话归档|网页已加载内容归档|PDF 前 5 页概览|PDF 开头概览|PDF 全文摘要|用户说明归档|附用户说明)】|\[Loaded webpage capture\])/;
- while(scopeStart.test(summary)){const end=summary.indexOf('\n\n');if(end<0){scope+=(scope?'\n':'')+summary;summary='';break}scope+=(scope?'\n':'')+summary.slice(0,end);summary=summary.slice(end+2).trim()}
- const partial=Boolean(/^(?:【(?:部分对话归档|网页已加载内容归档|PDF 前 5 页概览|PDF 开头概览|用户说明归档)】|\[Loaded webpage capture\])/m.test(scope)||item.tags?.some(tag=>['部分对话','网页片段','前部概览','Loaded webpage'].includes(tag)));
+ while(summaryLabels.some(label=>summary.startsWith(label))){
+  const end=summary.indexOf('\n\n');
+  scope+=(scope?'\n':'')+(end<0?summary:summary.slice(0,end));
+  summary=end<0?'':summary.slice(end+2).trim();
+ }
+ const partial=scope.split('\n').some(line=>partialSummaryLabels.some(label=>line.startsWith(label)))||Boolean(item.tags?.some(tag=>partialSummaryTags.has(tag)));
  let source=item.filename||t('本机笔记');try{const link=originalLink(item);if(link)source=new URL(link).hostname}catch{}
  return {summary:summary||item.error_hint?.message||item.error||t('正文已保存，可随时查阅。'),scope,partial,source};
 }

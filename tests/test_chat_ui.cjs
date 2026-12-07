@@ -62,6 +62,20 @@ assert(inlineLinks('[详情](https://example.com/书目_(插图版)?id=1)').incl
 assert.equal((inlineLinks('[打开](https://example.com) 和 https://example.org。').match(/<a /g)||[]).length,2);
 assert(!inlineLinks('javascript:alert(1) file:///tmp/example https://:bad').includes('<a '));
 assert(!vm.runInContext('archiveReadingText("```text\\n"+sampleUrl+"\\n```")',context).includes('<a '));
+// Archived summaries keep their own language even when the UI language changes.
+for(const messages of Object.values(context.StellarTranslations)){
+ const partial=messages['【PDF 前 5 页概览】仅基于文件前 5 页可读取文字，未总结后续页面。'];
+ const full=messages['【PDF 全文摘要】基于全部已提取文字分段整理。'];
+ for(const [scope,expected] of [[partial,true],[full,false]]){
+  context.localizedItem={summary:scope+'\n\nExample summary',tags:[]};
+  const view=vm.runInContext('libraryPresentation(localizedItem)',context);
+  assert.equal(view.summary,'Example summary');
+  assert.equal(view.scope,scope.trim());
+  assert.equal(view.partial,expected);
+ }
+ context.localizedItem={summary:'Example summary',tags:[messages['前部概览']]};
+ assert(vm.runInContext('libraryPresentation(localizedItem).partial',context));
+}
 context.timetableText='【组合资料概览】图片以缩略图读取。\n\n第9周课程表。周一第3节为实验。周一第6节课程标注“非本周”。周二有自习，具体开始时间未显示。';
 const timetable=vm.runInContext('archiveSummaryText(timetableText)',context);
 assert(timetable.includes('<h4>周一</h4><p>第3节为实验。</p><p>第6节课程标注“非本周”。</p>'));

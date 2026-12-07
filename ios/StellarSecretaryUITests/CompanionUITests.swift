@@ -38,6 +38,16 @@ final class CompanionUITests: XCTestCase {
         XCTAssertTrue(tabs.buttons["连接"].waitForExistence(timeout:20))
         tabs.buttons["连接"].tap()
         let picker = app.buttons["phone-language-picker"]
+        for (name, title, computer) in [
+            ("Deutsch", "Verbindung", "Aktueller Computer"), ("Italiano", "Connessione", "Computer attuale"),
+            ("Português", "Conexão", "Computador atual"), ("繁體中文", "連線", "當前電腦")
+        ] {
+            if !picker.isHittable {app.swipeUp()}
+            picker.tap()
+            app.buttons[name].tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:8))
+            XCTAssertTrue(app.staticTexts[computer + " · Fixture Mac"].exists)
+        }
         if !picker.isHittable {app.swipeUp()}
         picker.tap()
         app.buttons["English"].tap()

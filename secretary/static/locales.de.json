@@ -1611,13 +1611,18 @@
   "【PDF 新增页补充摘要】": "[Zusammenfassung neu gelesener PDF-Seiten]",
   "【附用户说明】用户说明与网页正文分开提供。": "[Benutzerhinweise] Die Notizen des Benutzers wurden getrennt vom Text der Webseite bereitgestellt.",
   "【用户说明归档】仅根据用户提供的说明整理，尚未读取网页正文，不推断页面内容。": "[Benutzernotizen] Diese Zusammenfassung umfasst die Notizen des Benutzers. Der Text der Webseite wurde nicht erfasst.",
-  " 已采集 {count} 条消息。": " eingefangen {count} Nachrichten.",
+  " 已采集 {count} 条消息。": " Erfasste Nachrichten: {count}.",
   " 仅概览已采集片段的最后 4 万字符。": " Diese Zusammenfassung umfasst die letzten 40.000 Zeichen des aufgenommenen Auszugs.",
   "【部分对话归档】仅概览已采集的片段。": "[Teilkonversationsaufnahme] Diese Zusammenfassung deckt nur den erfassten Auszug ab.",
-  "【网页已加载内容归档】仅概览采集时可见的文字。": "[Loaded webpage capture] Deckt den sichtbaren Text zum Zeitpunkt der Aufnahme ab.",
-  " 采集时间：{time}。": " Gefangen in {time}.",
+  "【网页已加载内容归档】仅概览采集时可见的文字。": "[Webseitenausschnitt] Die Zusammenfassung umfasst den bei der Erfassung sichtbaren Text.",
+  " 采集时间：{time}。": " Erfasst am {time}.",
   "【PDF 图像概览：第 {pages} 页 / 共 {total} 页】": "[PDF · Seiten {pages} / {total}]",
   "【PDF OCR概览：第 {pages} 页 / 共 {total} 页】": "[OCR · Seiten {pages} / {total}]",
   "【PDF 前部概览：第 {pages} 页 / 共 {total} 页】": "[PDF · Seiten {pages} / {total}]",
-  " 本组 {total} 个链接，已读取 {read} 个；未读取来源仅保存链接，不推断正文。": " {read} von {total} Links erfasst. Ungelesene Links wurden als Lesezeichen gespeichert."
+  " 本组 {total} 个链接，已读取 {read} 个；未读取来源仅保存链接，不推断正文。": " {read} von {total} Links erfasst. Ungelesene Links wurden als Lesezeichen gespeichert.",
+  "网页片段": "Erfasster Webseitenausschnitt",
+  "未展开、分页及尚未加载的内容不包含。": "Eingeklappte, auf weitere Seiten verteilte und noch nicht geladene Inhalte sind ausgeschlossen.",
+  "进度数值按当时显示值记录，不跟踪后续变化。": "Fortschrittswerte entsprechen dem Stand bei der Erfassung. Spätere Änderungen werden nicht verfolgt.",
+  "本次最多保留前 12 万字符。": "Nur die ersten 120.000 Zeichen sind enthalten.",
+  "包含同站点或飞书/Lark 文档域中可见嵌入页面的已加载文字。": "Enthält sichtbare eingebettete Inhalte derselben Website oder aus Feishu-/Lark-Dokumenten."
 }

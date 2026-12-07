@@ -21,10 +21,10 @@ def preferences(settings):
 
 # Distinguish the supported Latin-script languages using common function words.
 _COMMON_WORDS = {
-    'en': set('the is are of with and this that for in on will from to our was by'.split()),
+    'en': set('a an the is are of with and this that for in on will from to our was by add take you your it we be have has should can read write use open save'.split()),
     'de': set('der die das dem den des und ein eine einer mit zur zum ist sind für im am auf wird werden wir nicht sich diese über von'.split()),
-    'it': set('il lo la le un una gli della delle nel nella sul sono per con che si non è alla al questo questa nostro sarà oggi'.split()),
-    'pt': set('o a os as um uma de do da dos das no na nos nas pelo pela são para com que não é este esta será hoje'.split()),
+    'it': set('il lo la le un una gli della delle nel nella sul sono per con che si non è alla al questo questa nostro sarà oggi già qui anche più perché degli delle nel dal molto'.split()),
+    'pt': set('o a os as um uma de do da dos das no na nos nas pelo pela são para com que não é este esta será hoje também muito pelo pela você ele ela até água está'.split()),
 }
 
 
@@ -33,14 +33,19 @@ def detect(source):
     source = re.sub(r'https?://\S+|\[第 \d+ 页\]', ' ', source[:100000])
     source = re.sub(r'(?m)^【(?:部分对话归档|网页已加载内容归档|(?:大 )?PDF 前部概览[^】]*|来源链接 [^】]*)】[^\n]*', ' ', source)
     source = re.sub(r'(?im)^附件文字概览：$|^[^\n]{1,255}\.(?:pdf|docx?|txt|png|jpe?g|webp|heic)[ \t]*$', ' ', source)
-    han = len(re.findall(r'[\u3400-\u9fff\uf900-\ufaff]', source))
-    latin = len(re.findall(r"[A-Za-z]{2,}(?:'[A-Za-z]+)?", source))
+    source = re.sub(r'(?m)^\[Loaded webpage capture\][^\n]*', ' ', source)
+    characters = ''.join(re.findall(r'[\u3400-\u9fff\uf900-\ufaff]', source))
+    han = len(characters)
+    latin_words = re.findall(r"[a-zà-öø-ÿ]+", source.casefold())
+    latin = len(latin_words)
     if han >= 4 and han >= 2 * latin:
-        if re.search('[這個們與學會議記錄時開關資檔體語說書實點為發現準備臺灣測試報導總結後來園週劃閱讀請將於設應從進種據關鍵題]', source):
-            return 'zh-Hant'
-        return 'zh'
+        # Compare character coverage in the traditional and simplified repertoires.
+        # Shared characters count equally, including in mixed-script quotations.
+        traditional = len(characters.encode('big5', errors='ignore'))
+        simplified = len(characters.encode('gb2312', errors='ignore'))
+        return 'zh-Hant' if traditional > simplified else 'zh'
     if latin >= 3 and latin >= han:
-        words = set(re.findall(r"[^\W\d_]+", source.casefold()))
+        words = set(latin_words)
         scores = {code: len(words & vocabulary) for code, vocabulary in _COMMON_WORDS.items()}
         best = max(scores, key=scores.get)
         if scores[best] and list(scores.values()).count(scores[best]) == 1:
@@ -58,7 +63,8 @@ def run_model(run, prompt, backend, language, **options):
     try:
         if language in LANGUAGES and language != 'zh':
             prompt = (f'Write the generated title, summary, category, tags, and intermediate notes in {LANGUAGES[language]}. '
-                      'Preserve names, original quotations and commands as needed. Use Chinese only for a separate answer field.\n'
+                      'Keep dates, frequency, conditions and instructions faithful to the source. Use only source-supported tags. '
+                      'Preserve names, quotations and commands as needed. If a separate answer field is requested, write that field in Chinese.\n'
                       + prompt)
         return run(prompt, backend, **options)
     finally:
@@ -67,20 +73,33 @@ def run_model(run, prompt, backend, language, **options):
 
 def scope_text(text, language):
     """Translate app-generated coverage notes while retaining page counts and file names."""
-    if language not in LANGUAGES or language == 'zh' or not text:
+    if language not in LANGUAGES or not text:
         return text
     def label(key):
-        return catalogue(language)[key]
+        return key if language == 'zh' else catalogue(language)[key]
 
+    if text.startswith(('[Loaded webpage capture]', '【网页已加载内容归档】')):
+        english_header = text.startswith('[Loaded webpage capture]')
+        if language == ('en' if english_header else 'zh'):
+            return text
+        pattern = (r'^\[Loaded webpage capture\] Text snapshot at ([0-9T:+.-]+)\. Scope: displayed, already-loaded text\. '
+                   if english_header else r'^【网页已加载内容归档】 文字快照时间：([^。]+)。采集范围：读取时网页中已显示的文字；')
+        header = re.match(pattern, text)
+        if not header:
+            return text  # Preserve scope notes from older captures verbatim.
+        details = text[header.end():]
+        for key in _CAPTURE_DETAILS:
+            source = catalogue('en')[key] if english_header else key
+            details = details.replace(source, label(key))
+        return label('【网页已加载内容归档】仅概览采集时可见的文字。') + label(' 采集时间：{time}。').format(time=header[1]) + ' ' + details
+    if language == 'zh':
+        return text
     if text.startswith('【部分对话归档】'):
         details = re.search(r'共\s*(\d+)\s*条消息', text)
         suffix = label(' 已采集 {count} 条消息。').format(count=details[1]) if details else ''
         if '最近4万字符' in text:
             suffix += label(' 仅概览已采集片段的最后 4 万字符。')
         return label('【部分对话归档】仅概览已采集的片段。') + suffix
-    if text.startswith('【网页已加载内容归档】'):
-        timestamp = re.search(r'文字快照时间：([^。]+)', text)
-        return label('【网页已加载内容归档】仅概览采集时可见的文字。') + (label(' 采集时间：{time}。').format(time=timestamp[1]) if timestamp else '')
     text = re.sub(r'【PDF (图像|OCR)概览：第 ([\d–-]+) 页 / 共 (\d+) 页】',
                   lambda m: label('【PDF '+m[1]+'概览：第 {pages} 页 / 共 {total} 页】').format(pages=m[2], total=m[3]), text)
     text = re.sub(r'【(?:大 )?PDF 前部概览：第 ([\d–-]+) 页 / 共 (\d+) 页】',
@@ -91,6 +110,13 @@ def scope_text(text, language):
         text = text.replace(source, label(source))
     return text
 
+
+_CAPTURE_DETAILS = (
+    '未展开、分页及尚未加载的内容不包含。',
+    '进度数值按当时显示值记录，不跟踪后续变化。',
+    '本次最多保留前 12 万字符。',
+    '包含同站点或飞书/Lark 文档域中可见嵌入页面的已加载文字。',
+)
 
 _SCOPE_LABELS = (
     '【组合资料概览】',
