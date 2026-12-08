@@ -24,7 +24,7 @@
 "上次连接方式" = "Dernier type de connexion";
 "与 Mac 上的 Stellar Secretary 配对，\n共用你的知识库。" = "Paire avec Stellar Secretary sur votre ordinateur pour utiliser votre bibliothèque.";
 "人物" = "Personne";
-"仅移除这台电脑的手机凭据。待发送内容和缓存保留，重新配对原电脑后可继续使用；电脑端可另外撤销此手机的访问权限。" = "Cela supprime le justificatif d'appariement de ce téléphone. Les objets et caches en question restent disponibles si vous recoupez. Vous pouvez révoquer l'accès sur l'ordinateur.";
+"仅移除这台电脑的手机凭据。待发送内容和缓存保留，重新配对原电脑后可继续使用；电脑端可另外撤销此手机的访问权限。" = "Seuls les identifiants de jumelage de cet ordinateur sont supprimés du téléphone. Les éléments en attente et le cache sont conservés et redeviennent accessibles après un nouveau jumelage avec le même ordinateur. Vous pouvez aussi révoquer l’accès du téléphone depuis cet ordinateur.";
 "仍然保存" = "Enregistrer à nouveau";
 "会话" = "Conversations";
 "会话不存在" = "Conversation non trouvée.";
@@ -121,7 +121,7 @@
 "扫描 Mac 配对码" = "Scanner le code de jumelage";
 "拍照" = "Prendre une photo";
 "拖动右侧的手柄调整顺序。" = "Faites glisser les poignées sur la droite pour réorganiser les ordinateurs.";
-"授权后，电脑可能向所示服务发送问题、聊天附件、相关聊天记录、知识库摘录或图片，包括手机待发送的问答。授权只适用于这台电脑和当前模型服务。撤回后，尚未发出的模型请求将被拦截，已发出的内容无法收回。" = "Votre ordinateur peut envoyer des questions, des pièces jointes de chat, des messages pertinents, des extraits de bibliothèque ou des images à ce service, y compris des questions en attente sur ce téléphone. La permission s'applique à ce service informatique et modèle. La révoquer bloque les demandes futures.";
+"授权后，电脑可能向所示服务发送问题、聊天附件、相关聊天记录、知识库摘录或图片，包括手机待发送的问答。授权只适用于这台电脑和当前模型服务。撤回后，尚未发出的模型请求将被拦截，已发出的内容无法收回。" = "Après autorisation, cet ordinateur pourra envoyer au service indiqué vos questions, pièces jointes de discussion, messages pertinents, extraits de la bibliothèque ou images, y compris les demandes en attente sur ce téléphone. Cette autorisation est limitée à cet ordinateur et au service de modèle actuel. La révoquer bloque les demandes non encore envoyées. Les données déjà transmises ne peuvent pas être rappelées.";
 "排序" = "Réorganiser";
 "提供的资料片段" = "Extraits de source fournis";
 "提供的资料片段 · %lld" = "Extraits de source fournis · %lld";

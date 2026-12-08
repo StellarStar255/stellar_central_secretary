@@ -91,7 +91,8 @@
   dialog.addEventListener('pointercancel',()=>{backdropPress=false});
   dialog.addEventListener('keydown',event=>{
    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dialog.close();return}
-   const action={ArrowLeft:()=>show(-1),ArrowRight:()=>show(1),'+':()=>zoom(1.25),'=':()=>zoom(1.25),'-':()=>zoom(1/1.25),'0':reset}[event.key];
+   const forward=getComputedStyle(dialog).direction==='rtl'?-1:1;
+   const action={ArrowLeft:()=>show(-forward),ArrowRight:()=>show(forward),'+':()=>zoom(1.25),'=':()=>zoom(1.25),'-':()=>zoom(1/1.25),'0':reset}[event.key];
    if(action){event.preventDefault();event.stopPropagation();action()}
   },true);
   dialog.addEventListener('close',()=>{revision++;catalogs.clear();clearPan();picture.removeAttribute('src');items=[];pinchStart=null;if(opener?.isConnected)opener.focus()});

@@ -159,6 +159,9 @@ const partialSummaryLabels=savedLabels([
  '【PDF 前 5 页概览】仅基于文件前 5 页可读取文字，未总结后续页面。','【PDF 开头概览】未取得页码信息，仅基于正文开头最多 2.4 万字符。',
  '【用户说明归档】仅根据用户提供的说明整理，尚未读取网页正文，不推断页面内容。'
 ]).concat(['【部分对话归档】','【网页已加载内容归档】','【PDF 前 5 页概览】','【PDF 开头概览】','【用户说明归档】','[Loaded webpage capture]']);
+// Older archives retain the coverage notes originally written in their summary language.
+partialSummaryLabels.push('Los números de página no estaban disponibles. Esto cubre hasta los primeros 24.000 caracteres.',
+ '[PDF opening overview] Page numbers were unavailable. هذا يغطي الـ 24 ألف شخص');
 const summaryLabels=partialSummaryLabels.concat(savedLabels(['【PDF 全文摘要】基于全部已提取文字分段整理。','【附用户说明】用户说明与网页正文分开提供。']),['【PDF 全文摘要】','【附用户说明】']);
 const partialSummaryTags=new Set(savedLabels(['部分对话','网页片段','前部概览']));
 function archiveSummaryText(value){
@@ -906,7 +909,7 @@ function itemState(item){
  if(item.state==='needs_content'&&item.addition_count)return t('有追加资料');return item.state==='waiting_login'&&!canReadChatGPT(item.url)?t('等待页面确认'):states[item.state]}
 function isReading(item){return ['queued_capture','opening_browser','waiting_login','confirming_login','waiting_browser_close','reading'].includes(item.state)}
 function captureErrorMessage(error){
- // Older archives can contain the driver's multi-line connection trace.
+// Older archives can contain the driver's multi-line connection trace.
  if(/Timeout \d+ms exceeded/.test(error)&&error.includes('<ws connecting>'))return t('专用 Chrome 未及时就绪。请重新读取；若仍超时，可在常用浏览器中采集。');
  if(/net::ERR_CONNECTION_(?:CLOSED|RESET) at https:\/\/(?:chatgpt\.com|chat\.openai\.com)\//.test(error))return t('加载会话时网络连接断开。请在设置中测试 ChatGPT 连接，检查采集代理后重新读取。');
  if(/net::ERR_ABORTED at https:\/\/(?:chatgpt\.com|chat\.openai\.com)\/(?:c|share)\//.test(error))return t('会话页面加载被中断。请重新读取，或在已打开该会话的常用浏览器中采集。');

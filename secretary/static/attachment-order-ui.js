@@ -38,7 +38,10 @@
  document.addEventListener('keydown',event=>{
   const handle=event.target.closest?.('[data-order-handle]');if(!handle||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
   event.preventDefault();event.stopPropagation();const root=section(handle);if(saving.has(root.dataset.attachmentItem))return;
-  const order=keys(root),index=cards(root).indexOf(handle.closest('.material-card')),next=index+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1);if(next<0||next>=order.length)return;
+  const backward=getComputedStyle(root).direction==='rtl'?'ArrowRight':'ArrowLeft';
+  const step=event.key===backward||event.key==='ArrowUp'?-1:1;
+  const order=keys(root),index=cards(root).indexOf(handle.closest('.material-card')),next=index+step;
+  if(next<0||next>=order.length)return;
   const key=order[index];order.splice(index,1);order.splice(next,0,key);void save(root,order,key);
  });
  addEventListener('beforeunload',event=>{if(saving.size){event.preventDefault();event.returnValue=''}});

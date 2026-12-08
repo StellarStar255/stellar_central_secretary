@@ -53,6 +53,18 @@ with tempfile.TemporaryDirectory() as temp:
      search.fill(search.get_attribute('placeholder'))
      expect(guide.locator('#search-results .result')).to_have_count(1)
      expect(guide.locator('#next')).to_be_enabled()
+     query=search.input_value()
+     other='fr' if code=='ar' else 'ar'
+     guide.locator('#tutorial-language').select_option(other)
+     expect(search).to_have_value(query)
+     guide.locator('#next').click()
+     guide.locator('#practice-title').click()
+     draft='Mon titre · عنوان · 日本語'
+     guide.locator('#practice-title-input').fill(draft)
+     guide.locator('#tutorial-language').select_option(code)
+     expect(guide.locator('#practice-title-input')).to_have_value(draft)
+     guide.locator('#practice-title-input').press('Enter')
+     expect(guide.locator('#practice-title')).to_contain_text(draft)
      guide.close()
     page.locator('#ui-language').select_option('en')
     expect(page.locator('html')).to_have_attribute('lang','en')
@@ -112,6 +124,11 @@ with tempfile.TemporaryDirectory() as temp:
     tutorial.locator('#tutorial-language').select_option('zh');assert tutorial.locator('#completion').inner_text()=='已完成 6 / 6'
     assert tutorial.evaluate('renamedTitle')=='My reading list'
     tutorial.locator('#tutorial-language').select_option('en');assert tutorial.locator('#completion').inner_text()=='Completed 6 / 6'
+    tutorial.locator('#next').click()
+    for code in ['ar','ja','es','ru','fr']:
+     tutorial.locator('#tutorial-language').select_option(code)
+     expect(tutorial.locator('#restart-finish')).to_be_visible()
+     expect(tutorial.locator('#next')).to_be_disabled()
     tutorial.set_viewport_size({'width':390,'height':844});assert tutorial.evaluate('document.documentElement.scrollWidth<=innerWidth')
     offline=browser.new_page();offline.goto((ROOT/'docs/tutorial.html').as_uri()+'?lang=en');assert offline.locator('h1').inner_text()=='Learn by trying it yourself.'
     assert [{k:v for k,v in item.items() if k!='last_viewed'} for item in service.archive.export()]==[{k:v for k,v in item.items() if k!='last_viewed'} for item in before],'display language must not alter archived content'

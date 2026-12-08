@@ -4,19 +4,19 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from http.server import ThreadingHTTPServer
 from playwright.sync_api import expect, sync_playwright
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT))
 from secretary.server import Service,handler
+from secretary.local_http import LocalHTTPServer
 
 
 def check_first_run(browser, directory):
     root=Path(directory)/'fresh'
     service=Service(root,first_run_tutorial=True)
     service.archive.set_language('en')
-    server=ThreadingHTTPServer(('127.0.0.1',0),handler(service))
+    server=LocalHTTPServer(('127.0.0.1',0),handler(service))
     threading.Thread(target=server.serve_forever,daemon=True).start()
     base=f'http://127.0.0.1:{server.server_port}'
     context=browser.new_context()
@@ -95,7 +95,7 @@ def check_skipped_or_upgraded(browser, directory):
             old=Service(root)
             old.close()
         service=Service(root,first_run_tutorial=True)
-        server=ThreadingHTTPServer(('127.0.0.1',0),handler(service))
+        server=LocalHTTPServer(('127.0.0.1',0),handler(service))
         threading.Thread(target=server.serve_forever,daemon=True).start()
         page=browser.new_page()
         try:
@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory() as temp:
     service=Service(temp);service.archive.configure('codex',False)
     service.archive.add('保留的真实资料占位','本测试验证教程不会修改资料。')
     before=service.archive.export();settings=service.archive.settings()
-    server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    server=LocalHTTPServer(('127.0.0.1',0),handler(service));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     base=f'http://127.0.0.1:{server.server_port}'
     try:
         with sync_playwright() as p:

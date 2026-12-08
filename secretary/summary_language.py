@@ -1,5 +1,6 @@
 """Summary preference and language detection for archived material."""
 import re
+import unicodedata
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -24,9 +25,9 @@ _COMMON_WORDS = {
     'en': set('a an the is are of with and this that for in on will from to our was by add take you your it we be have has should can read write use open save'.split()),
     'de': set('der die das dem den des und ein eine einer mit zur zum ist sind für im am auf wird werden wir nicht sich diese über von'.split()),
     'it': set('il lo la le un una gli della delle nel nella sul sono per con che si non è alla al questo questa nostro sarà oggi già qui anche più perché degli delle nel dal molto'.split()),
-    'fr': set('le la les un une de des du au aux est sont et en dans pour avec sur ce cette ces nous vous je il elle ne pas qui que par ils elles on leur leurs aussi fait sera seront était être avoir demain aujourd hui'.split()),
-    'es': set('el la los las un una unos unas de del al es son en para por con y que se su sus este esta hoy mañana está también hay muy desde como pero han hemos ha tienen será'.split()),
-    'pt': set('o a os as um uma de do da dos das no na nos nas pelo pela são para com que não é este esta será hoje também muito pelo pela você ele ela até água está'.split()),
+    'fr': set('le la les un une de des du au aux est sont et en dans pour avec sur ce cette ces nous vous je il elle ne pas qui que par ils elles on leur leurs aussi fait sera seront était être avoir demain aujourd hui à tout tous toute toutes votre vos notre très déjà voilà bonjour merci lundi mardi mercredi jeudi vendredi samedi dimanche heure heures'.split()),
+    'es': set('el la los las un una unos unas de del al es son en para por con y que se su sus este esta hoy mañana está también hay muy desde como pero han hemos ha tienen será nos nosotros vosotros usted ustedes muchas gracias después antes lunes martes miércoles jueves viernes sábado domingo'.split()),
+    'pt': set('o a os as um uma de do da dos das no na nos nas pelo pela são para com que não é este esta será hoje também muito pelo pela você ele ela até água está à'.split()),
 }
 
 
@@ -36,6 +37,7 @@ def detect(source):
     source = re.sub(r'(?m)^【(?:部分对话归档|网页已加载内容归档|(?:大 )?PDF 前部概览[^】]*|来源链接 [^】]*)】[^\n]*', ' ', source)
     source = re.sub(r'(?im)^附件文字概览：$|^[^\n]{1,255}\.(?:pdf|docx?|txt|png|jpe?g|webp|heic)[ \t]*$', ' ', source)
     source = re.sub(r'(?m)^\[Loaded webpage capture\][^\n]*', ' ', source)
+    source = unicodedata.normalize('NFKC', source)
     characters = ''.join(re.findall(r'[\u3400-\u9fff\uf900-\ufaff]', source))
     han = len(characters)
     latin_words = re.findall(r"[a-zà-öø-ÿ]+", source.casefold())
@@ -44,7 +46,7 @@ def detect(source):
     kana = len(re.findall(r'[ぁ-ゖァ-ヺ]', source))
     cyrillic = len(re.findall(r'[А-Яа-яЁё]', source))
     arabic = len(re.findall(r'[ء-غف-ي]', source))
-    if kana and kana + han >= max(latin * 2, cyrillic, arabic, 2):
+    if kana and kana * 12 >= han and kana + han >= max(latin * 2, cyrillic, arabic, 2):
         return 'ja'
     if cyrillic >= max(2, han + kana, arabic + 1, latin * 2):
         return 'ru'
@@ -73,11 +75,11 @@ def resolve(source):
 # Repeat the output instruction in the target language after the source material.
 # Smaller multilingual models otherwise sometimes continue in the source language.
 _OUTPUT_INSTRUCTIONS = {
-    'fr': 'Rédigez le titre, le résumé, la catégorie et les mots-clés en français. Conservez uniquement les faits du document, sans ajouter de conseils.',
+    'fr': 'Rédigez le titre, le résumé, la catégorie et les mots-clés en français. Respectez les dates et les horaires tels qu’ils sont indiqués. N’ajoutez ni année ni jour de la semaine absents du document, ni conseils.',
     'es': 'Escribe el título, el resumen, la categoría y las etiquetas en español. Incluye solo los hechos de la fuente, sin añadir recomendaciones.',
-    'ja': 'タイトル、要約、分類、タグは日本語で記述してください。原文の事実だけをまとめ、助言を付け加えないでください。',
+    'ja': 'タイトル、要約、分類、タグは日本語で記述してください。各日時に対応する動作を動詞で明記してください。動作が起きる時刻（at）は「～に」、期限（until）は「～まで」と区別します。原文に年がなければ月日だけを記し、年を補わないでください。数量の条件をそのまま保ち、助言は加えないでください。',
     'ru': 'Напишите заголовок, краткое содержание, категорию и теги на русском языке. Используйте только факты из источника, не добавляйте рекомендаций.',
-    'ar': 'اكتب العنوان والملخص والفئة والوسوم باللغة العربية. التزم بالوقائع الواردة في المصدر فقط دون إضافة توصيات.',
+    'ar': 'اكتب العنوان والملخص والفئة والوسوم باللغة العربية. حافظ على شروط العمر والأسعار ومواعيد البدء والانتهاء. عند وصف خدمة بلا مقابل استخدم كلمة «مجاني» واذكر مَن يستفيد منها. استخدم «الحجز» لمصطلح reservation و«التسجيل» لمصطلح registration، وحافظ على النفي الوارد في المصدر.',
 }
 
 

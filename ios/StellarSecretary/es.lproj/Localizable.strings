@@ -24,7 +24,7 @@
 "上次连接方式" = "Último tipo de conexión";
 "与 Mac 上的 Stellar Secretary 配对，\n共用你的知识库。" = "Pareja con Stellar Secretary en tu computadora para usar tu biblioteca.";
 "人物" = "Persona";
-"仅移除这台电脑的手机凭据。待发送内容和缓存保留，重新配对原电脑后可继续使用；电脑端可另外撤销此手机的访问权限。" = "Esto elimina la credencial de emparejamiento de este teléfono. Los artículos y caches que se quedan disponibles si se empareja de nuevo. Puede revocar el acceso en el ordenador.";
+"仅移除这台电脑的手机凭据。待发送内容和缓存保留，重新配对原电脑后可继续使用；电脑端可另外撤销此手机的访问权限。" = "Solo se eliminará del teléfono la credencial de enlace de este ordenador. Los envíos pendientes y la caché se conservarán y podrás volver a usarlos al enlazar el mismo ordenador. También puedes revocar el acceso del teléfono desde el ordenador.";
 "仍然保存" = "Salvar de nuevo";
 "会话" = "Conversaciones";
 "会话不存在" = "Conversación no encontrada.";
@@ -121,7 +121,7 @@
 "扫描 Mac 配对码" = "Escanear el código de enlace";
 "拍照" = "Tomar foto";
 "拖动右侧的手柄调整顺序。" = "Arrastre las manijas en el derecho a reordenar las computadoras.";
-"授权后，电脑可能向所示服务发送问题、聊天附件、相关聊天记录、知识库摘录或图片，包括手机待发送的问答。授权只适用于这台电脑和当前模型服务。撤回后，尚未发出的模型请求将被拦截，已发出的内容无法收回。" = "Su computadora puede enviar preguntas, archivos adjuntos de chat, mensajes relevantes, extractos de biblioteca, o imágenes a este servicio, incluyendo las preguntas que se han realizado en este teléfono. El permiso se aplica a este servicio de computadora y modelo. Revocarlo bloquea las futuras solicitudes.";
+"授权后，电脑可能向所示服务发送问题、聊天附件、相关聊天记录、知识库摘录或图片，包括手机待发送的问答。授权只适用于这台电脑和当前模型服务。撤回后，尚未发出的模型请求将被拦截，已发出的内容无法收回。" = "Si lo autorizas, este ordenador podrá enviar al servicio indicado preguntas, archivos adjuntos del chat, mensajes relacionados, extractos de la biblioteca e imágenes, incluidas las consultas pendientes en este teléfono. El permiso se limita a este ordenador y al servicio de modelo actual. Si lo revocas, se bloquearán las solicitudes pendientes de envío. Los datos ya enviados no se pueden retirar.";
 "排序" = "Reordenado";
 "提供的资料片段" = "Fuentes proporcionadas";
 "提供的资料片段 · %lld" = "Extractos fuente proporcionados · %lld";

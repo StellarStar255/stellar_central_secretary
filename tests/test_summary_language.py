@@ -21,6 +21,8 @@ class SummaryLanguageTests(unittest.TestCase):
                   'Scope: displayed, already-loaded text. Collapsed, paginated and unloaded content is not included. '
                   'Only the first 120,000 characters are included.')
         for sample, code in [('Add a small button.', 'en'), ('A água é azul.', 'pt'), ('È già qui.', 'it'),
+                             ('Bonjour tout le monde.', 'fr'), ('Nos vemos el miércoles.', 'es'),
+                             ('ｶﾀｶﾅﾉﾒﾓ', 'ja'), ('会议安排已经确定，明天上午十点出发。商品名为「さ」。', 'zh'),
                              ('鳥兒飛過藍天。', 'zh-Hant'), ('這是一場音乐会，欢迎大家参加。', 'zh')]:
             with self.subTest(sample=sample):
                 self.assertEqual(summary_language.detect(header+'\n\n'+sample), code)
