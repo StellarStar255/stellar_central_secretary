@@ -1557,7 +1557,13 @@ function renderUpdate(s){
  location.textContent=recovery?.original_install_dir?t('原安装目录')+' · '+recovery.original_install_dir:'';
  $('#update-open-log').hidden=!recovery?.has_log;
  const labels={checking:t('正在检查更新…'),downloading:t('正在下载 ')+s.progress+'%',verifying:t('正在校验安装包…'),installing:t('正在升级，程序即将重启，请稍后刷新页面。'),manual:t('安装包已打开，请完成安装。')};
- $('#update-status').textContent=t('当前版本 ')+s.current+' · '+(t(s.error)||labels[s.phase]||(s.available?t('发现新版本 ')+s.latest:s.supported?t('已是最新版本或尚未检查'):t('源码运行；安装版支持一键升级')));
+ let detail=t(s.error)||labels[s.phase];
+ if(!detail){
+  if(s.available)detail=t('发现新版本 ')+s.latest;
+  else if(!s.supported)detail=t('源码运行；安装版支持一键升级');
+  else if(s.checked_at)detail=s.current===s.latest?t('已是最新版本'):t('检查完成，当前没有可安装的新版本');
+ }
+ $('#update-status').textContent=[t('当前版本 ')+s.current,detail].filter(Boolean).join(' · ');
  const active=['checking','downloading','verifying','installing'].includes(s.phase);
  $('#update-check').disabled=active;
  $('#update-install').hidden=repair||!s.supported||!s.available;
