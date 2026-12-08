@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Stellar Secretary";
+"NSBluetoothAlwaysUsageDescription" = "Поиск компьютеров поблизости и подключение к сопряжённым библиотекам.";
+"NSCameraUsageDescription" = "Сканирование кода сопряжения компьютера и съёмка фотографий для быстрого сохранения и чата.";
+"NSPhotoLibraryAddUsageDescription" = "Сохранение выбранных исходных изображений в медиатеке iPhone.";
+"NSLocalNetworkUsageDescription" = "Поиск сопряжённых компьютеров и подключение к ним для доступа к библиотеке.";

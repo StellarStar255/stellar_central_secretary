@@ -24,6 +24,8 @@ _COMMON_WORDS = {
     'en': set('a an the is are of with and this that for in on will from to our was by add take you your it we be have has should can read write use open save'.split()),
     'de': set('der die das dem den des und ein eine einer mit zur zum ist sind für im am auf wird werden wir nicht sich diese über von'.split()),
     'it': set('il lo la le un una gli della delle nel nella sul sono per con che si non è alla al questo questa nostro sarà oggi già qui anche più perché degli delle nel dal molto'.split()),
+    'fr': set('le la les un une de des du au aux est sont et en dans pour avec sur ce cette ces nous vous je il elle ne pas qui que par ils elles on leur leurs aussi fait sera seront était être avoir demain aujourd hui'.split()),
+    'es': set('el la los las un una unos unas de del al es son en para por con y que se su sus este esta hoy mañana está también hay muy desde como pero han hemos ha tienen será'.split()),
     'pt': set('o a os as um uma de do da dos das no na nos nas pelo pela são para com que não é este esta será hoje também muito pelo pela você ele ela até água está'.split()),
 }
 
@@ -38,6 +40,16 @@ def detect(source):
     han = len(characters)
     latin_words = re.findall(r"[a-zà-öø-ÿ]+", source.casefold())
     latin = len(latin_words)
+    # Kana distinguishes Japanese prose even when most of its characters are kanji.
+    kana = len(re.findall(r'[ぁ-ゖァ-ヺ]', source))
+    cyrillic = len(re.findall(r'[А-Яа-яЁё]', source))
+    arabic = len(re.findall(r'[ء-غف-ي]', source))
+    if kana and kana + han >= max(latin * 2, cyrillic, arabic, 2):
+        return 'ja'
+    if cyrillic >= max(2, han + kana, arabic + 1, latin * 2):
+        return 'ru'
+    if arabic >= max(2, han + kana, cyrillic + 1, latin * 2):
+        return 'ar'
     if han >= 4 and han >= 2 * latin:
         # Compare character coverage in the traditional and simplified repertoires.
         # Shared characters count equally, including in mixed-script quotations.
@@ -58,6 +70,17 @@ def resolve(source):
     return mode if mode in LANGUAGES else detect(source) or (interface if interface in LANGUAGES else 'zh')
 
 
+# Repeat the output instruction in the target language after the source material.
+# Smaller multilingual models otherwise sometimes continue in the source language.
+_OUTPUT_INSTRUCTIONS = {
+    'fr': 'Rédigez le titre, le résumé, la catégorie et les mots-clés en français. Conservez uniquement les faits du document, sans ajouter de conseils.',
+    'es': 'Escribe el título, el resumen, la categoría y las etiquetas en español. Incluye solo los hechos de la fuente, sin añadir recomendaciones.',
+    'ja': 'タイトル、要約、分類、タグは日本語で記述してください。原文の事実だけをまとめ、助言を付け加えないでください。',
+    'ru': 'Напишите заголовок, краткое содержание, категорию и теги на русском языке. Используйте только факты из источника, не добавляйте рекомендаций.',
+    'ar': 'اكتب العنوان والملخص والفئة والوسوم باللغة العربية. التزم بالوقائع الواردة في المصدر فقط دون إضافة توصيات.',
+}
+
+
 def run_model(run, prompt, backend, language, **options):
     token = output.set(language)
     try:
@@ -66,6 +89,8 @@ def run_model(run, prompt, backend, language, **options):
                       'Keep dates, frequency, conditions and instructions faithful to the source. Use only source-supported tags. '
                       'Preserve names, quotations and commands as needed. If a separate answer field is requested, write that field in Chinese.\n'
                       + prompt)
+        if language in _OUTPUT_INSTRUCTIONS:
+            prompt += '\n\n' + _OUTPUT_INSTRUCTIONS[language]
         return run(prompt, backend, **options)
     finally:
         output.reset(token)

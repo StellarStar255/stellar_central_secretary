@@ -46,7 +46,7 @@ Before publication, confirm the publisher and privacy contact, publish the polic
 
 ## Interface language
 
-In the iPhone app, open **Connection → Display Language** (「连接 → 显示语言」) and choose **Deutsch**, **English**, **Italiano**, **Português**, **简体中文** or **繁體中文**. The welcome screen also offers this setting before pairing. The choice is saved on this iPhone and applies immediately. Your library content and computer names keep their original wording.
+In the iPhone app, open **Connection → Display Language** (「连接 → 显示语言」) and choose **Deutsch**, **English**, **Español**, **Français**, **Italiano**, **Português**, **Русский**, **العربية**, **日本語**, **简体中文** or **繁體中文**. The welcome screen also offers this setting before pairing. The choice is saved on this iPhone and applies immediately. Your library content and computer names keep their original wording.
 
 ## Multiple computers and phones
 

@@ -10,7 +10,8 @@ enum PhoneLanguage {
     static let setting = "phoneInterfaceLanguage"
     static let chinese = "zh-Hans"
     static let choices = [("zh-Hans", "简体中文"), ("en", "English"), ("de", "Deutsch"),
-                          ("it", "Italiano"), ("pt", "Português"), ("zh-Hant", "繁體中文")]
+                          ("it", "Italiano"), ("pt", "Português"), ("zh-Hant", "繁體中文"),
+                          ("fr", "Français"), ("es", "Español"), ("ja", "日本語"), ("ru", "Русский"), ("ar", "العربية")]
     private static let bundles = Dictionary(uniqueKeysWithValues: choices.compactMap { code, _ in
         Bundle.main.url(forResource:code, withExtension:"lproj").flatMap { Bundle(url:$0) }.map { (code, $0) }
     })
@@ -60,6 +61,7 @@ private struct PhoneLanguagePicker: View {
         WindowGroup {
             ContentView().environmentObject(model)
                 .environment(\.locale,Locale(identifier:language))
+                .environment(\.layoutDirection, language == "ar" ? .rightToLeft : .leftToRight)
                 .onOpenURL { url in
                     if url.isFileURL {
                         model.selectedTab = "archive"

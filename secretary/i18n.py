@@ -5,7 +5,8 @@ from functools import lru_cache
 from pathlib import Path
 
 LANGUAGES = {'zh': 'Simplified Chinese', 'en': 'English', 'de': 'German',
-             'it': 'Italian', 'pt': 'Portuguese', 'zh-Hant': 'Traditional Chinese'}
+             'it': 'Italian', 'pt': 'Portuguese', 'zh-Hant': 'Traditional Chinese',
+             'fr': 'French', 'es': 'Spanish', 'ja': 'Japanese', 'ru': 'Russian', 'ar': 'Arabic'}
 
 @lru_cache(maxsize=None)
 def catalogue(language='en'):

@@ -1,4 +1,4 @@
-"""Validate display-language changes, data isolation and both tutorial languages."""
+"""Validate display-language changes, data isolation and localized tutorials."""
 import os,sys,tempfile,threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
@@ -23,10 +23,16 @@ with tempfile.TemporaryDirectory() as temp:
     assert page.locator('#auto-ai').is_checked(),'unsaved settings must survive language switching'
     assert page.locator('#message-input').input_value()=='未发送的中文草稿'
     assert page.locator('#tutorial-open').get_attribute('href')=='/tutorial?lang=en'
-    for code,label in [('de','Modelle und Einstellungen'),('it','Modelli e impostazioni'),('pt','Modelos e configurações'),('zh-Hant','模型與設定')]:
+    for code,label in [('de','Modelle und Einstellungen'),('it','Modelli e impostazioni'),('pt','Modelos e configurações'),('fr','Modèles et paramètres'),('es','Modelos y ajustes'),('ja','モデルと設定'),
+                             ('ru','Модели и настройки'),('ar','النماذج والإعدادات'),('zh-Hant','模型與設定')]:
      page.locator('#ui-language').select_option(code)
      expect(page.locator('html')).to_have_attribute('lang',code)
+     expect(page.locator('html')).to_have_attribute('dir','rtl' if code=='ar' else 'ltr')
      expect(page.locator('#settings-open')).to_contain_text(label)
+     if code=='ar':
+      sidebar=page.locator('#sidebar').bounding_box()
+      workspace=page.locator('#workspace').bounding_box()
+      assert sidebar and workspace and workspace['x']+workspace['width']<=sidebar['x']+1
      assert service.archive.settings()['ui_language']==code
      assert page.locator('#message-input').input_value()=='未发送的中文草稿'
      assert page.locator('#auto-ai').is_checked()
@@ -111,6 +117,6 @@ with tempfile.TemporaryDirectory() as temp:
     assert [{k:v for k,v in item.items() if k!='last_viewed'} for item in service.archive.export()]==[{k:v for k,v in item.items() if k!='last_viewed'} for item in before],'display language must not alter archived content'
     assert service.archive.settings()['ui_language']=='zh','tutorial language must not change real app preference'
     assert not errors,errors
-    print('PASS: live switching in all six display languages, saved preference, draft/unsaved-setting preservation, raw titles/text/summaries unchanged, English six-step tutorial, tutorial progress/name retention, offline English and mobile layout')
+    print('PASS: live switching in all supported display languages, saved preference, draft/unsaved-setting preservation, raw titles/text/summaries unchanged, English six-step tutorial, tutorial progress/name retention, offline English and mobile layout')
    finally:browser.close()
  finally:server.shutdown();server.server_close();service.close()

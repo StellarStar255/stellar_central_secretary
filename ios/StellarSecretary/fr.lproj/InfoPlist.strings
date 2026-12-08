@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Stellar Secretary";
+"NSBluetoothAlwaysUsageDescription" = "Rechercher les ordinateurs à proximité et se connecter aux bibliothèques jumelées.";
+"NSCameraUsageDescription" = "Scanner le code de jumelage de l’ordinateur ou prendre des photos pour la capture rapide et les conversations.";
+"NSPhotoLibraryAddUsageDescription" = "Enregistrer les images originales sélectionnées dans la photothèque de votre iPhone.";
+"NSLocalNetworkUsageDescription" = "Rechercher les ordinateurs jumelés et s’y connecter pour accéder à votre bibliothèque.";

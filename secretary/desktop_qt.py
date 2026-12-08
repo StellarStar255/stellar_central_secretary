@@ -22,7 +22,7 @@ def local_navigation(address,url):
 
 def run(address,service=None,server=None,open_browser=True):
     configure_rendering()
-    from PySide6.QtCore import QCoreApplication,QEvent,QTimer,QUrl
+    from PySide6.QtCore import QCoreApplication,QEvent,Qt,QTimer,QUrl
     from PySide6.QtGui import QAction,QDesktopServices,QIcon
     from PySide6.QtWidgets import QApplication,QFileDialog,QMainWindow,QMenu,QMessageBox,QSystemTrayIcon
     from PySide6.QtWebEngineCore import QWebEnginePage,QWebEngineProfile,QWebEngineSettings
@@ -172,6 +172,7 @@ def run(address,service=None,server=None,open_browser=True):
     app.aboutToQuit.connect(tray.hide)
     def refresh():
         value=state['value'];label=presentation(value);icon=QIcon(str(icons/('tray-'+label['icon']+'.png')))
+        app.setLayoutDirection(Qt.LayoutDirection.RightToLeft if language() == 'ar' else Qt.LayoutDirection.LeftToRight)
         for event in completion_consumer.consume(value):
             title,body=completion_message(event,language());tray.showMessage(title,body)
         tray.setIcon(icon);tray.setToolTip(tr('知识秘书')+' · '+label['detail']);status_action.setText(label['detail'])

@@ -16,7 +16,7 @@ class LanguageTest(unittest.TestCase):
                 self.assertEqual(service.archive.export(),before)
                 for key,value in settings.items():
                     if key!='ui_language':self.assertEqual(service.archive.settings()[key],value)
-                for invalid in ('fr','en-US','',None):
+                for invalid in ('xx','en-US','',None):
                     with self.assertRaises(ValueError):service.archive.set_language(invalid)
                 self.assertEqual(service.archive.settings()['ui_language'],'en')
             finally:service.close()

@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Stellar Secretary";
+"NSBluetoothAlwaysUsageDescription" = "近くのコンピュータを検出し、ペアリング済みのライブラリに接続します。";
+"NSCameraUsageDescription" = "コンピュータのペアリングコードの読み取りや、クイック保存・チャット用の写真撮影に使用します。";
+"NSPhotoLibraryAddUsageDescription" = "選んだ画像の原本を iPhone の写真ライブラリに保存します。";
+"NSLocalNetworkUsageDescription" = "ペアリング済みのコンピュータを検出して接続し、ライブラリにアクセスします。";

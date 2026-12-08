@@ -33,7 +33,9 @@ class SummaryLanguageTests(unittest.TestCase):
         self.assertIsNone(summary_language.detect(header))
 
     def test_additional_summary_languages(self):
-        samples = {'de': 'Der Garten ist am Samstag geöffnet.', 'it': 'Il giardino sarà aperto al pubblico.',
+        samples = {'fr': 'Le jardin sera ouvert demain.', 'es': 'El jardín está abierto hoy.',
+                   'ja': '土曜日に図書館が開きます。', 'ru': 'Библиотека открыта в субботу.',
+                   'ar': 'تفتح المكتبة أبوابها يوم السبت.', 'de': 'Der Garten ist am Samstag geöffnet.', 'it': 'Il giardino sarà aperto al pubblico.',
                    'pt': 'O jardim está aberto para todos os visitantes.', 'zh-Hant': '這份會議記錄已經整理完成。'}
         for code, sample in samples.items():
             with self.subTest(code=code):

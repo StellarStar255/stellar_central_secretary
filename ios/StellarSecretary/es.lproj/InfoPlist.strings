@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "Stellar Secretary";
+"NSBluetoothAlwaysUsageDescription" = "Buscar ordenadores cercanos y conectarse a bibliotecas enlazadas.";
+"NSCameraUsageDescription" = "Escanear el código de enlace del ordenador o hacer fotos para la captura rápida y el chat.";
+"NSPhotoLibraryAddUsageDescription" = "Guardar las imágenes originales que elijas en la fototeca del iPhone.";
+"NSLocalNetworkUsageDescription" = "Buscar ordenadores enlazados y conectarse a ellos para usar tu biblioteca.";

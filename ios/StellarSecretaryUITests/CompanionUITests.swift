@@ -40,13 +40,18 @@ final class CompanionUITests: XCTestCase {
         let picker = app.buttons["phone-language-picker"]
         for (name, title, computer) in [
             ("Deutsch", "Verbindung", "Aktueller Computer"), ("Italiano", "Connessione", "Computer attuale"),
-            ("Português", "Conexão", "Computador atual"), ("繁體中文", "連線", "當前電腦")
+            ("Português", "Conexão", "Computador atual"), ("Français", "Connexion", "Ordinateur actuel"),
+            ("Español", "Conexión", "Ordenador actual"), ("日本語", "接続", "現在のコンピュータ"),
+            ("Русский", "Подключение", "Текущий компьютер"), ("العربية", "الاتصال", "الكمبيوتر الحالي"),
+            ("繁體中文", "連線", "當前電腦")
         ] {
             if !picker.isHittable {app.swipeUp()}
             picker.tap()
             app.buttons[name].tap()
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:8))
-            XCTAssertTrue(app.staticTexts[computer + " · Fixture Mac"].exists)
+            // SwiftUI may insert bidi isolation marks around the interpolated computer name.
+            let currentComputer = app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@ AND label CONTAINS %@", computer, "Fixture Mac"))
+            XCTAssertTrue(currentComputer.firstMatch.exists, name)
         }
         if !picker.isHittable {app.swipeUp()}
         picker.tap()
@@ -88,9 +93,13 @@ final class CompanionUITests: XCTestCase {
     @MainActor func testAdditionalLanguagesOnPairingScreen() {
         let app = XCUIApplication()
         app.launch()
+        clearSavedComputers(app)
         let picker = app.buttons["phone-language-picker"]
         for (name, scan) in [("Deutsch", "Kopplungscode scannen"), ("Italiano", "Scansiona il codice di abbinamento"),
-                             ("Português", "Escanear código de pareamento"), ("繁體中文", "掃描 Mac 配對碼")] {
+                             ("Português", "Escanear código de pareamento"), ("Français", "Scanner le code de jumelage"),
+                             ("Español", "Escanear el código de enlace"), ("日本語", "ペアリングコードをスキャン"),
+                             ("Русский", "Сканировать код сопряжения"), ("العربية", "مسح رمز الاقتران"),
+                             ("繁體中文", "掃描 Mac 配對碼")] {
             picker.tap()
             app.buttons[name].tap()
             XCTAssertTrue(app.buttons[scan].waitForExistence(timeout:5), name)

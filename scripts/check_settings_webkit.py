@@ -103,7 +103,8 @@ def main():
                 document.querySelector('#settings-save').textContent === 'Save settings'"""))
             assert_layout()
             for code, title in [('de','Modelle und Einstellungen'), ('it','Modelli e impostazioni'),
-                                ('pt','Modelos e configurações'), ('zh-Hant','模型與設定')]:
+                                ('pt','Modelos e configurações'), ('fr','Modèles et paramètres'),('es','Modelos y ajustes'),('ja','モデルと設定'),
+                             ('ru','Модели и настройки'),('ar','النماذج والإعدادات'),('zh-Hant','模型與設定')]:
                 js(f"language.value={json.dumps(code)};language.dispatchEvent(new Event('change'));true")
                 wait(lambda: js("document.documentElement.lang") == code)
                 assert service.archive.settings()['ui_language'] == code
@@ -111,7 +112,7 @@ def main():
                 assert_layout()
             js('document.querySelector("#settings-dialog .dialog-head button").click();true')
             assert not js('document.querySelector("#settings-dialog").open')
-            print('PASS: Mac WKWebView settings in all six display languages, resize, scroll, pinned Save, persisted settings and Close')
+            print('PASS: Mac WKWebView settings in all supported display languages, resize, scroll, pinned Save, persisted settings and Close')
         finally:
             window.orderOut_(None)
             view.stopLoading()
