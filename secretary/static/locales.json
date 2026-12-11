@@ -1624,5 +1624,13 @@
   "未展开、分页及尚未加载的内容不包含。": "Collapsed, paginated and unloaded content is not included.",
   "进度数值按当时显示值记录，不跟踪后续变化。": "Progress values are recorded as displayed; subsequent changes are not tracked.",
   "本次最多保留前 12 万字符。": "Only the first 120,000 characters are included.",
-  "包含同站点或飞书/Lark 文档域中可见嵌入页面的已加载文字。": "Includes visible embedded content from the same site or Feishu/Lark document domains."
+  "包含同站点或飞书/Lark 文档域中可见嵌入页面的已加载文字。": "Includes visible embedded content from the same site or Feishu/Lark document domains.",
+  "列表": "List",
+  "知识地图": "Knowledge map",
+  "知识库视图": "Library view",
+  "全部标签": "All tags",
+  "查看主题全部资料": "View all items in this topic",
+  "正在读取主题…": "Loading topics…",
+  "知识库暂无资料。": "The library is empty.",
+  "显示全部主题": "Show all topics"
 }

@@ -98,12 +98,17 @@ def matching_sources(db,item_id,words):
         if len(result)==3:break
     return result
 
-def filter_conditions(category,kind,state,days,favorite,active_ids):
+def filter_conditions(category,kind,state,days,favorite,active_ids,tag=''):
     if str(favorite) not in ('','0','1') or state not in STATES or str(days) not in ('','0','7','30','90'):
         raise ValueError('无效的知识库筛选选项')
     where=["trashed_at=''"];params=[]
     for name,value in (('category',category),(DISPLAY_KIND,kind)):
-        if value:where.append(name+'=?');params.append(value)
+        if name=='category' and value=='未分类':
+            where.append("(category=? OR category='' OR category IS NULL)");params.append(value)
+        elif value:where.append(name+'=?');params.append(value)
+    if tag:
+        where.append("EXISTS (SELECT 1 FROM json_each(items.tags) WHERE value=?)")
+        params.append(tag)
     if days and int(days):where.append('created>=?');params.append((datetime.now(timezone.utc)-timedelta(days=int(days))).isoformat())
     if str(favorite)=='1':where.append('favorite=1')
     active=list(set(active_ids));active_sql=('id IN ('+','.join('?' for _ in active)+')') if active else '0'
@@ -115,9 +120,9 @@ def filter_conditions(category,kind,state,days,favorite,active_ids):
 def meaning_revision(updated,last_viewed,sort):
     return updated+'|'+last_viewed if sort=='viewed' else updated
 
-def meaning(index,q='',category='',kind='',state='',days='',favorite='',active_ids=(),sort=''):
+def meaning(index,q='',category='',kind='',state='',days='',favorite='',active_ids=(),sort='',tag=''):
     if not isinstance(q,str) or not q.strip() or len(q)>1000 or sort not in SORTS:raise ValueError('无效的知识库筛选选项')
-    where,params=filter_conditions(category,kind,state,days,favorite,active_ids)
+    where,params=filter_conditions(category,kind,state,days,favorite,active_ids,tag)
     status=index.status()
     if not status['config']['enabled']:return {'items':[],'notice':'请先在设置中启用本机语义检索。'}
     if not status['indexed']:
@@ -129,14 +134,14 @@ def meaning(index,q='',category='',kind='',state='',days='',favorite='',active_i
     partial=status['pending'] or status['indexed']<status['total']
     return {'items':items,'notice':status['error'] or ('部分资料仍在建立语义索引。' if partial else '')}
 
-def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',offset=0,limit=100,active_ids=(),meaning_ids=()):
+def query(archive,q='',category='',kind='',state='',days='',sort='',favorite='',offset=0,limit=100,active_ids=(),meaning_ids=(),tag=''):
     if not isinstance(q,str) or len(q)>1000 or sort not in SORTS:raise ValueError('无效的知识库筛选选项')
     try:offset=int(offset);limit=int(limit)
     except (ValueError,TypeError):raise ValueError('无效的分页参数') from None
     if offset<0 or not 1<=limit<=100:raise ValueError('无效的分页参数')
     words=list(dict.fromkeys(q.casefold().split()))
     if len(words)>80:raise ValueError('搜索关键词过多')
-    where,params=filter_conditions(category,kind,state,days,favorite,active_ids)
+    where,params=filter_conditions(category,kind,state,days,favorite,active_ids,tag)
     if len(meaning_ids)>10:raise ValueError('资料列表参数无效')
     facet_sql=' AND '.join(where)
     facet_params=list(params)
@@ -189,13 +194,36 @@ def rank_values(title,tags,filename,summary,batches,q):
     from . import additions
     return rank({'title':title,'tags':json.loads(tags),'filename':filename,'summary':additions.combined_summary(summary,additions.records(batches))},list(dict.fromkeys(q.casefold().split())))
 
+def topic_map(archive):
+    import json
+    from collections import Counter
+
+    topics = {}
+    with archive.db() as db:
+        rows = db.execute("""SELECT id,title,category,tags,updated FROM items
+                             WHERE trashed_at='' ORDER BY updated DESC,created DESC,id""")
+        for row in rows:
+            category = row['category'] or '未分类'
+            topic = topics.setdefault(category, {'category': category, 'count': 0, 'tags': Counter(), 'items': []})
+            topic['count'] += 1
+            topic['tags'].update(set(filter(None, json.loads(row['tags']))))
+            if len(topic['items']) < 5:
+                topic['items'].append({key: row[key] for key in ('id', 'title', 'updated')})
+
+    ordered = sorted(topics.values(), key=lambda topic: (-topic['count'], topic['category'].casefold(), topic['category']))
+    for topic in ordered:
+        tags = sorted(topic['tags'].items(), key=lambda entry: (-entry[1], entry[0].casefold(), entry[0]))
+        topic['tags'] = [{'name': name, 'count': count} for name, count in tags[:8]]
+    return {'total': sum(topic['count'] for topic in ordered), 'topics': ordered}
+
+
 def dashboard(archive,ids,active_ids=()):
     import re
     if not isinstance(ids,list) or len(ids)>1000 or any(not isinstance(key,str) or not re.fullmatch('[a-f0-9]{32}',key) for key in ids):raise ValueError('资料列表参数无效')
     requested=list(set(ids)|set(active_ids))
     with archive.db() as db:
         total=db.execute("SELECT count(*) FROM items WHERE trashed_at=''").fetchone()[0]
-        categories=[row[0] for row in db.execute("SELECT DISTINCT category FROM items WHERE trashed_at='' ORDER BY category")]
+        categories=[row[0] for row in db.execute("SELECT DISTINCT coalesce(nullif(category,''),'未分类') AS topic FROM items WHERE trashed_at='' ORDER BY topic")]
         recent=[row[0] for row in db.execute("SELECT id FROM items WHERE trashed_at='' ORDER BY created DESC LIMIT 30")]
         keys=list(set(recent)|set(requested))
         rows=db.execute('SELECT '+COLUMNS+" FROM items WHERE trashed_at='' AND id IN ("+','.join('?' for _ in keys)+') ORDER BY created DESC',keys).fetchall() if keys else []

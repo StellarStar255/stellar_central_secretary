@@ -1492,12 +1492,15 @@ def handler(service):
                 if path=='/api/tasks':return self.send(200,service.task_status())
                 if path=='/api/semantic':return self.send(200,service.semantic.status())
                 if path=='/api/update': return self.send(200, service.update_status())
+                if path=='/api/library/topics':
+                    from .library import topic_map
+                    return self.send(200,topic_map(service.archive))
                 if path=='/api/library/meaning':
                     from .library import meaning
                     values=urllib.parse.parse_qs(parsed.query)
                     with service.lock:active=set(service.busy)|set(service.captures)
                     generation=service.semantic.generation
-                    try:result=meaning(service.semantic,active_ids=active,**{k:values.get(k,[''])[0] for k in ('q','category','kind','state','days','favorite','sort')})
+                    try:result=meaning(service.semantic,active_ids=active,**{k:values.get(k,[''])[0] for k in ('q','category','kind','state','days','favorite','sort','tag')})
                     except RuntimeError as exc:return self.send(503,{'error':str(exc)})
                     result['meaning_generation']=generation
                     return self.send(200,result)
@@ -1505,7 +1508,7 @@ def handler(service):
                     from .library import query
                     values=urllib.parse.parse_qs(parsed.query)
                     with service.lock:active=set(service.busy)|set(service.captures)
-                    result=query(service.archive,active_ids=active,meaning_ids=values.get('meaning_id',[]),**{key:values.get(key,[''])[0] for key in ('q','category','kind','state','days','sort','favorite')},offset=values.get('offset',[0])[0],limit=values.get('limit',[100])[0])
+                    result=query(service.archive,active_ids=active,meaning_ids=values.get('meaning_id',[]),**{key:values.get(key,[''])[0] for key in ('q','category','kind','state','days','sort','favorite','tag')},offset=values.get('offset',[0])[0],limit=values.get('limit',[100])[0])
                     result['meaning_generation']=service.semantic.generation
                     result['items']=[service.with_progress(item) for item in result['items']]
                     return self.send(200,result)

@@ -1624,5 +1624,13 @@
   "未展开、分页及尚未加载的内容不包含。": "Eingeklappte, auf weitere Seiten verteilte und noch nicht geladene Inhalte sind ausgeschlossen.",
   "进度数值按当时显示值记录，不跟踪后续变化。": "Fortschrittswerte entsprechen dem Stand bei der Erfassung. Spätere Änderungen werden nicht verfolgt.",
   "本次最多保留前 12 万字符。": "Nur die ersten 120.000 Zeichen sind enthalten.",
-  "包含同站点或飞书/Lark 文档域中可见嵌入页面的已加载文字。": "Enthält sichtbare eingebettete Inhalte derselben Website oder aus Feishu-/Lark-Dokumenten."
+  "包含同站点或飞书/Lark 文档域中可见嵌入页面的已加载文字。": "Enthält sichtbare eingebettete Inhalte derselben Website oder aus Feishu-/Lark-Dokumenten.",
+  "列表": "Liste",
+  "知识地图": "Wissenskarte",
+  "知识库视图": "Bibliotheksansicht",
+  "全部标签": "Alle Schlagwörter",
+  "查看主题全部资料": "Alle Einträge zum Thema anzeigen",
+  "正在读取主题…": "Themen werden geladen…",
+  "知识库暂无资料。": "Die Bibliothek ist leer.",
+  "显示全部主题": "Alle Themen anzeigen"
 }

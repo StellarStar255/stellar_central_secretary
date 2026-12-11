@@ -541,7 +541,133 @@ function libraryPresentation(item){
 function highlightMatches(value){const text=String(value||''),words=[...new Set($('#search').value.trim().split(/\s+/).filter(Boolean))].slice(0,20).sort((a,b)=>b.length-a.length);if(!words.length)return esc(text);const pattern=new RegExp(words.map(word=>word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'giu');let html='',end=0;for(const match of text.matchAll(pattern)){html+=esc(text.slice(end,match.index))+'<mark>'+esc(match[0])+'</mark>';end=match.index+match[0].length}return html+esc(text.slice(end))}
 function libraryRow(item){const view=libraryPresentation(item);return `<article class="library-result" data-result-id="${item.id}"><button class="library-row" data-id="${item.id}"><span class="file-icon">${item.kind==='file'?'▧':item.kind==='link'?'↗':'✎'}</span><div class="library-info"><strong>${highlightMatches(item.title)}</strong><div class="library-meta"><span>${esc(view.source)}</span><span>${esc(displayCategory(item.category))}</span>${view.partial?`<span class="coverage-badge" title="${esc(view.scope||t('仅整理了部分内容'))}">${t('部分内容')}</span>`:''}</div><p>${highlightMatches(item.search_snippet||view.summary)}</p></div><small class="library-state">${itemState(item)}<br>${date(item.created)}</small></button><div class="source-matches">${(item.source_matches||[]).map(hit=>`<button type="button" class="secondary" data-origin-item="${item.id}" data-source-snippet="${esc(hit.text)}" data-origin="${esc(JSON.stringify(hit.origin))}">${esc(hit.origin.name)}${hit.origin.page?' · p.'+hit.origin.page:''}</button>`).join('')}</div><div class="library-flags">${['favorite','pinned'].map(flag=>`<button class="secondary" data-flag="${flag}" data-item="${item.id}" data-active="${Boolean(item[flag])}" aria-pressed="${Boolean(item[flag])}" title="${t(flag==='favorite'?(item[flag]?'取消收藏':'收藏'):(item[flag]?'取消置顶':'置顶'))}">${t(flag==='favorite'?(item[flag]?'★ 已收藏':'☆ 收藏'):(item[flag]?'已置顶':'置顶'))}</button>`).join('')}</div>${view.scope||item.summary_progress?`<details class="library-extra"><summary>${t('采集与处理详情')}</summary>${view.scope?`<p>${esc(view.scope)}</p>`:''}${item.summary_progress?`<div class="summary-progress" data-summary-id="${item.id}"></div>`:''}</details>`:''}</article>`}
 let libraryRequestRevision=0;let lastLibraryMarkup='',libraryOffset=0,libraryQueryKey='',libraryResults=[],lastRenderedLibraryKey='',lastRenderedLibraryOffset=0;
-const libraryFacets={kind:$('#kind-filter'),category:$('#category-filter'),favorite:$('#favorite-filter'),state:$('#state-filter'),days:$('#date-filter')};
+const libraryTagFilter=$('#library-tag-filter');
+const libraryFacets={kind:$('#kind-filter'),category:$('#category-filter'),favorite:$('#favorite-filter'),state:$('#state-filter'),days:$('#date-filter'),tag:libraryTagFilter};
+const topicMapPanel=$('#library-topic-map');
+const topicMapBranches=$('#topic-map-branches');
+const topicMapAll=$('#topic-map-all');
+const topicMapInitialLimit=12;
+let topicMapRevision=0,topicMapSignature='';
+
+function showLibraryView(map){
+ $('#library-dialog').dataset.view=map?'map':'list';
+ $('#library-view-list').setAttribute('aria-pressed',String(!map));
+ $('#library-view-map').setAttribute('aria-pressed',String(map));
+ topicMapPanel.hidden=!map;
+ $('#library-list-scroll').hidden=map;
+ ++topicMapRevision;
+}
+
+function setLibraryTag(tag){
+ libraryTagFilter.replaceChildren(new Option(t('全部标签'),''));
+ if(tag)libraryTagFilter.add(new Option(tag,tag,true,true));
+ libraryTagFilter.hidden=!tag;
+}
+
+async function browseLibraryTopic(category,tag=''){
+ if(!await StellarDrafts.flush())return;
+ clearTimeout(searchTimer);
+ $('#search').value='';
+ for(const select of Object.values(libraryFacets))select.value='';
+ const categories=$('#category-filter');
+ if(![...categories.options].some(option=>option.value===category))categories.add(new Option(displayCategory(category),category));
+ categories.value=category;
+ setLibraryTag(tag);
+ $('#sort-filter').value='updated';
+ showLibraryView(false);
+ await renderLibrary();
+ $('#result-count').focus();
+}
+
+function makeTopicBranch(topic,open){
+ const branch=document.createElement('details');
+ branch.className='topic-map-branch';
+ branch.dataset.category=topic.category;
+ branch.open=open;
+ const summary=document.createElement('summary');
+ const name=document.createElement('strong');
+ name.textContent=displayCategory(topic.category);
+ const count=document.createElement('span');
+ count.textContent=StellarI18n.count(topic.count,'份资料','item','items');
+ summary.append(name,count);
+ branch.append(summary);
+ const content=document.createElement('div');
+ content.className='topic-map-content';
+ function button(label,action,style='secondary'){
+  const control=document.createElement('button');
+  control.type='button';
+  control.className=style;
+  control.textContent=label;
+  control.onclick=()=>action().catch(error=>toast(error.message));
+  return control;
+ }
+ if(topic.tags.length){
+  const tags=document.createElement('div');
+  tags.className='topic-map-tags';
+  tags.setAttribute('aria-label',t('资料标签'));
+  for(const tag of topic.tags){
+   const control=button(tag.name,()=>browseLibraryTopic(topic.category,tag.name));
+   control.title=StellarI18n.count(tag.count,'份资料','item','items');
+   tags.append(control);
+  }
+  content.append(tags);
+ }
+ const heading=document.createElement('h3');
+ heading.textContent=t('最近更新');
+ content.append(heading);
+ for(const item of topic.items){
+  const control=button(item.title,()=>StellarLibraryPreview.select(item.id),'topic-map-item');
+  control.dataset.mapItem=item.id;
+  content.append(control);
+ }
+ content.append(button(t('查看主题全部资料'),()=>browseLibraryTopic(topic.category)));
+ branch.append(content);
+ return branch;
+}
+
+async function renderTopicMap(){
+ const revision=++topicMapRevision,status=$('#topic-map-status');
+ if(!topicMapSignature)status.textContent=t('正在读取主题…');
+ try{
+  const data=await api('/api/library/topics');
+  if(revision!==topicMapRevision||!$('#library-dialog').open||topicMapPanel.hidden)return;
+  $('#topic-map-total').textContent=StellarI18n.count(data.total,'份资料','item','items');
+  status.textContent=data.total?'':t('知识库暂无资料。');
+  topicMapAll.hidden=data.topics.length<=topicMapInitialLimit;
+  const topics=topicMapAll.getAttribute('aria-pressed')==='true'?data.topics:data.topics.slice(0,topicMapInitialLimit);
+  const signature=JSON.stringify([StellarI18n.language,topics]);
+  if(signature!==topicMapSignature){
+   const opened=new Set([...topicMapBranches.querySelectorAll('details[open]')].map(branch=>branch.dataset.category));
+   const focused=document.activeElement?.closest('#topic-map-branches details');
+   const focusIndex=focused?[...focused.querySelectorAll('summary,button')].indexOf(document.activeElement):-1;
+   topicMapBranches.replaceChildren(...topics.map(topic=>makeTopicBranch(topic,opened.has(topic.category))));
+   topicMapSignature=signature;
+   if(focusIndex>=0){
+    const branch=[...topicMapBranches.children].find(node=>node.dataset.category===focused.dataset.category);
+    (branch?.querySelectorAll('summary,button')[focusIndex]||$('#library-view-map')).focus({preventScroll:true});
+   }
+  }
+  StellarLibraryPreview.sync(topics.flatMap(topic=>topic.items));
+ }catch(error){
+  if(revision===topicMapRevision)status.textContent=error.message;
+ }
+}
+
+topicMapAll.onclick=async()=>{
+ if(!await StellarDrafts.flush())return;
+ topicMapAll.setAttribute('aria-pressed',String(topicMapAll.getAttribute('aria-pressed')!=='true'));
+ await renderTopicMap();
+};
+
+for(const [id,map] of [['library-view-list',false],['library-view-map',true]]){
+ $(`#${id}`).onclick=async()=>{
+  if(map===!topicMapPanel.hidden||!await StellarDrafts.flush())return;
+  clearTimeout(searchTimer);
+  resetMeaning();
+  showLibraryView(map);
+  await renderLibrary().catch(error=>toast(error.message));
+ };
+}
 let librarySearchComposing=false;
 const librarySearchHistory=$('#library-search-history')?.replaceChildren?bindLibrarySearchHistory():null;
 function bindLibrarySearchHistory(){
@@ -770,8 +896,9 @@ $('#library-meaning-search').onclick=async()=>{
   if(revision===meaningRevision){status.textContent=error.message;$('#library-meaning-settings').hidden=false}
  }finally{if(revision===meaningRevision)button.disabled=false}
 };
-$('#library-dialog').addEventListener('close',resetMeaning);
+$('#library-dialog').addEventListener('close',()=>{resetMeaning();++topicMapRevision});
 async function renderLibrary(){
+ if(!topicMapPanel.hidden)return renderTopicMap();
  if(librarySearchComposing)return;
  const filters={q:$('#search').value.trim(),sort:$('#sort-filter').value};
  for(const [name,select] of Object.entries(libraryFacets))filters[name]=select.value;
@@ -781,14 +908,14 @@ async function renderLibrary(){
  const params=new URLSearchParams({...filters,offset,limit:100});
  for(const item of snapshot?.items||[])params.append('meaning_id',item.id);
  const data=await api('/api/library?'+params);
- if(librarySearchComposing||filters.q!==$('#search').value.trim()||revision!==libraryRequestRevision||key!==libraryQueryKey||offset!==libraryOffset)return;
+ if(!topicMapPanel.hidden||librarySearchComposing||filters.q!==$('#search').value.trim()||revision!==libraryRequestRevision||key!==libraryQueryKey||offset!==libraryOffset)return;
  if(data.total&&offset>=data.total){libraryOffset=Math.floor((data.total-1)/100)*100;return renderLibrary()}
  const items=data.items.filter(item=>!globalThis.StellarArchiveActions?.isDeleted(item.id));libraryResults=items;
  if(snapshot&&snapshot===meaningSnapshot&&!meaningIsCurrent(snapshot,data))resetMeaning();
  if(filters.q&&data.total<=5)$('#library-meaning').hidden=false;
  else if(!$('#library-meaning').hidden)resetMeaning();
  librarySearchHistory?.accept(filters.q,items);
- const cats=libraryCategories;$('#category-filter').innerHTML=t('<option value="">全部主题</option>')+cats.map(category=>`<option value="${esc(category)}" ${category===filters.category?'selected':''}>${esc(displayCategory(category))}</option>`).join('');
+ const cats=[...new Set([...libraryCategories,...(filters.category?[filters.category]:[])])];$('#category-filter').innerHTML=t('<option value="">全部主题</option>')+cats.map(category=>`<option value="${esc(category)}" ${category===filters.category?'selected':''}>${esc(displayCategory(category))}</option>`).join('');
  $('#result-count').textContent=StellarI18n.count(data.total,'份资料','item','items');$('#empty').hidden=items.length>0;
  const activeFacets=Object.entries(libraryFacets).filter(([name])=>Boolean(filters[name]));
  const resultFilters=$('#library-result-filters');
@@ -819,20 +946,24 @@ async function renderLibrary(){
 }
 $('#library-prev').onclick=()=>{libraryOffset=Math.max(0,libraryOffset-100);void renderLibrary().catch(error=>toast(error.message))};
 $('#library-next').onclick=()=>{libraryOffset+=100;void renderLibrary().catch(error=>toast(error.message))};
-for(const select of [...Object.values(libraryFacets),$('#sort-filter')])select.onchange=()=>renderLibrary().catch(error=>toast(error.message));
+for(const select of [...Object.values(libraryFacets),$('#sort-filter')])select.onchange=()=>{
+ if(!libraryTagFilter.value)setLibraryTag('');
+ return renderLibrary().catch(error=>toast(error.message));
+};
 $('#library-clear-filters').onclick=$('#library-clear-result-filters').onclick=()=>{
  clearTimeout(searchTimer);
  for(const select of Object.values(libraryFacets))select.value='';
+ setLibraryTag('');
  $('#result-count').focus({preventScroll:true});
  void renderLibrary().catch(error=>toast(error.message));
 };
-async function openLibrary(){document.body.classList.remove('mobile-sidebar');$('#library-dialog').showModal();await renderLibrary();$('#search').focus()}
+async function openLibrary(){document.body.classList.remove('mobile-sidebar');showLibraryView(false);$('#library-dialog').showModal();await renderLibrary();$('#search').focus()}
 async function toggleLibrary(){
  const dialog=$('#library-dialog');
  if(dialog.open){
   // A child modal owns the keyboard until it is dismissed.
   const active=document.activeElement?.closest('dialog[open]');if(active&&active!==dialog)return;
-  dialog.querySelector('.dialog-head button').click();
+  dialog.querySelector('.dialog-head button[aria-label]').click();
  }else await openLibrary();
 }
 $('#library-open').onclick=$('#library-shortcut').onclick=()=>openLibrary().catch(e=>toast(e.message));
