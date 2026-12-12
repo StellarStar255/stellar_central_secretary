@@ -1362,6 +1362,8 @@ class Service:
 
 
 def handler(service):
+    from . import map_export
+    map_downloads = map_export.Downloads()
     token = secrets.token_urlsafe(32)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args): pass
@@ -1423,6 +1425,13 @@ def handler(service):
             if not self.trusted(): return self.send(403, {'error':'不允许的主机'})
             parsed = urllib.parse.urlsplit(self.path); path = parsed.path
             try:
+                download = re.fullmatch(r'/api/library/export/([a-f0-9]{32}\.(png|zip|pdf))', path)
+                if download:
+                    content = map_downloads.discard(download[1])
+                    if content is None:
+                        return self.send(404, {'error':'不存在'})
+                    return self.send(200, content, map_export.MEDIA[download[2]],
+                                     {'Content-Disposition':'attachment; filename="Knowledge-map.'+download[2]+'"'})
                 if path=='/api/mobile':return self.send(200,service.mobile.status())
                 if path=='/api/update/health':
                     with service.archive.db() as db:db.execute('SELECT COUNT(*) FROM items').fetchone()
@@ -1495,7 +1504,9 @@ def handler(service):
                 if path=='/api/library/topics':
                     from .library import topic_map
                     values=urllib.parse.parse_qs(parsed.query)
-                    return self.send(200,topic_map(service.archive,values.get('days',[''])[0],values.get('search',[''])[0]))
+                    result=topic_map(service.archive,values.get('days',[''])[0],values.get('search',[''])[0])
+                    result['storage_key']=hashlib.sha256(os.fsencode(service.archive.root)).hexdigest()
+                    return self.send(200,result)
                 if path=='/api/library/meaning':
                     from .library import meaning
                     values=urllib.parse.parse_qs(parsed.query)
@@ -1558,7 +1569,7 @@ def handler(service):
                         return self.send(302,b'',extra={'Location':path+'?lang='+service.archive.settings()['ui_language']+('&embedded=1' if embedded else '')})
                     ancestors="'self'" if embedded else "'none'"
                     return self.send(200,(STATIC/'tutorial.html').read_bytes(),'text/html; charset=utf-8',policy=f"default-src 'self'; script-src 'self'; style-src 'self'; object-src blob:; frame-src blob:; connect-src 'none'; frame-ancestors {ancestors}; base-uri 'none'")
-                assets = {'/':'index.html','/mobile-ui.js':'mobile-ui.js', '/app.js':'app.js','/company-ai.js':'company-ai.js','/local-paths.js':'local-paths.js','/extension-ui.js':'extension-ui.js','/attachment-recovery-ui.js':'attachment-recovery-ui.js','/backup-ui.js':'backup-ui.js','/storage-ui.js':'storage-ui.js','/pdf-ui.js':'pdf-ui.js','/uploads.js':'uploads.js','/drafts.js':'drafts.js','/image-viewer.js':'image-viewer.js','/video-viewer.js':'video-viewer.js','/notes-ui.js':'notes-ui.js','/note-attachments.js':'note-attachments.js','/archive-actions.js':'archive-actions.js','/bundle-ui.js':'bundle-ui.js','/attachment-order-ui.js':'attachment-order-ui.js','/additions-ui.js':'additions-ui.js','/model-api-ui.js':'model-api-ui.js','/semantic-ui.js':'semantic-ui.js','/model-proxy-ui.js':'model-proxy-ui.js','/tasks-ui.js':'tasks-ui.js','/library-preview.js':'library-preview.js','/library-management.js':'library-management.js', '/style.css':'style.css','/tutorial.js':'tutorial.js','/tutorial.css':'tutorial.css','/i18n.js':'i18n.js','/i18n-data.js':'i18n-data.js'}
+                assets = {'/':'index.html','/map-export.js':'map-export.js','/mobile-ui.js':'mobile-ui.js', '/app.js':'app.js','/company-ai.js':'company-ai.js','/local-paths.js':'local-paths.js','/extension-ui.js':'extension-ui.js','/attachment-recovery-ui.js':'attachment-recovery-ui.js','/backup-ui.js':'backup-ui.js','/storage-ui.js':'storage-ui.js','/pdf-ui.js':'pdf-ui.js','/uploads.js':'uploads.js','/drafts.js':'drafts.js','/image-viewer.js':'image-viewer.js','/video-viewer.js':'video-viewer.js','/notes-ui.js':'notes-ui.js','/note-attachments.js':'note-attachments.js','/archive-actions.js':'archive-actions.js','/bundle-ui.js':'bundle-ui.js','/attachment-order-ui.js':'attachment-order-ui.js','/additions-ui.js':'additions-ui.js','/model-api-ui.js':'model-api-ui.js','/semantic-ui.js':'semantic-ui.js','/model-proxy-ui.js':'model-proxy-ui.js','/tasks-ui.js':'tasks-ui.js','/library-preview.js':'library-preview.js','/library-management.js':'library-management.js', '/style.css':'style.css','/tutorial.js':'tutorial.js','/tutorial.css':'tutorial.css','/i18n.js':'i18n.js','/i18n-data.js':'i18n-data.js'}
                 if path not in assets: return self.send(404, {'error':'不存在'})
                 file = STATIC/assets[path]
                 return self.send(200, file.read_bytes(), {'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8'}[file.suffix[1:]])
@@ -1681,6 +1692,8 @@ def handler(service):
                 if path=='/api/storage/overview':return self.send(200,service.storage.overview())
                 if path=='/api/storage/preview':return self.send(200,service.storage.preview())
                 if path=='/api/storage/clean':return self.send(200,service.storage.clean(body))
+                if path=='/api/library/export':
+                    return self.send(200,map_downloads.prepare(body))
                 if path=='/api/library/layout':
                     from .knowledge_map import modify
                     return self.send(200,modify(service.archive,body))

@@ -8,6 +8,9 @@ DOWNLOAD=re.compile(r'/api/items/('+ITEM+r')(?:(/file)|(/additions/('+ITEM+r')/f
 def route(address,url):
     origin=urllib.parse.urlsplit(address);value=urllib.parse.urlsplit(url)
     if (origin.scheme,origin.netloc)!=(value.scheme,value.netloc) or value.query or value.fragment or value.username or value.password:return None
+    export = re.fullmatch(r'/api/library/export/[a-f0-9]{32}\.(png|zip|pdf)', value.path)
+    if export:
+        return {'name':'Knowledge-map.' + export[1]}
     if value.path=='/api/backup':return {'name':'stellar-knowledge-backup.zip'}
     if value.path=='/api/browser-extension/download':return {'name':'Stellar-Capture-Extension.zip'}
     match=DOWNLOAD.fullmatch(value.path)

@@ -377,3 +377,9 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 #domain-results{max-height:45vh;overflow:auto}
 #domain-results label{display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere;color:var(--text)}
 #domain-results input{width:auto;margin:0}
+#map-tree[data-level="areas"] :is(.map-children,.map-samples),
+#map-tree[data-level="topics"] .topic-map-content{display:none}
+#map-tree[data-level="areas"] .map-domain-button{font-size:1.35rem;width:17rem}
+#map-tree[data-level="areas"] .map-domain-button:after{content:'+'}
+#map-tree[data-level="areas"] .topic-map-root{font-size:1.25rem;max-width:12rem}
+#map-tree[data-level="topics"] summary{font-size:1.1rem}

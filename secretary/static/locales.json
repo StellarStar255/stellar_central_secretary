@@ -1669,5 +1669,8 @@
   "将全库未手动归类的主题名称和领域名称发送给当前模型，预览后勾选应用。": "Send area names and topics without manual assignments across the library to the current model. Review and select changes before applying.",
   "生成归类建议": "Suggest groups",
   "确认应用": "Apply changes",
-  "暂无调整建议": "No changes suggested"
+  "暂无调整建议": "No changes suggested",
+  "导出高清图片，多页打包为 ZIP": "Export high-resolution images, multiple pages saved as ZIP",
+  "导出 PDF": "Export PDF",
+  "滚轮缩放，拖动平移": "Scroll to zoom, drag to pan"
 }

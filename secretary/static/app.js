@@ -248,7 +248,7 @@ $('#interface-toggle').onclick=()=>busy($('#interface-toggle'),()=>switchInterfa
 
 function toast(message){const host=[...document.querySelectorAll('dialog[open]')].at(-1)||document.body;host.append($('#toast'));$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').classList.remove('show'),4200)}
 async function api(path,body,retry=true,companyRetry=true){
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),['/api/library/suggest','/api/ask','/api/memory/test','/api/semantic/test','/api/model-api/test','/api/model-connection/test','/api/capture-connection/test','/api/library-location/check','/api/library-location','/api/update/check','/api/directory-picker'].includes(path)?300000:path==='/api/ingest'||path.startsWith('/api/storage/')||path.startsWith('/api/backups/')||path.endsWith('/pdf-read')||path.endsWith('/additions')||path==='/api/update/install'?300000:12000);
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),['/api/library/export','/api/library/suggest','/api/ask','/api/memory/test','/api/semantic/test','/api/model-api/test','/api/model-connection/test','/api/capture-connection/test','/api/library-location/check','/api/library-location','/api/update/check','/api/directory-picker'].includes(path)?300000:path==='/api/ingest'||path.startsWith('/api/storage/')||path.startsWith('/api/backups/')||path.endsWith('/pdf-read')||path.endsWith('/additions')||path==='/api/update/install'?300000:12000);
  let response;
  try{response=await fetch(path,body===undefined?{signal:controller.signal}:{method:'POST',headers:{'Content-Type':'application/json','X-Knowledge-Token':token},body:JSON.stringify(body),signal:controller.signal})}
  catch(e){throw Error(e.name==='AbortError'?t('本地服务响应超时，请检查程序是否仍在运行。'):e instanceof TypeError||/Failed to fetch|NetworkError|Load failed/i.test(e.message)?t('本地服务连接中断，请重新启动程序后再试；若刚才正在保存，请先检查知识库，避免重复归档。'):e.message)}
@@ -574,7 +574,8 @@ async function restoreMap(position){
 }
 function focusDomain(name,position){
  if(focusedDomain)return;
- mapOrigin=position;
+ mapOrigin={...position,query:mapSearch.value};
+ setMapZoom(1);
  focusedDomain=name;
  expandedDomains.add(name);
  mapBack.hidden=false;
@@ -583,6 +584,14 @@ function focusDomain(name,position){
 }
 mapBack.onclick=async()=>{
  if(!await StellarDrafts.flush())return;
+ if(focusedDomain&&mapOrigin.query){
+  clearTimeout(mapSearchTimer);
+  mapSearch.value=mapOrigin.query;
+  focusedDomain='';
+  await restoreMap(mapOrigin);
+  mapOrigin=null;
+  return;
+ }
  if(mapSearch.value){
   mapSearch.value='';
   mapSearch.dispatchEvent(new Event('input'));
@@ -601,34 +610,90 @@ mapSearch.oninput=()=>{
  if(!mapSearch.value){
   const origin=searchOrigin;
   searchOrigin=null;
+  if(focusedDomain&&mapOrigin.query){
+   mapOrigin={...origin,query:''};
+   expandedDomains.add(focusedDomain);
+   void renderTopicMap();
+   return;
+  }
   void restoreMap(origin);
   return;
  }
  mapSearchTimer=setTimeout(async()=>{
+  setMapZoom(1);
   await renderTopicMap();
   mapViewport.scrollTo(0,0);
   topicMapBranches.querySelector('details')?.scrollIntoView({block:'nearest',inline:'nearest'});
  },180);
 };
-$('#map-fit').onclick=()=>{
- setMapZoom(1);
- // Text reflows and borders round to physical pixels at small zoom levels.
- for(let pass=0;pass<5;pass++){
-  const rect=mapTree.getBoundingClientRect();
-  const scale=Math.min((mapViewport.clientWidth-4)/rect.width,(mapViewport.clientHeight-4)/rect.height);
-  if(scale>=1)break;
-  setMapZoom(Math.floor(mapZoom*scale*1000)/1000);
+function fitMap(){
+ // Prefer a readable overview when full topic lists would shrink to a few pixels.
+ for(const level of [1,.9,.8,.75,.7,.65,.6]){
+  setMapZoom(level);
+  if(mapViewport.scrollWidth<=mapViewport.clientWidth+1&&mapViewport.scrollHeight<=mapViewport.clientHeight+1)break;
  }
  mapViewport.scrollTo(0,0);
-};
+}
+$('#map-fit').onclick=fitMap;
 
 function setMapZoom(value){
- mapZoom=Math.max(.01,Math.min(2,value));
+ mapZoom=Math.max(.6,Math.min(2,Math.round(value*100)/100));
+ mapTree.dataset.level=mapZoom<.75?'areas':mapZoom<.95?'topics':'details';
  mapTree.style.zoom=String(mapZoom);
  $('#map-reset').textContent=Math.round(mapZoom*100)+'%';
- $('#map-minus').disabled=mapZoom<=.1;
+ $('#map-minus').disabled=mapZoom<=.6;
  $('#map-plus').disabled=mapZoom>=2;
+ scheduleMapSave();
 }
+function zoomAt(value,x,y){
+ const before=mapTree.getBoundingClientRect();
+ const node=document.elementFromPoint(x,y)?.closest('.map-domain-button,summary,.topic-map-item,.topic-map-root');
+ const anchor=node?.getBoundingClientRect()||before;
+ const rx=(x-anchor.left)/anchor.width,ry=(y-anchor.top)/anchor.height;
+ setMapZoom(value);
+ const after=node?.getBoundingClientRect();
+ const rect=after?.width?after:mapTree.getBoundingClientRect();
+ const offsetX=after?.width?rx:(x-before.left)/before.width;
+ const offsetY=after?.width?ry:(y-before.top)/before.height;
+ mapViewport.scrollBy(rect.left+offsetX*rect.width-x,rect.top+offsetY*rect.height-y);
+}
+mapViewport.addEventListener('wheel',event=>{
+ if(!event.deltaY||event.shiftKey||event.target.closest('select,input'))return;
+ event.preventDefault();
+ const step=event.deltaMode===0?Math.min(.2,Math.abs(event.deltaY)*.002):.1;
+ zoomAt(mapZoom-Math.sign(event.deltaY)*Math.max(.01,step),event.clientX,event.clientY);
+},{passive:false});
+
+let mapStorageKey='',mapSaveTimer,restorePosition=null;
+function loadMapPosition(id){
+ if(!id||mapStorageKey==='stellar.map.'+id)return;
+ mapStorageKey='stellar.map.'+id;
+ try{
+  const state=JSON.parse(localStorage.getItem(mapStorageKey));
+  if(!state||![state.zoom,state.left,state.top].every(Number.isFinite))return;
+  if(![state.domains,state.topics].every(values=>Array.isArray(values)&&values.every(value=>typeof value==='string')))return;
+  expandedDomains.clear();
+  expandedTopics.clear();
+  state.domains.forEach(value=>expandedDomains.add(value));
+  state.topics.forEach(value=>expandedTopics.add(value));
+  restorePosition=state;
+  setMapZoom(state.zoom);
+ }catch{}
+}
+function saveMapPosition(){
+ clearTimeout(mapSaveTimer);
+ if(!mapStorageKey||restorePosition||!topicMapSignature||topicMapPanel.hidden)return;
+ // A transient search or focus should not replace the saved overview.
+ const state=mapOrigin?.query?searchOrigin:mapOrigin||searchOrigin;
+ try{localStorage.setItem(mapStorageKey,JSON.stringify(state||mapPosition()))}catch{}
+}
+function scheduleMapSave(){
+ clearTimeout(mapSaveTimer);
+ mapSaveTimer=setTimeout(saveMapPosition,160);
+}
+mapViewport.addEventListener('scroll',scheduleMapSave);
+globalThis.addEventListener?.('pagehide',saveMapPosition);
+$('#library-dialog').addEventListener('close',saveMapPosition);
 $('#map-minus').onclick=()=>setMapZoom(mapZoom-.1);
 $('#map-plus').onclick=()=>setMapZoom(mapZoom+.1);
 $('#map-reset').onclick=()=>{
@@ -785,6 +850,21 @@ function dropDomain(toggle,name){
  };
 }
 
+for(const format of ['png','pdf']){
+ const control=$('#map-'+format);
+ control.onclick=()=>busy(control,async()=>{
+  if(!mapData?.total||!topicMapSignature)return;
+  const pages=await StellarMapExport.render(mapData,domainLabel,displayCategory,expandedTopics);
+  const result=await api('/api/library/export',{format,pages});
+  const link=document.createElement('a');
+  link.href=result.url;
+  link.download='Knowledge-map.'+result.url.split('.').pop();
+  document.body.append(link);
+  link.click();
+  link.remove();
+ });
+}
+
 function drawDomains(data){
  const groups=new Map();
  for(const topic of data.topics){
@@ -842,6 +922,7 @@ function drawDomains(data){
    sample.title=sample.textContent;
    draggableTopic(sample,topic);
    sample.onclick=()=>{
+    setMapZoom(1);
     expandedTopics.add(topic.category);
     toggle.click();
     const target=[...children.children].find(node=>node.dataset.category===topic.category);
@@ -878,6 +959,14 @@ function drawDomains(data){
    }else expand(event.isTrusted);
   };
   function expand(scroll){
+   if(mapZoom<.75){
+    setMapZoom(1);
+    if(!children.hidden){
+     children.firstElementChild?.scrollIntoView({block:'nearest',inline:'nearest'});
+     return;
+    }
+   }
+   scheduleMapSave();
    if(children.hidden)expandedDomains.add(group.name);
    else expandedDomains.delete(group.name);
    display(children.hidden);
@@ -895,6 +984,7 @@ function drawDomains(data){
  mapExpand.hidden=!ordered.length;
  mapExpand.setAttribute('aria-pressed',String(ordered.every(group=>expandedDomains.has(group.name))));
  mapExpand.onclick=()=>{
+  setMapZoom(Math.max(1,mapZoom));
   const expand=mapExpand.getAttribute('aria-pressed')!=='true';
   for(const button of topicMapBranches.querySelectorAll('.map-domain-button')){
    if(button.getAttribute('aria-expanded')!==String(expand))button.click();
@@ -909,6 +999,7 @@ async function renderTopicMap(){
   const search=mapSearch.value.trim();
   const data=await api('/api/library/topics?'+new URLSearchParams({days:mapPeriod.value,search}));
   if(revision!==topicMapRevision||!$('#library-dialog').open||topicMapPanel.hidden)return;
+  loadMapPosition(data.storage_key);
   mapData=data;
   const allItems=data.topics.flatMap(topic=>topic.items);
   if(focusedDomain)data.topics=data.topics.filter(topic=>(topic.override||topic.automatic)===focusedDomain);
@@ -922,6 +1013,7 @@ async function renderTopicMap(){
    data.topics=data.topics.filter(topic=>!recent.has(topic.override||topic.automatic));
   }
   data.total=data.topics.reduce((sum,topic)=>sum+topic.count,0);
+  for(const control of [$('#map-png'),$('#map-pdf')])control.disabled=!data.total;
   $('#topic-map-total').textContent=StellarI18n.count(data.total,'份资料','item','items');
   status.textContent=data.total?'':t('没有符合当前筛选条件的资料。');
   const signature=JSON.stringify([StellarI18n.language,focusedDomain,search,mapPeriod.value,data]);
@@ -943,6 +1035,10 @@ async function renderTopicMap(){
    }
   }
   StellarLibraryPreview.sync(allItems);
+  if(restorePosition){
+   mapViewport.scrollTo(restorePosition.left,restorePosition.top);
+   restorePosition=null;
+  }
  }catch(error){
   if(revision===topicMapRevision)status.textContent=error.message;
  }
@@ -969,7 +1065,7 @@ mapPeriod.onchange=async()=>{
 };
 
 function showLibraryView(map){
- if(!map)expandMapWindow(false);
+ if(!map){saveMapPosition();expandMapWindow(false)}
  $('#library-dialog').dataset.view=map?'map':'list';
  $('#library-view-list').setAttribute('aria-pressed',String(!map));
  $('#library-view-map').setAttribute('aria-pressed',String(map));
@@ -1009,12 +1105,19 @@ function makeTopicBranch(topic,open,domains){
   if(!branch.isConnected)return;
   if(branch.open)expandedTopics.add(topic.category);
   else expandedTopics.delete(topic.category);
+  scheduleMapSave();
  };
  const summary=document.createElement('summary');
  const name=document.createElement('strong');
  name.textContent=displayCategory(topic.category);
  const count=document.createElement('span');
  count.textContent=StellarI18n.count(topic.count,'份资料','item','items');
+ summary.addEventListener('click',event=>{
+  if(mapZoom>=.95)return;
+  if(branch.open)event.preventDefault();
+  setMapZoom(1);
+  requestAnimationFrame(()=>summary.scrollIntoView({block:'nearest',inline:'nearest'}));
+ });
  summary.append(name,count);
  draggableTopic(summary,topic);
  branch.append(summary);

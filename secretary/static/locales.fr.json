@@ -1669,5 +1669,8 @@
   "将全库未手动归类的主题名称和领域名称发送给当前模型，预览后勾选应用。": "Envoyer au modèle actuel les noms des domaines et des thèmes sans classement manuel de la bibliothèque. Vérifiez et cochez les changements à appliquer.",
   "生成归类建议": "Proposer un classement",
   "确认应用": "Appliquer",
-  "暂无调整建议": "Aucun changement suggéré"
+  "暂无调整建议": "Aucun changement suggéré",
+  "导出高清图片，多页打包为 ZIP": "Exporter les images haute résolution, pages multiples en ZIP",
+  "导出 PDF": "Exporter en PDF",
+  "滚轮缩放，拖动平移": "Utiliser la molette pour zoomer et faire glisser pour déplacer"
 }

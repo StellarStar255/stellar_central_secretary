@@ -46,6 +46,29 @@ with tempfile.TemporaryDirectory() as folder:
     page.goto(base);expect(page.locator('#count')).to_have_text('106');page.locator('#library-open').click()
     page.locator('#library-view-map').click()
     expect(page.locator('#topic-map-total')).to_have_text('106 份资料')
+    page.locator('#map-search').fill('Workshop cameras')
+    expect(page.locator('#topic-map-total')).to_have_text('2 份资料')
+    for fmt in ('png','pdf'):
+     with page.expect_download() as download:
+      page.locator('#map-'+fmt).click()
+     path=download.value.path()
+     assert download.value.suggested_filename=='Knowledge-map.'+fmt
+     if fmt=='png':
+      from PIL import Image
+      with Image.open(path) as image:assert image.size==(2400,1680)
+     else:
+      from pypdf import PdfReader
+      assert len(PdfReader(path).pages)==1
+    page.locator('#map-back').click()
+    expect(page.locator('#topic-map-total')).to_have_text('106 份资料')
+    page.locator('#map-viewport').hover()
+    page.mouse.wheel(0,-50)
+    expect(page.locator('#map-reset')).to_have_text('110%')
+    page.reload()
+    page.locator('#library-open').click()
+    page.locator('#library-view-map').click()
+    expect(page.locator('#map-reset')).to_have_text('110%')
+    page.locator('#map-reset').click()
     page.locator('#map-plus').click()
     expect(page.locator('#map-reset')).to_have_text('110%')
     page.locator('#map-reset').click()
