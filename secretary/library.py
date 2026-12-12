@@ -194,7 +194,7 @@ def rank_values(title,tags,filename,summary,batches,q):
     from . import additions
     return rank({'title':title,'tags':json.loads(tags),'filename':filename,'summary':additions.combined_summary(summary,additions.records(batches))},list(dict.fromkeys(q.casefold().split())))
 
-def topic_map(archive, days='', search=''):
+def topic_map(archive, days='', search='', *, complete=False):
     import json
     from collections import Counter
     from . import knowledge_map
@@ -230,7 +230,9 @@ def topic_map(archive, days='', search=''):
                     continue
             topic['count'] += 1
             topic['tags'].update(tags)
-            if len(topic['items']) < 5:
+            if complete:
+                topic['items'].append({'title': row['title']})
+            elif len(topic['items']) < 5:
                 topic['items'].append({key: row[key] for key in ('id', 'title', 'updated')})
 
     ordered = sorted((topic for topic in topics.values() if topic['count']),

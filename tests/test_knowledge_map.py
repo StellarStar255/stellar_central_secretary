@@ -38,6 +38,17 @@ class KnowledgeMapTests(unittest.TestCase):
         knowledge_map.assign(self.archive, dict(update, expected=update['domain'], domain=''))
         self.assertEqual(library.topic_map(self.archive)['topics'][0]['override'], '')
 
+    def test_complete_map_includes_every_title_beyond_preview(self):
+        titles = [f'Pottery class {number}' for number in range(8)]
+        for title in titles:
+            self.add(title, 'Workshop', [])
+        discarded = self.add('Old draft', 'Workshop', [])
+        self.archive.trash_item(discarded, self.archive.get(discarded)['updated'])
+        self.assertEqual(len(library.topic_map(self.archive)['topics'][0]['items']), 5)
+        complete = library.topic_map(self.archive, complete=True)
+        self.assertEqual(complete['total'], len(titles))
+        self.assertCountEqual(complete['topics'][0]['items'], [{'title': title} for title in titles])
+
     def test_related_excludes_common_tags_current_topic_and_trash(self):
         source = self.add('Waterwheel', 'Mechanics', ['general', 'gears'])
         expected = self.add('Clock', 'Crafts', ['gears'])

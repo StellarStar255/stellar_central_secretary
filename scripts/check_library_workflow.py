@@ -49,6 +49,8 @@ with tempfile.TemporaryDirectory() as folder:
     page.locator('#map-search').fill('Workshop cameras')
     expect(page.locator('#topic-map-total')).to_have_text('2 份资料')
     for fmt in ('png','pdf'):
+     page.locator('#map-export').click()
+     expect(page.locator('#map-scope')).to_have_value('current')
      with page.expect_download() as download:
       page.locator('#map-'+fmt).click()
      path=download.value.path()
@@ -59,6 +61,23 @@ with tempfile.TemporaryDirectory() as folder:
      else:
       from pypdf import PdfReader
       assert len(PdfReader(path).pages)==1
+    page.evaluate("""()=>{
+      const draw=CanvasRenderingContext2D.prototype.fillText;
+      window.exportLabels=[];
+      CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+       window.exportLabels.push(text);
+       return draw.call(this,text,...args);
+      };
+    }""")
+    page.locator('#map-export').click()
+    page.locator('#map-scope').select_option('complete')
+    with page.expect_download() as download:
+     page.locator('#map-pdf').click()
+    assert len(PdfReader(download.value.path()).pages)>1
+    labels=page.evaluate('window.exportLabels')
+    assert all(f'Other record {i}' in labels for i in range(105))
+    assert 'Robot camera source' in labels and 'Discarded topic example' not in labels
+    expect(page.locator('#topic-map-total')).to_have_text('2 份资料')
     page.locator('#map-back').click()
     expect(page.locator('#topic-map-total')).to_have_text('106 份资料')
     viewport=page.locator('#map-viewport')

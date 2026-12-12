@@ -1501,6 +1501,9 @@ def handler(service):
                 if path=='/api/tasks':return self.send(200,service.task_status())
                 if path=='/api/semantic':return self.send(200,service.semantic.status())
                 if path=='/api/update': return self.send(200, service.update_status())
+                if path=='/api/library/topics/complete':
+                    from .library import topic_map
+                    return self.send(200,topic_map(service.archive,complete=True))
                 if path=='/api/library/topics':
                     from .library import topic_map
                     values=urllib.parse.parse_qs(parsed.query)

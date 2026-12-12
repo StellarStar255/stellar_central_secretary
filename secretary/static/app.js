@@ -870,12 +870,46 @@ function dropDomain(toggle,name){
  };
 }
 
+function exportMapData(data,complete){
+ const groups=new Map();
+ for(const topic of data.topics){
+  const name=topic.override||topic.automatic;
+  if(!groups.has(name)){
+   groups.set(name,{name:domainLabel(name),count:0,topics:[],colorIndex:data.domains.indexOf(name)});
+  }
+  const group=groups.get(name);
+  group.count+=topic.count;
+  const open=expandedDomains.has(name);
+  if(!complete&&(mapZoom<.75||(!open&&group.topics.length>=3)))continue;
+  const showTitles=complete||(open&&mapZoom>=.95&&expandedTopics.has(topic.category));
+  group.topics.push({
+   name:displayCategory(topic.category),
+   count:topic.count,
+   items:showTitles?topic.items:[]
+  });
+ }
+ return {total:data.total,groups:[...groups.values()].sort((a,b)=>b.count-a.count)};
+}
+
+const exportDialog=$('#map-export-dialog');
+$('#map-export').onclick=()=>{
+ $('#map-scope').value='current';
+ $('#map-scope').onchange();
+ exportDialog.showModal();
+};
+$('#map-scope').onchange=()=>{
+ const empty=$('#map-scope').value==='current'&&!mapData?.total;
+ for(const format of ['png','pdf'])$('#map-'+format).disabled=empty;
+};
 for(const format of ['png','pdf']){
  const control=$('#map-'+format);
  control.onclick=()=>busy(control,async()=>{
-  if(!mapData?.total||!topicMapSignature)return;
-  const pages=await StellarMapExport.render(mapData,domainLabel,displayCategory,expandedTopics);
+  const complete=$('#map-scope').value==='complete';
+  const source=complete?await api('/api/library/topics/complete'):mapData;
+  if(!source?.total)throw Error(t('知识库暂无资料。'));
+  const pages=await StellarMapExport.render(exportMapData(source,complete));
   const result=await api('/api/library/export',{format,pages});
+  exportDialog.close();
   const link=document.createElement('a');
   link.href=result.url;
   link.download='Knowledge-map.'+result.url.split('.').pop();
@@ -911,6 +945,7 @@ function drawDomains(data){
  const fragment=document.createDocumentFragment();
  const sides=[document.createElement('div'),document.createElement('div')];
  const heights=[0,0];
+ const branches=new Map();
  const split=!focusedDomain&&ordered.length>1;
  mapTree.classList.toggle('split',split);
  for(const side of sides){
@@ -986,11 +1021,12 @@ function drawDomains(data){
   };
   function expand(scroll){
    if(mapZoom<.75){
+    expandedDomains.clear();
+    expandedDomains.add(group.name);
+    for(const [name,show] of branches)show(name===group.name);
     setMapZoom(1);
-    if(!children.hidden){
-     children.firstElementChild?.scrollIntoView({block:'nearest',inline:'nearest'});
-     return;
-    }
+    (children.firstElementChild||toggle).scrollIntoView({block:'nearest',inline:'nearest'});
+    return;
    }
    scheduleMapSave();
    if(children.hidden)expandedDomains.add(group.name);
@@ -999,6 +1035,7 @@ function drawDomains(data){
    if(!children.hidden&&scroll)children.firstElementChild?.scrollIntoView({block:'nearest',inline:'nearest'});
    syncMapExpand();
   };
+  branches.set(group.name,display);
   if(mapSearch.value.trim())expandedDomains.add(group.name);
   display(expandedDomains.has(group.name));
   row.append(toggle,samples,children);
@@ -1012,9 +1049,12 @@ function drawDomains(data){
  mapExpand.onclick=()=>{
   const expand=mapExpand.getAttribute('aria-pressed')!=='true';
   setMapZoom(Math.max(1,mapZoom));
-  for(const button of topicMapBranches.querySelectorAll('.map-domain-button')){
-   if(button.getAttribute('aria-expanded')!==String(expand))button.click();
+  for(const [name,show] of branches){
+   if(expand)expandedDomains.add(name);
+   else expandedDomains.delete(name);
+   show(expand);
   }
+  syncMapExpand();
  };
 }
 
@@ -1039,7 +1079,6 @@ async function renderTopicMap(){
    data.topics=data.topics.filter(topic=>!recent.has(topic.override||topic.automatic));
   }
   data.total=data.topics.reduce((sum,topic)=>sum+topic.count,0);
-  for(const control of [$('#map-png'),$('#map-pdf')])control.disabled=!data.total;
   $('#topic-map-total').textContent=StellarI18n.count(data.total,'份资料','item','items');
   status.textContent=data.total?'':t('没有符合当前筛选条件的资料。');
   const signature=JSON.stringify([StellarI18n.language,focusedDomain,search,mapPeriod.value,data]);

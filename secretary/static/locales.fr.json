@@ -1672,5 +1672,10 @@
   "暂无调整建议": "Aucun changement suggéré",
   "导出高清图片，多页打包为 ZIP": "Exporter les images haute résolution, pages multiples en ZIP",
   "导出 PDF": "Exporter en PDF",
-  "双指滑动平移，捏合或 Ctrl + 滚轮缩放": "Défilez pour déplacer, pincez ou utilisez Ctrl + molette pour zoomer"
+  "双指滑动平移，捏合或 Ctrl + 滚轮缩放": "Défilez pour déplacer, pincez ou utilisez Ctrl + molette pour zoomer",
+  "导出": "Exporter",
+  "导出知识地图": "Exporter la carte des connaissances",
+  "导出范围": "Étendue de l’export",
+  "当前视图": "Vue actuelle",
+  "完整知识地图（全部资料标题）": "Carte complète (tous les titres)"
 }

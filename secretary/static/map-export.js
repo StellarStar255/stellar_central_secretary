@@ -18,37 +18,44 @@ globalThis.StellarMapExport=(()=>{
   return lines;
  }
 
- function layout(context,data,label,category,expanded){
-  const groups=new Map();
-  for(const topic of data.topics){
-   const name=topic.override||topic.automatic;
-   if(!groups.has(name))groups.set(name,[]);
-   groups.get(name).push(topic);
-  }
+ function layout(context,groups){
   const columns=[[]];
   let used=0;
   const available=height-160;
-  for(const [name,topics] of groups){
-   const color=palette[data.domains.indexOf(name)%palette.length];
-   const count=topics.reduce((total,topic)=>total+topic.count,0);
+  for(const {name,count,topics,colorIndex} of groups){
+   const color=palette[colorIndex%palette.length];
    context.font=font(18,600);
-   const title=wrap(context,label(name),columnWidth-84);
+   const title=wrap(context,name,columnWidth-84);
    const header={title,color,count,height:24+title.length*23};
+   if(!topics.length){
+    if(used+header.height>available){
+     columns.push([]);
+     used=0;
+    }
+    columns.at(-1).push(header);
+    used+=header.height;
+    continue;
+   }
    let needHeader=true;
    for(const topic of topics){
-    const entries=[{name:category(topic.category),count:topic.count}];
-    if(expanded.has(topic.category)){
-     for(const item of topic.items)entries.push({name:item.title,detail:true});
-    }
+    const entries=[{name:topic.name,count:topic.count}];
+    for(const item of topic.items)entries.push({name:item.title,detail:true});
+    let topicRow;
     for(const entry of entries){
      const size=entry.detail?13:15;
      context.font=font(size);
      const lines=wrap(context,entry.name,columnWidth-105);
      const row={...entry,lines,color,height:lines.length*20+10};
+     if(!entry.detail)topicRow=row;
      if(used+row.height+(needHeader?header.height:0)>available){
       columns.push([]);
       used=0;
       needHeader=true;
+      if(entry.detail){
+       columns.at(-1).push(header,topicRow);
+       used=header.height+topicRow.height;
+       needHeader=false;
+      }
      }
      if(needHeader){
       columns.at(-1).push(header);
@@ -112,13 +119,13 @@ globalThis.StellarMapExport=(()=>{
    }
   }
  }
- async function render(data,label,category,expanded){
+ async function render(data){
   const canvas=document.createElement('canvas');
   canvas.width=2*width;
   canvas.height=2*height;
   const context=canvas.getContext('2d');
   context.scale(2,2);
-  const columns=layout(context,data,label,category,expanded);
+  const columns=layout(context,data.groups);
   const pages=[];
   for(let i=0;i<columns.length;i+=2){
    paint(context,columns.slice(i,i+2),i/2,Math.ceil(columns.length/2),data);
