@@ -1494,7 +1494,8 @@ def handler(service):
                 if path=='/api/update': return self.send(200, service.update_status())
                 if path=='/api/library/topics':
                     from .library import topic_map
-                    return self.send(200,topic_map(service.archive))
+                    days=urllib.parse.parse_qs(parsed.query).get('days',[''])[0]
+                    return self.send(200,topic_map(service.archive,days))
                 if path=='/api/library/meaning':
                     from .library import meaning
                     values=urllib.parse.parse_qs(parsed.query)
@@ -1520,6 +1521,10 @@ def handler(service):
                         snapshot=service.backups.create()
                         source=service.backups.folder/(snapshot['id']+'.zip')
                     return self.stream_file(source,'stellar-knowledge-backup.zip','application/zip')
+                related_match=re.fullmatch(r'/api/items/([a-f0-9]{32})/related',path)
+                if related_match:
+                    from .knowledge_map import related
+                    return self.send(200,{'items':related(service.archive,related_match[1])})
                 preview_match=re.fullmatch(r'/api/items/([a-f0-9]{32})/quick-preview',path)
                 if preview_match:
                     from .rich_text import searchable_text
@@ -1676,6 +1681,9 @@ def handler(service):
                 if path=='/api/storage/overview':return self.send(200,service.storage.overview())
                 if path=='/api/storage/preview':return self.send(200,service.storage.preview())
                 if path=='/api/storage/clean':return self.send(200,service.storage.clean(body))
+                if path=='/api/library/domain':
+                    from .knowledge_map import assign
+                    return self.send(200,assign(service.archive,body))
                 if path=='/api/dashboard':
                     from .library import dashboard
                     with service.lock:active=set(service.busy)|set(service.captures)

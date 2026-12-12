@@ -42,14 +42,38 @@
  }
  function focusLibrary(){($('#library-topic-map')?.hidden===false?$('#library-view-map'):$('#search')).focus()}
  function clear(){endEdit();revision++;loadingId='';selected='';cached=null;$('#preview-attachments').innerHTML='';$('#preview-timestamps').innerHTML='';markSelection();$('#preview-empty').hidden=false;$('#preview-material').hidden=true;$('#preview-status').textContent='';$('#preview-full').disabled=true;$('#preview-trash').disabled=true;$('#preview-original').hidden=true;$('#preview-file').hidden=true}
+ async function loadRelated(id,request){
+  const panel=$('#preview-related');
+  try{
+   const data=await api('/api/items/'+id+'/related');
+   if(request!==revision)return;
+   const list=$('#related-items');
+   list.replaceChildren();
+   for(const item of data.items){
+    const link=document.createElement('button');
+    link.type='button';
+    link.textContent=item.title;
+    const meta=document.createElement('small');
+    meta.textContent=(item.category==='未分类'?t('未分类'):item.category)+' · '+t('共同关键词')+' '+item.reason;
+    link.append(meta);
+    link.onclick=()=>openDetails(item.id).catch(error=>toast(error.message));
+    list.append(link);
+   }
+   panel.hidden=!data.items.length;
+  }catch(error){
+   if(request===revision)panel.hidden=true;
+  }
+ }
  async function select(id,record=true){
   if(id!==selected&&!StellarDrafts.isFlushing()&&!await StellarDrafts.flush())return;
   if(id===selected&&cached){markSelection();return}
   endEdit();
   const same=id===selected,scroll=$('#preview-content').scrollTop,request=++revision;selected=id;loadingId=id;cached=null;markSelection();$('#preview-empty').hidden=true;$('#preview-material').hidden=true;$('#preview-full').disabled=true;$('#preview-trash').disabled=true;$('#preview-status').textContent=t('正在读取预览…');
+  $('#preview-related').hidden=true;
   if(record)void api('/api/items/'+id+'/view',{}).catch(()=>{});
   try{
    const item=await api('/api/items/'+id+'/quick-preview');if(request!==revision)return;cached=item;loadingId='';$('#preview-status').textContent=item.error?StellarI18n.message(item.error):'';$('#preview-material').hidden=false;$('#preview-title').textContent=item.title;$('#preview-timestamps').innerHTML=timestamps(item);$('#preview-attachments').innerHTML=StellarBundles.renderAll(item,true);if($('#preview-pdf-coverage'))$('#preview-pdf-coverage').innerHTML=StellarPDF.coverage(item);const presentation=describe(item);$('#preview-scope').hidden=!presentation.scope&&!presentation.partial;$('#preview-scope').textContent=presentation.scope||t('这份资料仅包含已归档的部分内容。');$('#preview-scope').className=presentation.partial?'warning':'muted';$('#preview-summary-heading').textContent=item.summary_truncated?t('摘要预览（前 12000 字）'):t('摘要');$('#preview-summary').textContent=(item.summary?presentation.summary:'')||t('尚无摘要，原文和原件可独立查阅。');$('#preview-text').innerHTML=archiveReadingText(item.text||t('暂时没有可读取的正文。'));$('#preview-text-heading').textContent=item.truncated?t('原文预览（前 6000 字）'):t('原文预览');$('#preview-source').textContent=presentation.source;$('#preview-source').title=link(item)||item.filename||'';
+   void loadRelated(id,request);
    const url=link(item);$('#preview-original').hidden=!url;if(url)$('#preview-original').href=url;$('#preview-file').hidden=!item.filename;if(item.filename)$('#preview-file').href='/api/items/'+id+'/file';$('#preview-full').disabled=false;$('#preview-trash').disabled=false;$('#preview-content').scrollTop=same?scroll:0;
   }catch(error){if(request===revision){loadingId='';$('#preview-status').textContent=error.message}}
  }

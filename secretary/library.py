@@ -99,7 +99,7 @@ def matching_sources(db,item_id,words):
     return result
 
 def filter_conditions(category,kind,state,days,favorite,active_ids,tag=''):
-    if str(favorite) not in ('','0','1') or state not in STATES or str(days) not in ('','0','7','30','90'):
+    if str(favorite) not in ('','0','1') or state not in STATES or str(days) not in ('','0','7','30','90','365'):
         raise ValueError('无效的知识库筛选选项')
     where=["trashed_at=''"];params=[]
     for name,value in (('category',category),(DISPLAY_KIND,kind)):
@@ -194,27 +194,45 @@ def rank_values(title,tags,filename,summary,batches,q):
     from . import additions
     return rank({'title':title,'tags':json.loads(tags),'filename':filename,'summary':additions.combined_summary(summary,additions.records(batches))},list(dict.fromkeys(q.casefold().split())))
 
-def topic_map(archive):
+def topic_map(archive, days=''):
     import json
     from collections import Counter
+    from . import knowledge_map
 
+    if days not in ('', '7', '30', '365'):
+        raise ValueError('无效的知识库筛选选项')
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=int(days))).isoformat() if days else ''
     topics = {}
     with archive.db() as db:
-        rows = db.execute("""SELECT id,title,category,tags,updated FROM items
+        saved = knowledge_map.overrides(db)
+        rows = db.execute("""SELECT id,title,category,tags,updated,created,last_viewed FROM items
                              WHERE trashed_at='' ORDER BY updated DESC,created DESC,id""")
         for row in rows:
             category = row['category'] or '未分类'
-            topic = topics.setdefault(category, {'category': category, 'count': 0, 'tags': Counter(), 'items': []})
+            if category not in topics:
+                topics[category] = dict(category=category, count=0, tags=Counter(), items=[],
+                                        all_tags=Counter(), last_viewed='', created='')
+            topic = topics[category]
+            tags = set(filter(None, json.loads(row['tags'])))
+            topic['all_tags'].update(tags)
+            topic['last_viewed'] = max(topic['last_viewed'], row['last_viewed'] or '')
+            topic['created'] = max(topic['created'], row['created'] or '')
+            if cutoff and (row['created'] or '') < cutoff:
+                continue
             topic['count'] += 1
-            topic['tags'].update(set(filter(None, json.loads(row['tags']))))
+            topic['tags'].update(tags)
             if len(topic['items']) < 5:
                 topic['items'].append({key: row[key] for key in ('id', 'title', 'updated')})
 
-    ordered = sorted(topics.values(), key=lambda topic: (-topic['count'], topic['category'].casefold(), topic['category']))
+    ordered = sorted((topic for topic in topics.values() if topic['count']),
+                     key=lambda topic: (-topic['count'], topic['category'].casefold(), topic['category']))
     for topic in ordered:
+        topic['automatic'] = knowledge_map.classify(topic['category'], topic.pop('all_tags'))
+        topic['override'] = saved.get(topic['category'], '')
         tags = sorted(topic['tags'].items(), key=lambda entry: (-entry[1], entry[0].casefold(), entry[0]))
         topic['tags'] = [{'name': name, 'count': count} for name, count in tags[:8]]
-    return {'total': sum(topic['count'] for topic in ordered), 'topics': ordered}
+    return {'total': sum(topic['count'] for topic in ordered), 'topics': ordered,
+            'domains': knowledge_map.DOMAINS}
 
 
 def dashboard(archive,ids,active_ids=()):
