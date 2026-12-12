@@ -1494,8 +1494,8 @@ def handler(service):
                 if path=='/api/update': return self.send(200, service.update_status())
                 if path=='/api/library/topics':
                     from .library import topic_map
-                    days=urllib.parse.parse_qs(parsed.query).get('days',[''])[0]
-                    return self.send(200,topic_map(service.archive,days))
+                    values=urllib.parse.parse_qs(parsed.query)
+                    return self.send(200,topic_map(service.archive,values.get('days',[''])[0],values.get('search',[''])[0]))
                 if path=='/api/library/meaning':
                     from .library import meaning
                     values=urllib.parse.parse_qs(parsed.query)
@@ -1681,6 +1681,12 @@ def handler(service):
                 if path=='/api/storage/overview':return self.send(200,service.storage.overview())
                 if path=='/api/storage/preview':return self.send(200,service.storage.preview())
                 if path=='/api/storage/clean':return self.send(200,service.storage.clean(body))
+                if path=='/api/library/layout':
+                    from .knowledge_map import modify
+                    return self.send(200,modify(service.archive,body))
+                if path=='/api/library/suggest':
+                    from .knowledge_map import suggest
+                    return self.send(200,suggest(service,body.get('revision')))
                 if path=='/api/library/domain':
                     from .knowledge_map import assign
                     return self.send(200,assign(service.archive,body))

@@ -248,7 +248,7 @@ $('#interface-toggle').onclick=()=>busy($('#interface-toggle'),()=>switchInterfa
 
 function toast(message){const host=[...document.querySelectorAll('dialog[open]')].at(-1)||document.body;host.append($('#toast'));$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').classList.remove('show'),4200)}
 async function api(path,body,retry=true,companyRetry=true){
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),['/api/ask','/api/memory/test','/api/semantic/test','/api/model-api/test','/api/model-connection/test','/api/capture-connection/test','/api/library-location/check','/api/library-location','/api/update/check','/api/directory-picker'].includes(path)?300000:path==='/api/ingest'||path.startsWith('/api/storage/')||path.startsWith('/api/backups/')||path.endsWith('/pdf-read')||path.endsWith('/additions')||path==='/api/update/install'?300000:12000);
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),['/api/library/suggest','/api/ask','/api/memory/test','/api/semantic/test','/api/model-api/test','/api/model-connection/test','/api/capture-connection/test','/api/library-location/check','/api/library-location','/api/update/check','/api/directory-picker'].includes(path)?300000:path==='/api/ingest'||path.startsWith('/api/storage/')||path.startsWith('/api/backups/')||path.endsWith('/pdf-read')||path.endsWith('/additions')||path==='/api/update/install'?300000:12000);
  let response;
  try{response=await fetch(path,body===undefined?{signal:controller.signal}:{method:'POST',headers:{'Content-Type':'application/json','X-Knowledge-Token':token},body:JSON.stringify(body),signal:controller.signal})}
  catch(e){throw Error(e.name==='AbortError'?t('本地服务响应超时，请检查程序是否仍在运行。'):e instanceof TypeError||/Failed to fetch|NetworkError|Load failed/i.test(e.message)?t('本地服务连接中断，请重新启动程序后再试；若刚才正在保存，请先检查知识库，避免重复归档。'):e.message)}
@@ -554,11 +554,79 @@ let topicMapRevision=0,topicMapSignature='',mapZoom=1;
 const expandedDomains=new Set();
 const expandedTopics=new Set();
 
+const mapSearch=$('#map-search');
+const mapBack=$('#map-back');
+let focusedDomain='',mapOrigin=null,searchOrigin=null,mapSearchTimer;
+function mapPosition(){
+ return {left:mapViewport.scrollLeft,top:mapViewport.scrollTop,zoom:mapZoom,
+         domains:[...expandedDomains],topics:[...expandedTopics]};
+}
+async function restoreMap(position){
+ if(!position)return;
+ expandedDomains.clear();
+ expandedTopics.clear();
+ position.domains.forEach(value=>expandedDomains.add(value));
+ position.topics.forEach(value=>expandedTopics.add(value));
+ topicMapSignature='';
+ await renderTopicMap();
+ setMapZoom(position.zoom);
+ mapViewport.scrollTo(position.left,position.top);
+}
+function focusDomain(name,position){
+ if(focusedDomain)return;
+ mapOrigin=position;
+ focusedDomain=name;
+ expandedDomains.add(name);
+ mapBack.hidden=false;
+ mapViewport.scrollTo(0,0);
+ void renderTopicMap();
+}
+mapBack.onclick=async()=>{
+ if(!await StellarDrafts.flush())return;
+ if(mapSearch.value){
+  mapSearch.value='';
+  mapSearch.dispatchEvent(new Event('input'));
+  return;
+ }
+ focusedDomain='';
+ mapBack.hidden=true;
+ await restoreMap(mapOrigin);
+ mapOrigin=null;
+};
+mapSearch.oninput=()=>{
+ clearTimeout(mapSearchTimer);
+ ++topicMapRevision;
+ if(!searchOrigin&&mapSearch.value)searchOrigin=mapPosition();
+ mapBack.hidden=!mapSearch.value&&!focusedDomain;
+ if(!mapSearch.value){
+  const origin=searchOrigin;
+  searchOrigin=null;
+  void restoreMap(origin);
+  return;
+ }
+ mapSearchTimer=setTimeout(async()=>{
+  await renderTopicMap();
+  mapViewport.scrollTo(0,0);
+  topicMapBranches.querySelector('details')?.scrollIntoView({block:'nearest',inline:'nearest'});
+ },180);
+};
+$('#map-fit').onclick=()=>{
+ setMapZoom(1);
+ // Text reflows and borders round to physical pixels at small zoom levels.
+ for(let pass=0;pass<5;pass++){
+  const rect=mapTree.getBoundingClientRect();
+  const scale=Math.min((mapViewport.clientWidth-4)/rect.width,(mapViewport.clientHeight-4)/rect.height);
+  if(scale>=1)break;
+  setMapZoom(Math.floor(mapZoom*scale*1000)/1000);
+ }
+ mapViewport.scrollTo(0,0);
+};
+
 function setMapZoom(value){
- mapZoom=Math.max(.5,Math.min(2,Math.round(value*10)/10));
+ mapZoom=Math.max(.01,Math.min(2,value));
  mapTree.style.zoom=String(mapZoom);
  $('#map-reset').textContent=Math.round(mapZoom*100)+'%';
- $('#map-minus').disabled=mapZoom<=.5;
+ $('#map-minus').disabled=mapZoom<=.1;
  $('#map-plus').disabled=mapZoom>=2;
 }
 $('#map-minus').onclick=()=>setMapZoom(mapZoom-.1);
@@ -599,6 +667,124 @@ mapViewport.onlostpointercapture=event=>{
  mapViewport.classList.remove('panning');
 };
 
+let mapData=null,draggedTopic=null;
+const manager=$('#map-manager');
+function domainLabel(name){
+ return mapData?.presets.includes(name)?t(name):name;
+}
+function domainOptions(select,names){
+ select.replaceChildren(...names.map(name=>new Option(domainLabel(name),name)));
+}
+function setManagerMode(){
+ const mode=$('#domain-mode').value;
+ $('#domain-source').hidden=mode==='new'||mode==='apply';
+ $('#domain-name').hidden=mode!=='new'&&mode!=='rename';
+ $('#domain-target').hidden=mode!=='merge';
+ $('#domain-ai').hidden=mode!=='apply';
+ $('#domain-save').hidden=mode==='apply'&&!$('#domain-results').childElementCount;
+ $('#domain-error').textContent='';
+ domainOptions($('#domain-target'),mapData.domains.filter(name=>name!==$('#domain-source').value));
+}
+$('#domain-source').onchange=setManagerMode;
+$('#domain-mode').onchange=setManagerMode;
+$('#map-manage').onclick=async()=>{
+ if(!mapData||!await StellarDrafts.flush())return;
+ manager.dataset.revision=mapData.revision;
+ domainOptions($('#domain-source'),mapData.domains);
+ $('#domain-name').value='';
+ manager.dataset.generation='';
+ $('#domain-results').replaceChildren();
+ $('#domain-mode').value='new';
+ setManagerMode();
+ manager.showModal();
+};
+$('#domain-generate').onclick=async()=>{
+ const button=$('#domain-generate');
+ button.disabled=true;
+ const result=$('#domain-results');
+ result.replaceChildren();
+ $('#domain-save').hidden=true;
+ $('#domain-error').textContent=t('正在处理…');
+ const generation=String(Date.now());
+ manager.dataset.generation=generation;
+ try{
+  const data=await api('/api/library/suggest',{revision:Number(manager.dataset.revision)});
+  if(manager.dataset.generation!==generation||!manager.open)return;
+  for(const suggestion of data.suggestions){
+   const row=document.createElement('label');
+   const check=document.createElement('input');
+   check.type='checkbox';
+   check.checked=true;
+   check.value=suggestion.target;
+   check.dataset.category=suggestion.category;
+   row.append(check,suggestion.category+' · '+domainLabel(suggestion.source)+' → '+domainLabel(suggestion.target));
+   result.append(row);
+  }
+  $('#domain-error').textContent=data.suggestions.length?'':t('暂无调整建议');
+  $('#domain-save').hidden=!data.suggestions.length||$('#domain-mode').value!=='apply';
+ }catch(error){$('#domain-error').textContent=error.message}
+ finally{button.disabled=false}
+};
+$('#domain-save').onclick=async()=>{
+ const action=$('#domain-mode').value;
+ const source=$('#domain-source').value;
+ const target=action==='merge'?$('#domain-target').value:$('#domain-name').value.trim();
+ const changes=Object.fromEntries([...manager.querySelectorAll('input:checked')].map(node=>[node.dataset.category,node.value]));
+ if(action==='merge'&&(!target||!confirm(t('合并领域')+' · '+domainLabel(source)+' → '+domainLabel(target)+'?')))return;
+ const button=$('#domain-save');
+ button.disabled=true;
+ try{
+  await api('/api/library/layout',{action,source,target,changes,revision:Number(manager.dataset.revision)});
+  manager.close();
+  if(focusedDomain===source&&['rename','merge'].includes(action))focusedDomain=target;
+  await renderTopicMap();
+ }catch(error){$('#domain-error').textContent=error.message}
+ finally{button.disabled=false}
+};
+async function moveTopic(topic,domain){
+ try{
+  await api('/api/library/domain',{category:topic.category,domain,expected:topic.override});
+  expandedDomains.add(domain||topic.automatic);
+  expandedTopics.add(topic.category);
+  await renderTopicMap();
+  const current=[...topicMapBranches.querySelectorAll('details')].find(node=>node.dataset.category===topic.category);
+  current?.querySelector('select').focus();
+ }catch(error){
+  toast(error.message);
+  topicMapSignature='';
+  await renderTopicMap();
+ }
+}
+function draggableTopic(control,topic){
+ control.draggable=true;
+ control.ondragstart=event=>{
+  draggedTopic=topic;
+  event.dataTransfer.effectAllowed='move';
+  event.dataTransfer.setData('text/plain',topic.category);
+ };
+ control.ondragend=()=>{
+  draggedTopic=null;
+  topicMapBranches.querySelectorAll('.map-drop').forEach(node=>node.classList.remove('map-drop'));
+ };
+}
+function dropDomain(toggle,name){
+ toggle.ondragover=event=>{
+  if(!draggedTopic)return;
+  event.preventDefault();
+  toggle.classList.add('map-drop');
+ };
+ toggle.ondragleave=event=>{
+  if(!toggle.contains(event.relatedTarget))toggle.classList.remove('map-drop');
+ };
+ toggle.ondrop=event=>{
+  event.preventDefault();
+  toggle.classList.remove('map-drop');
+  const topic=draggedTopic;
+  draggedTopic=null;
+  if(topic&&(topic.override||topic.automatic)!==name)void moveTopic(topic,name);
+ };
+}
+
 function drawDomains(data){
  const groups=new Map();
  for(const topic of data.topics){
@@ -610,15 +796,30 @@ function drawDomains(data){
   if(topic.last_viewed>group.last)group.last=topic.last_viewed;
   if(topic.created>group.created)group.created=topic.created;
  }
+ if(!focusedDomain&&!mapSearch.value&&!mapPeriod.value&&mapReview.getAttribute('aria-pressed')!=='true'){
+  for(const name of data.domains){
+   if(!data.presets.includes(name)&&!groups.has(name))groups.set(name,{name,count:0,topics:[],last:'',created:''});
+  }
+ }
  const ordered=[...groups.values()].sort((a,b)=>b.count-a.count);
  const fragment=document.createDocumentFragment();
+ const sides=[document.createElement('div'),document.createElement('div')];
+ const heights=[0,0];
+ const split=!focusedDomain&&ordered.length>1;
+ mapTree.classList.toggle('split',split);
+ for(const side of sides){
+  side.className='map-side';
+  fragment.append(side);
+ }
  for(const group of ordered){
   const row=document.createElement('section');
   row.className='map-domain';
+  row.dataset.domain=group.name;
   row.style.setProperty('--branch','hsl('+((data.domains.indexOf(group.name)*137+160)%360)+' 50% 45%)');
   const toggle=document.createElement('button');
   toggle.className='map-domain-button';
-  toggle.textContent=t(group.name);
+  toggle.textContent=domainLabel(group.name);
+  dropDomain(toggle,group.name);
   const stats=document.createElement('small');
   stats.textContent=StellarI18n.count(group.count,'份资料','item','items');
   toggle.append(stats);
@@ -639,6 +840,7 @@ function drawDomains(data){
    const sample=document.createElement('button');
    sample.textContent=displayCategory(topic.category);
    sample.title=sample.textContent;
+   draggableTopic(sample,topic);
    sample.onclick=()=>{
     expandedTopics.add(topic.category);
     toggle.click();
@@ -659,16 +861,35 @@ function drawDomains(data){
     for(const topic of group.topics)children.append(makeTopicBranch(topic,expandedTopics.has(topic.category),data.domains));
    }
   }
+  let singleClick;
+  toggle.ondblclick=()=>{
+   clearTimeout(singleClick);
+   focusDomain(group.name,mapPosition());
+  };
+  toggle.onkeydown=event=>{
+   if(event.key==='Enter'&&event.shiftKey){event.preventDefault();focusDomain(group.name,mapPosition())}
+  };
+  toggle.title=t('双击聚焦领域');
   toggle.onclick=event=>{
+   clearTimeout(singleClick);
+   if(event.detail>1)return;
+   if(event.detail===1&&!focusedDomain){
+    singleClick=setTimeout(()=>{if(toggle.isConnected)expand(true)},300);
+   }else expand(event.isTrusted);
+  };
+  function expand(scroll){
    if(children.hidden)expandedDomains.add(group.name);
    else expandedDomains.delete(group.name);
    display(children.hidden);
-   if(!children.hidden&&event.isTrusted)children.firstElementChild.scrollIntoView({block:'nearest',inline:'nearest'});
+   if(!children.hidden&&scroll)children.firstElementChild?.scrollIntoView({block:'nearest',inline:'nearest'});
    mapExpand.setAttribute('aria-pressed',String(ordered.every(item=>expandedDomains.has(item.name))));
   };
+  if(mapSearch.value.trim())expandedDomains.add(group.name);
   display(expandedDomains.has(group.name));
   row.append(toggle,samples,children);
-  fragment.append(row);
+  const index=split&&heights[0]>heights[1]?1:0;
+  sides[index].append(row);
+  heights[index]+=group.count;
  }
  topicMapBranches.replaceChildren(fragment);
  mapExpand.hidden=!ordered.length;
@@ -685,9 +906,13 @@ async function renderTopicMap(){
  const revision=++topicMapRevision,status=$('#topic-map-status');
  if(!topicMapSignature)status.textContent=t('正在读取主题…');
  try{
-  const data=await api('/api/library/topics?days='+mapPeriod.value);
+  const search=mapSearch.value.trim();
+  const data=await api('/api/library/topics?'+new URLSearchParams({days:mapPeriod.value,search}));
   if(revision!==topicMapRevision||!$('#library-dialog').open||topicMapPanel.hidden)return;
+  mapData=data;
   const allItems=data.topics.flatMap(topic=>topic.items);
+  if(focusedDomain)data.topics=data.topics.filter(topic=>(topic.override||topic.automatic)===focusedDomain);
+  if(search&&data.topics.length<=8)for(const topic of data.topics)expandedTopics.add(topic.category);
   if(mapReview.getAttribute('aria-pressed')==='true'){
    const recent=new Set();
    const cutoff=Date.now()-90*86400000;
@@ -695,18 +920,22 @@ async function renderTopicMap(){
     if(Date.parse(topic.last_viewed)>=cutoff||Date.parse(topic.created)>=cutoff)recent.add(topic.override||topic.automatic);
    }
    data.topics=data.topics.filter(topic=>!recent.has(topic.override||topic.automatic));
-   data.total=data.topics.reduce((sum,topic)=>sum+topic.count,0);
   }
+  data.total=data.topics.reduce((sum,topic)=>sum+topic.count,0);
   $('#topic-map-total').textContent=StellarI18n.count(data.total,'份资料','item','items');
   status.textContent=data.total?'':t('没有符合当前筛选条件的资料。');
-  const signature=JSON.stringify([StellarI18n.language,mapPeriod.value,data]);
+  const signature=JSON.stringify([StellarI18n.language,focusedDomain,search,mapPeriod.value,data]);
   if(signature!==topicMapSignature){
    const active=document.activeElement;
    const selected=active?.closest('.topic-map-branch')?.dataset.category;
    const left=mapViewport.scrollLeft,top=mapViewport.scrollTop;
    drawDomains(data);
    topicMapSignature=signature;
-   mapViewport.scrollTo(left,top);
+   if(!left&&!top&&!focusedDomain&&!search&&mapTree.classList.contains('split')){
+    const root=mapTree.querySelector('.topic-map-root');
+    const delta=root.getBoundingClientRect().left-mapViewport.getBoundingClientRect().left;
+    mapViewport.scrollLeft+=delta+(root.getBoundingClientRect().width-mapViewport.clientWidth)/2;
+   }else mapViewport.scrollTo(left,top);
    if(selected){
     const branch=[...topicMapBranches.querySelectorAll('details')].find(node=>node.dataset.category===selected);
     const item=active.dataset.mapItem&&branch?.querySelector('[data-map-item="'+active.dataset.mapItem+'"]');
@@ -758,7 +987,7 @@ function setLibraryTag(tag){
 async function browseLibraryTopic(category,tag=''){
  if(!await StellarDrafts.flush())return;
  clearTimeout(searchTimer);
- $('#search').value='';
+ $('#search').value=mapSearch.value.trim();
  for(const select of Object.values(libraryFacets))select.value='';
  const categories=$('#category-filter');
  if(![...categories.options].some(option=>option.value===category))categories.add(new Option(displayCategory(category),category));
@@ -787,6 +1016,7 @@ function makeTopicBranch(topic,open,domains){
  const count=document.createElement('span');
  count.textContent=StellarI18n.count(topic.count,'份资料','item','items');
  summary.append(name,count);
+ draggableTopic(summary,topic);
  branch.append(summary);
  const content=document.createElement('div');
  content.className='topic-map-content';
@@ -820,24 +1050,13 @@ function makeTopicBranch(topic,open,domains){
  content.append(button(t('查看主题全部资料'),()=>browseLibraryTopic(topic.category)));
  const move=document.createElement('select');
  move.setAttribute('aria-label',t('调整所属领域'));
- move.add(new Option(t('自动归类')+' · '+t(topic.automatic),''));
- for(const domain of domains)move.add(new Option(t(domain),domain));
+ move.add(new Option(t('自动归类')+' · '+domainLabel(topic.automatic),''));
+ for(const domain of domains)move.add(new Option(domainLabel(domain),domain));
  move.value=topic.override;
  move.onchange=async()=>{
-  const domain=move.value;
   move.disabled=true;
-  try{
-   await api('/api/library/domain',{category:topic.category,domain,expected:topic.override});
-   expandedDomains.add(domain||topic.automatic);
-   expandedTopics.add(topic.category);
-   await renderTopicMap();
-   const current=[...topicMapBranches.querySelectorAll('details')].find(node=>node.dataset.category===topic.category);
-   current?.querySelector('select').focus();
-  }catch(error){
-   move.value=topic.override;
-   toast(error.message);
-   await renderTopicMap();
-  }finally{move.disabled=false}
+  try{await moveTopic(topic,move.value)}
+  finally{move.disabled=false}
  };
  content.append(move);
  branch.append(content);

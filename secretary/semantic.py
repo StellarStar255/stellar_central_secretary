@@ -323,3 +323,36 @@ class SemanticIndex:
         with self.lock:
             if generation!=self.generation:return []
         return [hit for _,_,hit in heapq.nlargest(limit,candidates.values())]
+
+
+def neighbors(archive, item_id):
+    """Reuse the first indexed summary or opening passage, without embedding a new query."""
+    value = config(archive)
+    if not value['enabled']:
+        return {}
+    vectors = {}
+    with archive.db() as db:
+        rows = db.execute(PASSAGES + """SELECT c.item_id,c.text,i.title,v.digest,v.vector,v.dimensions
+            FROM semantic_passages c JOIN items i ON i.id=c.item_id
+            JOIN semantic_vectors v ON v.chunk_id=c.id
+            WHERE i.trashed_at='' AND v.signature=? AND c.position IN (-2,0)
+            ORDER BY c.position,abs(c.id)""", (signature(value),))
+        for row in rows:
+            if row['item_id'] in vectors or digest(row) != row['digest']:
+                continue
+            if len(row['vector']) != 4 * row['dimensions']:
+                continue
+            vector = array.array('f', row['vector'])
+            if sys.byteorder != 'little':
+                vector.byteswap()
+            vectors[row['item_id']] = vector
+    source = vectors.pop(item_id, None)
+    if not source:
+        return {}
+    scores = {}
+    for key, vector in vectors.items():
+        if len(vector) == len(source):
+            score = sum(a*b for a, b in zip(source, vector))
+            if math.isfinite(score) and score >= max(.7, value['min_score']):
+                scores[key] = score
+    return scores

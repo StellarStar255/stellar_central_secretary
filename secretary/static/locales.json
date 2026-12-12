@@ -1654,5 +1654,20 @@
   "近 365 天归档": "Archived in the last 365 days",
   "90 天未回顾": "90 days without review",
   "近 90 天没有新增或查看资料的领域": "Areas with no new or viewed items in 90 days",
-  "资料已更新，请刷新后重试。": "Data changed. Refresh and try again."
+  "资料已更新，请刷新后重试。": "Data changed. Refresh and try again.",
+  "返回上一级": "Back",
+  "搜索主题、标签和标题": "Search topics, tags and titles",
+  "双击聚焦领域": "Double-click to focus on this area",
+  "管理领域": "Manage areas",
+  "新建领域": "New area",
+  "重命名领域": "Rename area",
+  "合并领域": "Merge areas",
+  "AI 归类": "AI grouping",
+  "原领域": "Source area",
+  "目标领域": "Target area",
+  "请输入新的领域名称": "Enter a new area name",
+  "将全库未手动归类的主题名称和领域名称发送给当前模型，预览后勾选应用。": "Send area names and topics without manual assignments across the library to the current model. Review and select changes before applying.",
+  "生成归类建议": "Suggest groups",
+  "确认应用": "Apply changes",
+  "暂无调整建议": "No changes suggested"
 }

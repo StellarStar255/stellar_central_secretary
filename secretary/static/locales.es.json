@@ -1654,5 +1654,20 @@
   "近 365 天归档": "Últimos 365 días",
   "90 天未回顾": "90 días sin revisar",
   "近 90 天没有新增或查看资料的领域": "Áreas sin incorporaciones ni consultas en 90 días",
-  "资料已更新，请刷新后重试。": "Los datos cambiaron. Actualiza y vuelve a intentarlo."
+  "资料已更新，请刷新后重试。": "Los datos cambiaron. Actualiza y vuelve a intentarlo.",
+  "返回上一级": "Volver",
+  "搜索主题、标签和标题": "Buscar temas, etiquetas y títulos",
+  "双击聚焦领域": "Doble clic para enfocar el área",
+  "管理领域": "Gestionar áreas",
+  "新建领域": "Nueva área",
+  "重命名领域": "Renombrar área",
+  "合并领域": "Fusionar áreas",
+  "AI 归类": "Clasificación con IA",
+  "原领域": "Área de origen",
+  "目标领域": "Área de destino",
+  "请输入新的领域名称": "Introduce un nuevo nombre de área",
+  "将全库未手动归类的主题名称和领域名称发送给当前模型，预览后勾选应用。": "Envía al modelo actual los nombres de las áreas y los temas sin asignación manual de toda la biblioteca. Revisa y selecciona los cambios antes de aplicarlos.",
+  "生成归类建议": "Sugerir clasificación",
+  "确认应用": "Aplicar cambios",
+  "暂无调整建议": "Sin cambios sugeridos"
 }

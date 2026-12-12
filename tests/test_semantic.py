@@ -29,6 +29,18 @@ class SemanticTest(unittest.TestCase):
     def tearDown(self):
         self.index.close();self.no_worker.stop();self.temp.cleanup()
 
+    def test_related_uses_cached_vectors_only(self):
+        from secretary.knowledge_map import related
+        first,_=self.archive.add('Travel','battery notes')
+        second,_=self.archive.add('Charging','energy report')
+        self.archive.update(second,category='Club')
+        with patch('secretary.semantic.embed',side_effect=vectors):
+            self.index.build_batch()
+        with patch('secretary.semantic.embed',side_effect=AssertionError):
+            self.assertEqual([item['id'] for item in related(self.archive,first)], [second])
+            self.index.save(dict(semantic.DEFAULT,enabled=False))
+            self.assertEqual(related(self.archive,first), [])
+
     def test_semantic_only_match_and_hybrid_sources(self):
         match,_=self.archive.add('出行笔记','battery life improves with energy saving')
         other,_=self.archive.add('天文','Galaxy research and observation')

@@ -49,3 +49,27 @@ class KnowledgeMapTests(unittest.TestCase):
         result = knowledge_map.related(self.archive, source)
         self.assertEqual([item['id'] for item in result], [expected])
         self.assertEqual(result[0]['reason'], 'gears')
+
+    def test_related_uses_summary_but_not_scope_or_sentence_fragments(self):
+        source = self.add('陶器开裂的原因', 'Ceramics', ['釉面工艺', '前部概览'])
+        self.add('船体倾斜的原因', 'Navigation', ['前部概览'])
+        match = self.add('窑炉温度', 'Materials', ['网页片段'])
+        self.archive.update(match, summary='釉面工艺随温度变化。')
+        result = knowledge_map.related(self.archive, source)
+        self.assertEqual([(r['id'], r['reason']) for r in result], [(match, '釉面工艺')])
+
+    def test_merge_routes_and_stale_suggestions(self):
+        self.add('Piano', 'Music', [])
+        self.add('Oven', 'Food', [])
+        modify = knowledge_map.modify
+        modify(self.archive, dict(action='new', target='Studio', revision=0))
+        modify(self.archive, dict(action='rename', source='Studio', target='Atelier', revision=1))
+        modify(self.archive, dict(action='merge', source='艺术与娱乐', target='Atelier', revision=2))
+        data = library.topic_map(self.archive, search='piano')
+        self.assertEqual(data['topics'][0]['automatic'], 'Atelier')
+        knowledge_map.assign(self.archive, dict(category='Music', domain='学习与教育', expected=''))
+        with self.assertRaises(ValueError):
+            modify(self.archive, dict(action='apply', target='', changes={'Food':'Atelier','Music':'Atelier'}, revision=3))
+        self.assertEqual(library.topic_map(self.archive, search='Food')['topics'][0]['override'], '')
+        with self.assertRaises(ValueError):
+            modify(self.archive, dict(action='new', target='Kitchen', revision=1))

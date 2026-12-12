@@ -347,3 +347,33 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 .map-samples:before{content:'';position:absolute;inset-inline:0;top:50%;border-block-start:1px solid var(--branch)}
 .map-samples button{position:relative;border:1px solid var(--line);border-radius:20px;background:var(--bg);padding:.55em 1em;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .map-samples button:hover,.map-samples button:focus-visible{border-color:var(--branch)}
+#map-search{width:15em;max-width:100%;padding:.5em .7em}
+#map-tree{min-height:0;padding-inline:12px}
+#topic-map-branches{display:contents}
+#topic-map-branches:before{display:none}
+.map-side{position:relative;padding-inline-start:40px;--branch:var(--green)}
+.map-side:empty{display:none}
+.map-side:before{content:'';position:absolute;inset-inline-start:0;top:24px;width:20px;border-top:2px solid var(--branch)}
+#map-tree.split .map-side:first-child{order:-1;direction:rtl}
+#map-tree.split .map-side:first-child :is(button,details){direction:ltr}
+[dir=rtl] #map-tree.split .map-side:first-child{direction:ltr}
+[dir=rtl] #map-tree.split .map-side:first-child :is(button,details){direction:rtl}
+#map-tree.split .map-side:first-child .topic-map-branch:before{inset-inline-start:auto;inset-inline-end:-21px}
+#map-tree.split .map-side:first-child .topic-map-branch:after{inset-inline-start:auto;inset-inline-end:-21px}
+#map-tree.split .map-samples{flex-direction:column;gap:4px;align-items:flex-start;padding-inline-start:24px;margin-top:6px}
+#map-tree.split .map-samples:before{inset-inline-end:auto;width:24px;top:18px}
+#map-tree.split .map-samples button{font-size:.85rem;max-width:12rem;padding:.35em .7em}
+#map-tree.split .map-domain-button{width:13rem}
+#map-tree.split .topic-map-root{max-width:8rem}
+#map-tree.split .topic-map-branch{width:18rem}
+@media(max-width:700px){
+ #map-search{flex:1;min-width:9rem}
+ .topic-map-heading{max-height:28vh;overflow:auto}
+}
+.map-domain-button.map-drop{outline:3px solid var(--branch);background:var(--input)}
+#map-manager{width:min(620px,94vw);max-height:85vh;overflow:auto}
+.domain-controls{display:flex;flex-wrap:wrap;gap:8px}
+.domain-controls>*{min-width:0;max-width:100%}
+#domain-results{max-height:45vh;overflow:auto}
+#domain-results label{display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere;color:var(--text)}
+#domain-results input{width:auto;margin:0}

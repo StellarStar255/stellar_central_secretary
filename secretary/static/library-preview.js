@@ -54,7 +54,7 @@
     link.type='button';
     link.textContent=item.title;
     const meta=document.createElement('small');
-    meta.textContent=(item.category==='未分类'?t('未分类'):item.category)+' · '+t('共同关键词')+' '+item.reason;
+    meta.textContent=(item.category==='未分类'?t('未分类'):item.category)+(item.reason?' · '+t('共同关键词')+' '+item.reason:'')+(item.semantic?' · '+t('语义相关资料'):'');
     link.append(meta);
     link.onclick=()=>openDetails(item.id).catch(error=>toast(error.message));
     list.append(link);

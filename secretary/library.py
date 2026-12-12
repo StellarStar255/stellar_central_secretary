@@ -194,7 +194,7 @@ def rank_values(title,tags,filename,summary,batches,q):
     from . import additions
     return rank({'title':title,'tags':json.loads(tags),'filename':filename,'summary':additions.combined_summary(summary,additions.records(batches))},list(dict.fromkeys(q.casefold().split())))
 
-def topic_map(archive, days=''):
+def topic_map(archive, days='', search=''):
     import json
     from collections import Counter
     from . import knowledge_map
@@ -202,8 +202,13 @@ def topic_map(archive, days=''):
     if days not in ('', '7', '30', '365'):
         raise ValueError('无效的知识库筛选选项')
     cutoff = (datetime.now(timezone.utc) - timedelta(days=int(days))).isoformat() if days else ''
+    terms = search.casefold().split()
+    if len(search) > 300:
+        raise ValueError('无效的知识库筛选选项')
     topics = {}
     with archive.db() as db:
+        db.execute('BEGIN')
+        state = knowledge_map.layout(db)
         saved = knowledge_map.overrides(db)
         rows = db.execute("""SELECT id,title,category,tags,updated,created,last_viewed FROM items
                              WHERE trashed_at='' ORDER BY updated DESC,created DESC,id""")
@@ -219,6 +224,10 @@ def topic_map(archive, days=''):
             topic['created'] = max(topic['created'], row['created'] or '')
             if cutoff and (row['created'] or '') < cutoff:
                 continue
+            if terms:
+                content = ' '.join([category, row['title'], *tags]).casefold()
+                if not all(term in content for term in terms):
+                    continue
             topic['count'] += 1
             topic['tags'].update(tags)
             if len(topic['items']) < 5:
@@ -227,12 +236,13 @@ def topic_map(archive, days=''):
     ordered = sorted((topic for topic in topics.values() if topic['count']),
                      key=lambda topic: (-topic['count'], topic['category'].casefold(), topic['category']))
     for topic in ordered:
-        topic['automatic'] = knowledge_map.classify(topic['category'], topic.pop('all_tags'))
+        domain = knowledge_map.classify(topic['category'], topic.pop('all_tags'))
+        topic['automatic'] = state['routes'].get(domain, domain)
         topic['override'] = saved.get(topic['category'], '')
         tags = sorted(topic['tags'].items(), key=lambda entry: (-entry[1], entry[0].casefold(), entry[0]))
         topic['tags'] = [{'name': name, 'count': count} for name, count in tags[:8]]
     return {'total': sum(topic['count'] for topic in ordered), 'topics': ordered,
-            'domains': knowledge_map.DOMAINS}
+            'domains': state['names'], 'revision': state['revision'], 'presets': knowledge_map.DOMAINS}
 
 
 def dashboard(archive,ids,active_ids=()):
