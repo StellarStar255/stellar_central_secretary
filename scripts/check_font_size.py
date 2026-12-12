@@ -1,8 +1,8 @@
 """Real GUI font-size preview, persistence, rollback and layout check."""
 import os,sys,tempfile,threading
 from pathlib import Path
-from http.server import ThreadingHTTPServer
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+from secretary.local_http import LocalHTTPServer
 from secretary.server import Service,handler
 from playwright.sync_api import sync_playwright,expect
 
@@ -11,12 +11,13 @@ with tempfile.TemporaryDirectory() as temp:
  item,_=service.archive.add('Synthetic reading record','Original source remains unchanged. '*10)
  service.archive.update(item,summary='Saved summary',state='ready')
  before=service.archive.get(item)
- server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
+ server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
  try:
   with sync_playwright() as pw:
    browser=pw.chromium.launch(executable_path=os.environ.get('CHROME_PATH','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),headless=True)
    try:
     page=browser.new_page(viewport={'width':1280,'height':950});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('requestfailed',lambda request:errors.append((request.url,request.failure)) if request.resource_type=='script' else None)
     page.goto(f'http://127.0.0.1:{server.server_port}');expect(page.locator('#model-label')).to_have_text('ChatGPT · Codex')
     assert page.locator('body').evaluate('e=>getComputedStyle(e).fontSize')=='14px'
     page.locator('#message-input').fill('Unsent draft is kept while resizing')

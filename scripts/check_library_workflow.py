@@ -66,7 +66,13 @@ with tempfile.TemporaryDirectory() as folder:
       expect(page.locator('#map-mini')).to_be_visible()
       page.locator('#map-mini-toggle').click()
      expect(page.locator('#map-mini')).to_be_hidden()
-    page.locator('#map-search').fill('Other record')
+    # Some input methods finish composition without another input event.
+    page.locator('#map-search').evaluate("""field=>{
+     field.dispatchEvent(new CompositionEvent('compositionstart'));
+     field.value='Other record';
+     field.dispatchEvent(new InputEvent('input',{isComposing:true}));
+     field.dispatchEvent(new CompositionEvent('compositionend'));
+    }""")
     expect(page.locator('#map-hit-count')).to_have_text('1 / 105')
     expect(page.locator('.topic-map-item')).to_have_count(60)
     page.locator('#map-search').press('ArrowUp')
@@ -76,6 +82,29 @@ with tempfile.TemporaryDirectory() as folder:
     expect(page.locator('#map-hit-count')).to_have_text('1 / 105')
     page.locator('#map-page-next').click()
     expect(page.locator('#map-hit-count')).to_have_text('61 / 105')
+    # Focus and navigate, then restore the exact original hit and page.
+    page.locator('#map-next').click()
+    current=page.locator('.map-current').get_attribute('data-map-item')
+    page.locator('.map-current').locator('xpath=ancestor::section[1]').locator('.map-focus').click()
+    expect(page.locator('.map-focus')).to_have_count(0)
+    page.locator('#map-next').click()
+    page.locator('#map-back').click()
+    expect(page.locator('#map-hit-count')).to_have_text('62 / 105')
+    expect(page.locator('.map-current')).to_have_attribute('data-map-item',current)
+    page.locator('.map-current').click()
+    expect(page.locator('#preview-title')).to_be_visible()
+    page.locator('#map-page-prev').click()
+    page.locator('#map-page-next').click()
+    expect(page.locator('.topic-map-item.selected')).to_have_attribute('data-map-item',current)
+    page.locator('#preview-close').click()
+    visible=page.locator('details[open] .topic-map-item').all_text_contents()
+    page.locator('#map-export').click()
+    with page.expect_download() as download:
+     page.locator('#map-pdf').click()
+    from pypdf import PdfReader
+    exported=[line for sheet in PdfReader(download.value.path()).pages
+              for line in sheet.extract_text().splitlines() if line.startswith('Other record ')]
+    assert sorted(exported)==sorted(visible) and visible
     page.locator('#map-page-prev').click()
     expect(page.locator('#map-hit-count')).to_have_text('1 / 105')
     page.evaluate("""async()=>{
@@ -86,6 +115,19 @@ with tempfile.TemporaryDirectory() as folder:
      if(rows.some(row=>row[2]>775)||rows.filter(row=>row[3]===13).map(row=>row[0]).join('')!==title)
       throw Error('Long title clipped');
     }""")
+    # Open export in the same turn as typing so the previous response is still cached.
+    page.evaluate("""()=>{
+     const field=document.querySelector('#map-search');
+     field.value='absent pottery phrase';
+     field.dispatchEvent(new Event('input'));
+     document.querySelector('#map-export').click();
+    }""")
+    expect(page.locator('#map-pdf')).to_be_disabled()
+    expect(page.locator('#topic-map-total')).to_have_text('0 份资料')
+    expect(page.locator('#map-png')).to_be_disabled()
+    page.locator('#map-scope').select_option('complete')
+    expect(page.locator('#map-pdf')).to_be_enabled()
+    page.locator('#map-export-dialog .icon-button').click()
     page.locator('#map-search').fill('Workshop cameras')
     expect(page.locator('#topic-map-total')).to_have_text('2 份资料')
     expect(page.locator('#map-hit-count')).to_have_text('1 / 2')
