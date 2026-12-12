@@ -26,7 +26,7 @@ globalThis.StellarMapExport=(()=>{
    const color=palette[colorIndex%palette.length];
    context.font=font(18,600);
    const title=wrap(context,name,columnWidth-84);
-   const header={title,color,count,height:24+title.length*23};
+   const header={title,name,color,count,height:24+title.length*23};
    if(!topics.length){
     if(used+header.height>available){
      columns.push([]);
@@ -71,6 +71,12 @@ globalThis.StellarMapExport=(()=>{
  }
 
  function paint(context,columns,index,total,data){
+  const lines=[];
+  function draw(text,x,y,size,row,index){
+   context.fillText(text,x,y);
+   const level=index||row.detail?0:row.title?1:2;
+   lines.push([text,x,y,size,context.measureText(text).width,level,level?row.name:'']);
+  }
   context.fillStyle='#ffffff';
   context.fillRect(0,0,width,height);
   context.textBaseline='middle';
@@ -99,7 +105,7 @@ globalThis.StellarMapExport=(()=>{
      context.fillStyle=row.color;
      context.fillRect(x,y+5,4,row.height-10);
      context.font=font(18,600);
-     row.title.forEach((line,i)=>context.fillText(line,x+18,y+23+i*23));
+     row.title.forEach((line,i)=>draw(line,x+18,y+23+i*23,18,row,i));
     }else{
      const indent=row.detail?63:37;
      context.fillStyle=row.color;
@@ -107,7 +113,7 @@ globalThis.StellarMapExport=(()=>{
      context.fillRect(x+17,y+15,indent-24,1);
      context.fillStyle=row.detail?'#536961':'#20372f';
      context.font=font(row.detail?13:15);
-     row.lines.forEach((line,i)=>context.fillText(line,x+indent,y+15+i*20));
+     row.lines.forEach((line,i)=>draw(line,x+indent,y+15+i*20,row.detail?13:15,row,i));
     }
     if(row.count!==undefined){
      context.textAlign='right';
@@ -118,21 +124,22 @@ globalThis.StellarMapExport=(()=>{
     y+=row.height;
    }
   }
+  return lines;
  }
- async function render(data){
+ async function render(data,signal,send){
   const canvas=document.createElement('canvas');
   canvas.width=2*width;
   canvas.height=2*height;
   const context=canvas.getContext('2d');
   context.scale(2,2);
   const columns=layout(context,data.groups);
-  const pages=[];
-  for(let i=0;i<columns.length;i+=2){
-   paint(context,columns.slice(i,i+2),i/2,Math.ceil(columns.length/2),data);
-   pages.push(canvas.toDataURL('image/png').split(',')[1]);
-   await new Promise(resolve=>setTimeout(resolve,0));
+  const total=Math.ceil(columns.length/2);
+  for(let page=0;page<total;page++){
+   if(signal.aborted)return;
+   const lines=paint(context,columns.slice(page*2,page*2+2),page,total,data);
+   const image=canvas.toDataURL('image/png').split(',')[1];
+   await send({page,total,image,lines});
   }
-  return pages;
  }
  return {render};
 })();

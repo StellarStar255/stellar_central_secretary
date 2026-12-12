@@ -232,7 +232,7 @@ def topic_map(archive, days='', search='', *, complete=False):
             topic['tags'].update(tags)
             if complete:
                 topic['items'].append({'title': row['title']})
-            elif len(topic['items']) < 5:
+            elif terms or len(topic['items']) < 5:
                 topic['items'].append({key: row[key] for key in ('id', 'title', 'updated')})
 
     ordered = sorted((topic for topic in topics.values() if topic['count']),
@@ -242,7 +242,8 @@ def topic_map(archive, days='', search='', *, complete=False):
         topic['automatic'] = state['routes'].get(domain, domain)
         topic['override'] = saved.get(topic['category'], '')
         tags = sorted(topic['tags'].items(), key=lambda entry: (-entry[1], entry[0].casefold(), entry[0]))
-        topic['tags'] = [{'name': name, 'count': count} for name, count in tags[:8]]
+        topic['tags'] = [{'name': name, 'count': count} for i, (name, count) in enumerate(tags)
+                         if i < 8 or any(term in name.casefold() for term in terms)]
     return {'total': sum(topic['count'] for topic in ordered), 'topics': ordered,
             'domains': state['names'], 'revision': state['revision'], 'presets': knowledge_map.DOMAINS}
 

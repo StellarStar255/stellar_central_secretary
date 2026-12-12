@@ -602,7 +602,59 @@ mapBack.onclick=async()=>{
  await restoreMap(mapOrigin);
  mapOrigin=null;
 };
-mapSearch.oninput=()=>{
+let mapHits=[],hitIndex=-1;
+const hitBar=$('#map-hits');
+function moveHit(step){
+ if(!mapHits.length)return;
+ mapHits[hitIndex]?.classList.remove('map-current');
+ hitIndex=(hitIndex+step+mapHits.length)%mapHits.length;
+ const target=mapHits[hitIndex],branch=target.closest('details');
+ if(mapZoom<.95)setMapZoom(1);
+ if(branch.parentElement.hidden)branch.closest('.map-domain').querySelector('.map-domain-button').click();
+ branch.open=true;
+ target.classList.add('map-current');
+ $('#map-hit-count').textContent=(hitIndex+1)+' / '+mapHits.length;
+ target.scrollIntoView({block:'center',inline:'center'});
+}
+function indexMapHits(query){
+ const previous=mapHits[hitIndex]?.dataset.mapItem;
+ mapHits[hitIndex]?.classList.remove('map-current');
+ mapHits=[];
+ hitBar.hidden=true;
+ hitIndex=-1;
+ if(!query)return;
+ const terms=query.split(/\s+/).sort((a,b)=>b.length-a.length);
+ const pattern=new RegExp(terms.map(term=>term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'giu');
+ for(const node of topicMapBranches.querySelectorAll('summary strong,.topic-map-tags button,.topic-map-item')){
+  const value=node.textContent;
+  let offset=0;
+  const pieces=[];
+  for(const match of value.matchAll(pattern)){
+   const mark=document.createElement('mark');
+   mark.textContent=match[0];
+   pieces.push(value.slice(offset,match.index),mark);
+   offset=match.index+match[0].length;
+  }
+  if(offset)node.replaceChildren(...pieces,value.slice(offset));
+  if(node.dataset.mapItem)mapHits.push(node);
+ }
+ if(mapHits.length){
+  hitBar.hidden=false;
+  hitIndex=mapHits.findIndex(node=>node.dataset.mapItem===previous);
+  moveHit(hitIndex<0?1:0);
+ }
+}
+$('#map-prev').onclick=()=>moveHit(-1);
+$('#map-next').onclick=()=>moveHit(1);
+mapSearch.onkeydown=event=>{
+ if(event.isComposing||!mapHits.length||!['Enter','ArrowUp','ArrowDown'].includes(event.key))return;
+ event.preventDefault();
+ event.stopPropagation();
+ moveHit(event.key==='ArrowUp'||event.shiftKey?-1:1);
+};
+mapSearch.oninput=event=>{
+ indexMapHits('');
+
  clearTimeout(mapSearchTimer);
  ++topicMapRevision;
  if(!searchOrigin&&mapSearch.value)searchOrigin=mapPosition();
@@ -619,11 +671,11 @@ mapSearch.oninput=()=>{
   void restoreMap(origin);
   return;
  }
+ if(event.isComposing)return;
  mapSearchTimer=setTimeout(async()=>{
   setMapZoom(1);
   await renderTopicMap();
-  mapViewport.scrollTo(0,0);
-  topicMapBranches.querySelector('details')?.scrollIntoView({block:'nearest',inline:'nearest'});
+
  },180);
 };
 function fitMap(){
@@ -733,6 +785,62 @@ $('#library-dialog').addEventListener('cancel',event=>{
   expandMapWindow(false);
  }
 },true);
+
+// Draw the tree only on layout changes. Scrolling moves just the viewport outline.
+const mini=$('#map-mini'),miniToggle=$('#map-mini-toggle');
+function mapLeft(){
+ return mapViewport.scrollLeft+(getComputedStyle(mapViewport).direction==='rtl'?mapViewport.scrollWidth-mapViewport.clientWidth:0);
+}
+function miniPosition(){
+ if(mini.hidden||!mapViewport.clientWidth)return;
+ const frame=mini.querySelector('span');
+ const {scrollWidth:w,scrollHeight:h,clientWidth,clientHeight,scrollTop}=mapViewport;
+ frame.style.left=100*mapLeft()/w+'%';
+ frame.style.top=100*scrollTop/h+'%';
+ frame.style.width=100*clientWidth/w+'%';
+ frame.style.height=100*clientHeight/h+'%';
+}
+let miniFrame;
+function refreshMini(){
+ if(mini.hidden||miniFrame)return;
+ miniFrame=requestAnimationFrame(()=>{
+  miniFrame=null;
+  if(mini.hidden||!mapViewport.clientWidth)return;
+  const canvas=mini.querySelector('canvas'),ctx=canvas.getContext('2d');
+  const x=canvas.width/mapViewport.scrollWidth,y=canvas.height/mapViewport.scrollHeight;
+  const box=mapViewport.getBoundingClientRect(),left=box.left-mapLeft(),top=box.top-mapViewport.scrollTop;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for(const node of mapTree.querySelectorAll('.topic-map-root,.map-domain-button,.map-samples button,details')){
+   const rect=node.getBoundingClientRect();
+   if(!rect.width)continue;
+   ctx.globalAlpha=node.matches('details,.map-samples button')?.55:1;
+   ctx.fillStyle=getComputedStyle(node).getPropertyValue('--branch')||getComputedStyle(node).backgroundColor;
+   ctx.fillRect((rect.left-left)*x,(rect.top-top)*y,rect.width*x,Math.max(2,rect.height*y-1));
+  }
+  miniPosition();
+ });
+}
+const miniObserver=new ResizeObserver(refreshMini);
+miniObserver.observe(mapTree);
+miniObserver.observe(mapViewport);
+mapViewport.addEventListener('scroll',miniPosition);
+miniToggle.onclick=()=>{
+ mini.hidden=!mini.hidden;
+ miniToggle.setAttribute('aria-pressed',String(!mini.hidden));
+ refreshMini();
+};
+function jumpMini(event){
+ const rect=mini.getBoundingClientRect();
+ const dx=(event.clientX-rect.left)/rect.width*mapViewport.scrollWidth-mapViewport.clientWidth/2;
+ const dy=(event.clientY-rect.top)/rect.height*mapViewport.scrollHeight-mapViewport.clientHeight/2;
+ mapViewport.scrollBy(dx-mapLeft(),dy-mapViewport.scrollTop);
+}
+mini.onpointerdown=event=>{
+ if(event.button!==0)return;
+ mini.setPointerCapture(event.pointerId);
+ jumpMini(event);
+};
+mini.onpointermove=event=>{if(mini.hasPointerCapture(event.pointerId))jumpMini(event)};
 
 let pan=null;
 mapViewport.onpointerdown=event=>{
@@ -964,16 +1072,17 @@ function drawDomains(data){
   const stats=document.createElement('small');
   stats.textContent=StellarI18n.count(group.count,'份资料','item','items');
   toggle.append(stats);
-  const review=document.createElement('small');
   const last=new Date(group.last||group.created);
   const idle=Math.floor((Date.now()-last.getTime())/86400000);
   if(!mapPeriod.value&&Number.isFinite(idle)){
-   review.textContent=group.last?t('最近查看')+' · '+last.toLocaleDateString(StellarI18n.locale):t('尚未查看');
+   let review=group.last?t('最近查看')+' · '+last.toLocaleDateString(StellarI18n.locale):t('尚未查看');
    if(idle>=90&&Date.parse(group.created)<Date.now()-90*86400000){
-    review.className='map-overdue';
-    review.textContent=t('90 天未回顾')+' · '+review.textContent;
+    stats.classList.add('map-overdue');
+    stats.textContent+=' · '+t('90 天未回顾');
+    review=t('90 天未回顾')+' · '+review;
    }
-   toggle.append(review);
+   toggle.title=review;
+   toggle.setAttribute('aria-description',review);
   }
   const samples=document.createElement('div');
   samples.className='map-samples';
@@ -997,28 +1106,29 @@ function drawDomains(data){
   children.className='map-children';
   function display(open){
    toggle.setAttribute('aria-expanded',String(open));
+   refreshMini();
    children.hidden=!open;
    samples.hidden=open;
    if(open&&!children.childElementCount){
     for(const topic of group.topics)children.append(makeTopicBranch(topic,expandedTopics.has(topic.category),data.domains));
    }
   }
-  let singleClick;
-  toggle.ondblclick=()=>{
-   clearTimeout(singleClick);
-   focusDomain(group.name,mapPosition());
-  };
-  toggle.onkeydown=event=>{
-   if(event.key==='Enter'&&event.shiftKey){event.preventDefault();focusDomain(group.name,mapPosition())}
-  };
-  toggle.title=t('双击聚焦领域');
-  toggle.onclick=event=>{
-   clearTimeout(singleClick);
-   if(event.detail>1)return;
-   if(event.detail===1&&!focusedDomain){
-    singleClick=setTimeout(()=>{if(toggle.isConnected)expand(true)},300);
-   }else expand(event.isTrusted);
-  };
+  const card=document.createElement('div');
+  card.className='map-card';
+  card.append(toggle);
+  if(!focusedDomain){
+   const focus=document.createElement('button');
+   focus.className='map-focus';
+   focus.textContent='◎';
+   focus.title=t('聚焦领域');
+   focus.setAttribute('aria-label',focus.title+' · '+domainLabel(group.name));
+   focus.onclick=()=>focusDomain(group.name,mapPosition());
+   card.append(focus);
+   toggle.onkeydown=event=>{
+    if(event.key==='Enter'&&event.shiftKey){event.preventDefault();focus.click()}
+   };
+  }
+  toggle.onclick=event=>{if(event.detail<=1)expand(event.isTrusted)};
   function expand(scroll){
    if(mapZoom<.75){
     expandedDomains.clear();
@@ -1038,12 +1148,13 @@ function drawDomains(data){
   branches.set(group.name,display);
   if(mapSearch.value.trim())expandedDomains.add(group.name);
   display(expandedDomains.has(group.name));
-  row.append(toggle,samples,children);
+  row.append(card,samples,children);
   const index=split&&heights[0]>heights[1]?1:0;
   sides[index].append(row);
   heights[index]+=group.count;
  }
  topicMapBranches.replaceChildren(fragment);
+ refreshMini();
  mapExpand.hidden=!ordered.length;
  syncMapExpand();
  mapExpand.onclick=()=>{
@@ -1093,12 +1204,14 @@ async function renderTopicMap(){
     const delta=root.getBoundingClientRect().left-mapViewport.getBoundingClientRect().left;
     mapViewport.scrollLeft+=delta+(root.getBoundingClientRect().width-mapViewport.clientWidth)/2;
    }else mapViewport.scrollTo(left,top);
+   indexMapHits(search);
    if(selected){
     const branch=[...topicMapBranches.querySelectorAll('details')].find(node=>node.dataset.category===selected);
     const item=active.dataset.mapItem&&branch?.querySelector('[data-map-item="'+active.dataset.mapItem+'"]');
     (item||branch?.querySelector('summary')||mapExpand).focus({preventScroll:true});
    }
   }
+  if(search&&!mapHits.length&&data.total)indexMapHits(search);
   StellarLibraryPreview.sync(allItems);
   if(restorePosition){
    mapViewport.scrollTo(restorePosition.left,restorePosition.top);
@@ -1209,7 +1322,7 @@ function makeTopicBranch(topic,open,domains){
   content.append(tags);
  }
  const heading=document.createElement('h3');
- heading.textContent=t('最近更新');
+ heading.textContent=mapSearch.value.trim()?t('匹配资料'):t('最近更新');
  content.append(heading);
  for(const item of topic.items){
   const control=button(item.title,()=>StellarLibraryPreview.select(item.id),'topic-map-item');

@@ -1430,8 +1430,10 @@ def handler(service):
                     content = map_downloads.discard(download[1])
                     if content is None:
                         return self.send(404, {'error':'不存在'})
-                    return self.send(200, content, map_export.MEDIA[download[2]],
-                                     {'Content-Disposition':'attachment; filename="Knowledge-map.'+download[2]+'"'})
+                    try:
+                        return self.stream_file(content.path, content.path.name, map_export.MEDIA[download[2]])
+                    finally:
+                        content.close()
                 if path=='/api/mobile':return self.send(200,service.mobile.status())
                 if path=='/api/update/health':
                     with service.archive.db() as db:db.execute('SELECT COUNT(*) FROM items').fetchone()

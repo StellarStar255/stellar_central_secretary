@@ -1,68 +1,115 @@
-"""Package high-resolution map pages for the web and native download handlers."""
+"""Build map downloads one page at a time in private temporary storage."""
 import base64
 import io
 import secrets
+import tempfile
 import threading
 import zipfile
+from pathlib import Path
 
 from PIL import Image
-from contextlib import nullcontext
 
 MEDIA = {'pdf': 'application/pdf', 'png': 'image/png', 'zip': 'application/zip'}
+VOLUME = 100
+INVALID = '无效的知识库筛选选项'
 
 
-def package(body):
-    kind = body.get('format')
-    pages = body.get('pages')
-    if kind not in ('png', 'pdf') or not isinstance(pages, list) or not 1 <= len(pages) <= 100:
-        raise ValueError('无效的知识库筛选选项')
-    output = io.BytesIO()
-    writer = None
-    if kind == 'pdf':
-        from pypdf import PdfWriter
-        writer = PdfWriter()
-    if kind == 'png' and len(pages) > 1:
-        kind = 'zip'
-    with zipfile.ZipFile(output, 'w') if kind == 'zip' else nullcontext() as bundle:
-        for index, encoded in enumerate(pages, 1):
-            if not isinstance(encoded, str):
-                raise ValueError('无效的知识库筛选选项')
-            raw = base64.b64decode(encoded, validate=True)
-            with Image.open(io.BytesIO(raw), formats=['PNG']) as image:
-                if image.size != (2400, 1680):
-                    raise ValueError('无效的知识库筛选选项')
-                if writer is not None:
-                    page = io.BytesIO()
-                    image.convert('RGB').save(page, 'PDF', resolution=204, quality=95, subsampling=0)
-                    page.seek(0)
-                    writer.append(page)
-                elif kind == 'zip':
-                    bundle.writestr(f'Knowledge-map-{index:03}.png', raw)
-                else:
-                    return kind, raw
-    if writer is not None:
-        writer.write(output)
-    return kind, output.getvalue()
+class Export:
+    def __init__(self, kind, total):
+        if kind not in ('pdf', 'png') or type(total) is not int or total < 1:
+            raise ValueError(INVALID)
+        self.kind, self.total, self.index = kind, total, 0
+        self.folder = tempfile.TemporaryDirectory(prefix='map-export-')
+        self.suffix = 'zip' if total > VOLUME or (kind == 'png' and total > 1) else kind
+        self.path = Path(self.folder.name) / ('Knowledge-map.' + self.suffix)
+        self.bundle = zipfile.ZipFile(self.path, 'w') if self.suffix == 'zip' else None
+        self.pdf = None
+
+    def close(self):
+        if self.bundle:
+            self.bundle.close()
+        self.folder.cleanup()
+
+    def append(self, body):
+        if self.index != body.get('page') or self.total != body.get('total') or self.kind != body.get('format'):
+            raise ValueError(INVALID)
+        raw = base64.b64decode(body['image'], validate=True)
+        volume = self.index // VOLUME + 1
+        self.index += 1
+        with Image.open(io.BytesIO(raw), formats=['PNG']) as image:
+            if image.size != (2400, 1680):
+                raise ValueError(INVALID)
+            if self.kind == 'pdf':
+                from .map_pdf import MapPDF
+                if self.pdf is None:
+                    self.pdf = MapPDF()
+                self.pdf.append(image, body['lines'])
+                if self.index % VOLUME == 0 or self.index == self.total:
+                    if self.bundle:
+                        with self.bundle.open(f'Knowledge-map-{volume:03}.pdf', 'w') as target:
+                            self.pdf.write(target)
+                    else:
+                        self.pdf.write(self.path)
+                    self.pdf = None
+            elif self.bundle:
+                prefix = f'{volume:03}/' if self.total > VOLUME else ''
+                self.bundle.writestr(f'{prefix}Knowledge-map-{self.index:03}.png', raw)
+            else:
+                self.path.write_bytes(raw)
+        if self.index == self.total and self.bundle:
+            self.bundle.close()
 
 
 class Downloads:
-    """Keep short-lived, unguessable local URLs for native Save As dialogs."""
+    """Claim a job exclusively while adding a page or streaming its one-use download."""
     def __init__(self):
         self.lock = threading.Lock()
         self.entries = {}
 
-    def prepare(self, body):
-        kind, content = package(body)
-        name = secrets.token_hex(16) + '.' + kind
-        with self.lock:
-            while self.entries and sum(map(len, self.entries.values())) + len(content) > 72 * 1024 * 1024:
-                self.entries.pop(next(iter(self.entries)))
-            self.entries[name] = content
-        timer = threading.Timer(300, self.discard, args=(name,))
-        timer.daemon = True
-        timer.start()
-        return {'url': '/api/library/export/' + name}
-
     def discard(self, name):
         with self.lock:
-            return self.entries.pop(name, None)
+            entry = self.entries.pop(name, None)
+        if entry:
+            job, timer = entry
+            timer.cancel()
+            return job
+
+    def keep(self, name, job):
+        def expire():
+            with self.lock:
+                if self.entries.get(name) != (job, timer):
+                    return
+                del self.entries[name]
+            job.close()
+        timer = threading.Timer(300, expire)
+        timer.daemon = True
+        with self.lock:
+            self.entries[name] = job, timer
+        timer.start()
+
+    def prepare(self, body):
+        key = body.get('job')
+        if key:
+            if not isinstance(key, str) or len(key) != 32:
+                raise ValueError(INVALID)
+            job = self.discard(key)
+            if body.get('cancel'):
+                if job:
+                    job.close()
+                return {}
+            if not job:
+                raise ValueError(INVALID)
+        else:
+            key = secrets.token_hex(16)
+            job = Export(body.get('format'), body.get('total'))
+        try:
+            job.append(body)
+            if job.index == job.total:
+                name = key + '.' + job.suffix
+                self.keep(name, job)
+                return {'url': '/api/library/export/' + name}
+            self.keep(key, job)
+            return {'job': key}
+        except Exception:
+            job.close()
+            raise
