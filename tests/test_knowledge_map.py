@@ -45,6 +45,8 @@ class KnowledgeMapTests(unittest.TestCase):
         discarded = self.add('Old draft', 'Workshop', [])
         self.archive.trash_item(discarded, self.archive.get(discarded)['updated'])
         self.assertEqual(len(library.topic_map(self.archive)['topics'][0]['items']), 5)
+        hits = library.topic_map(self.archive, search='Pottery')
+        self.assertEqual(len(hits['topics'][0]['items']), len(titles))
         complete = library.topic_map(self.archive, complete=True)
         self.assertEqual(complete['total'], len(titles))
         self.assertCountEqual(complete['topics'][0]['items'], [{'title': title} for title in titles])

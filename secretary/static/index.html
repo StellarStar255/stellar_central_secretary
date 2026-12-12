@@ -21,6 +21,8 @@
 <dialog id="map-export-dialog" aria-labelledby="map-export-title">
 <form method="dialog" class="dialog-head"><h2 id="map-export-title">导出知识地图</h2><button aria-label="关闭" class="icon-button">×</button></form>
 <select id="map-scope" aria-label="导出范围"><option value="current">当前视图</option><option value="complete">完整知识地图（全部资料标题）</option></select>
+<div id="map-error" role="alert"></div>
+<div id="map-progress" hidden><progress></progress> <span role="status"></span> <button class="secondary" id="map-cancel">取消</button></div>
 <div class="detail-actions"><button class="secondary" id="map-png" title="导出高清图片，多页打包为 ZIP">PNG</button><button class="secondary" id="map-pdf" title="导出 PDF">PDF</button></div></dialog>
 <dialog id="map-manager">
 <form method="dialog" class="dialog-head"><h2>管理领域</h2><button aria-label="关闭" class="icon-button">×</button></form>

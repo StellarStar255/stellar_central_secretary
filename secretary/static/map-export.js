@@ -18,7 +18,8 @@ globalThis.StellarMapExport=(()=>{
   return lines;
  }
 
- function layout(context,groups){
+ async function layout(context,groups,signal){
+  let batchStart=performance.now();
   const columns=[[]];
   let used=0;
   const available=height-160;
@@ -42,6 +43,11 @@ globalThis.StellarMapExport=(()=>{
     for(const item of topic.items)entries.push({name:item.title,detail:true});
     let topicRow;
     for(const entry of entries){
+     if(performance.now()-batchStart>32){
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(signal.aborted)return [];
+      batchStart=performance.now();
+     }
      const size=entry.detail?13:15;
      context.font=font(size);
      const lines=wrap(context,entry.name,columnWidth-105);
@@ -132,7 +138,7 @@ globalThis.StellarMapExport=(()=>{
   canvas.height=2*height;
   const context=canvas.getContext('2d');
   context.scale(2,2);
-  const columns=layout(context,data.groups);
+  const columns=await layout(context,data.groups,signal);
   const total=Math.ceil(columns.length/2);
   for(let page=0;page<total;page++){
    if(signal.aborted)return;

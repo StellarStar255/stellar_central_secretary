@@ -46,8 +46,10 @@ class Export:
                 self.pdf.append(image, body['lines'])
                 if self.index % VOLUME == 0 or self.index == self.total:
                     if self.bundle:
-                        with self.bundle.open(f'Knowledge-map-{volume:03}.pdf', 'w') as target:
-                            self.pdf.write(target)
+                        part = self.path.with_name(f'Knowledge-map-{volume:03}.pdf')
+                        self.pdf.write(part)
+                        self.bundle.write(part, part.name)
+                        part.unlink()
                     else:
                         self.pdf.write(self.path)
                     self.pdf = None

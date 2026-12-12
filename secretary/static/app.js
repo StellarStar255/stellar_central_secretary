@@ -654,7 +654,6 @@ mapSearch.onkeydown=event=>{
 };
 mapSearch.oninput=event=>{
  indexMapHits('');
-
  clearTimeout(mapSearchTimer);
  ++topicMapRevision;
  if(!searchOrigin&&mapSearch.value)searchOrigin=mapPosition();
@@ -675,7 +674,6 @@ mapSearch.oninput=event=>{
  mapSearchTimer=setTimeout(async()=>{
   setMapZoom(1);
   await renderTopicMap();
-
  },180);
 };
 function fitMap(){
@@ -813,7 +811,7 @@ function refreshMini(){
   for(const node of mapTree.querySelectorAll('.topic-map-root,.map-domain-button,.map-samples button,details')){
    const rect=node.getBoundingClientRect();
    if(!rect.width)continue;
-   ctx.globalAlpha=node.matches('details,.map-samples button')?.55:1;
+   ctx.globalAlpha=node.matches('details,.map-samples button') ? .55 : 1;
    ctx.fillStyle=getComputedStyle(node).getPropertyValue('--branch')||getComputedStyle(node).backgroundColor;
    ctx.fillRect((rect.left-left)*x,(rect.top-top)*y,rect.width*x,Math.max(2,rect.height*y-1));
   }
@@ -1001,6 +999,7 @@ function exportMapData(data,complete){
 
 const exportDialog=$('#map-export-dialog');
 $('#map-export').onclick=()=>{
+ $('#map-error').textContent='';
  $('#map-scope').value='current';
  $('#map-scope').onchange();
  exportDialog.showModal();
@@ -1009,24 +1008,54 @@ $('#map-scope').onchange=()=>{
  const empty=$('#map-scope').value==='current'&&!mapData?.total;
  for(const format of ['png','pdf'])$('#map-'+format).disabled=empty;
 };
+const exportProgress=$('#map-progress');
+let exporting;
+$('#map-cancel').onclick=()=>exportDialog.close();
+exportDialog.onclose=()=>exporting?.abort();
 for(const format of ['png','pdf']){
  const control=$('#map-'+format);
- control.onclick=()=>busy(control,async()=>{
+ control.onclick=async()=>{
+  if(exporting)return;
+  exporting=new AbortController();
+  const signal=exporting.signal,bar=exportProgress.querySelector('progress');
+  let job,url;
   const complete=$('#map-scope').value==='complete';
-  const source=complete?await api('/api/library/topics/complete'):mapData;
-  if(!source?.total)throw Error(t('知识库暂无资料。'));
-  const pages=await StellarMapExport.render(exportMapData(source,complete));
-  const result=await api('/api/library/export',{format,pages});
-  exportDialog.close();
-  const link=document.createElement('a');
-  link.href=result.url;
-  link.download='Knowledge-map.'+result.url.split('.').pop();
-  document.body.append(link);
-  link.click();
-  link.remove();
- });
+  $('#map-scope').disabled=$('#map-pdf').disabled=$('#map-png').disabled=true;
+  $('#map-error').textContent='';
+  bar.removeAttribute('value');
+  exportProgress.querySelector('span').textContent=t('处理中…');
+  exportProgress.hidden=false;
+  try{
+   const source=complete?await api('/api/library/topics/complete'):mapData;
+   if(signal.aborted)return;
+   if(!source?.total)throw Error(t('知识库暂无资料。'));
+   await StellarMapExport.render(exportMapData(source,complete),signal,async page=>{
+    const result=await api('/api/library/export',{format,job,...page});
+    job=result.job;
+    url=result.url;
+    bar.max=page.total;
+    bar.value=page.page+1;
+    exportProgress.querySelector('span').textContent=bar.value+' / '+bar.max;
+   });
+   if(signal.aborted||!exportDialog.open)return;
+   exportDialog.close();
+   const link=document.createElement('a');
+   link.href=url;
+   link.download='Knowledge-map.'+url.split('.').pop();
+   document.body.append(link);
+   link.click();
+   link.remove();
+  }catch(error){
+   if(!signal.aborted)$('#map-error').textContent=error.message;
+  }finally{
+   if(job)void api('/api/library/export',{job,cancel:true}).catch(()=>{});
+   exporting=null;
+   exportProgress.hidden=true;
+   $('#map-scope').disabled=false;
+   $('#map-scope').onchange();
+  }
+ };
 }
-
 function syncMapExpand(){
  const buttons=topicMapBranches.querySelectorAll('.map-domain-button');
  const expanded=mapZoom>=.75&&buttons.length>0&&[...buttons].every(button=>button.getAttribute('aria-expanded')==='true');

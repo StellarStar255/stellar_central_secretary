@@ -46,8 +46,25 @@ with tempfile.TemporaryDirectory() as folder:
     page.goto(base);expect(page.locator('#count')).to_have_text('106');page.locator('#library-open').click()
     page.locator('#library-view-map').click()
     expect(page.locator('#topic-map-total')).to_have_text('106 份资料')
+    area=page.locator('.map-domain-button').first
+    assert area.evaluate('node=>{node.click();return node.ariaExpanded==="true"}')
+    area.click()
+    page.locator('.map-focus').first.click()
+    expect(page.locator('.map-domain')).to_have_count(1)
+    page.locator('#map-back').click()
+    expect(page.locator('.map-focus').first).to_be_visible()
+    page.locator('#map-mini-toggle').click()
+    expect(page.locator('#map-mini')).to_be_visible()
+    page.locator('#map-mini-toggle').click()
+    expect(page.locator('#map-mini')).to_be_hidden()
     page.locator('#map-search').fill('Workshop cameras')
     expect(page.locator('#topic-map-total')).to_have_text('2 份资料')
+    expect(page.locator('#map-hit-count')).to_have_text('1 / 2')
+    expect(page.locator('summary mark')).to_have_count(2)
+    page.locator('#map-search').press('ArrowDown')
+    expect(page.locator('#map-hit-count')).to_have_text('2 / 2')
+    page.locator('#map-next').click()
+    expect(page.locator('#map-hit-count')).to_have_text('1 / 2')
     for fmt in ('png','pdf'):
      page.locator('#map-export').click()
      expect(page.locator('#map-scope')).to_have_value('current')
@@ -60,7 +77,9 @@ with tempfile.TemporaryDirectory() as folder:
       with Image.open(path) as image:assert image.size==(2400,1680)
      else:
       from pypdf import PdfReader
-      assert len(PdfReader(path).pages)==1
+      pdf=PdfReader(path)
+      assert len(pdf.pages)==1 and pdf.outline
+      assert 'Workshop cameras' in pdf.pages[0].extract_text()
     page.evaluate("""()=>{
       const draw=CanvasRenderingContext2D.prototype.fillText;
       window.exportLabels=[];
