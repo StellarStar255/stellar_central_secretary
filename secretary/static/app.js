@@ -639,6 +639,7 @@ $('#map-fit').onclick=fitMap;
 function setMapZoom(value){
  mapZoom=Math.max(.6,Math.min(2,Math.round(value*100)/100));
  mapTree.dataset.level=mapZoom<.75?'areas':mapZoom<.95?'topics':'details';
+ syncMapExpand();
  mapTree.style.zoom=String(mapZoom);
  $('#map-reset').textContent=Math.round(mapZoom*100)+'%';
  $('#map-minus').disabled=mapZoom<=.6;
@@ -682,7 +683,7 @@ function loadMapPosition(id){
 }
 function saveMapPosition(){
  clearTimeout(mapSaveTimer);
- if(!mapStorageKey||restorePosition||!topicMapSignature||topicMapPanel.hidden)return;
+ if(!mapStorageKey||restorePosition||!topicMapSignature||topicMapPanel.hidden||!$('#library-dialog').open)return;
  // A transient search or focus should not replace the saved overview.
  const state=mapOrigin?.query?searchOrigin:mapOrigin||searchOrigin;
  try{localStorage.setItem(mapStorageKey,JSON.stringify(state||mapPosition()))}catch{}
@@ -693,7 +694,8 @@ function scheduleMapSave(){
 }
 mapViewport.addEventListener('scroll',scheduleMapSave);
 globalThis.addEventListener?.('pagehide',saveMapPosition);
-$('#library-dialog').addEventListener('close',saveMapPosition);
+$('#library-dialog').addEventListener('cancel',saveMapPosition,true);
+$('#library-dialog').addEventListener('submit',saveMapPosition,true);
 $('#map-minus').onclick=()=>setMapZoom(mapZoom-.1);
 $('#map-plus').onclick=()=>setMapZoom(mapZoom+.1);
 $('#map-reset').onclick=()=>{
@@ -865,6 +867,12 @@ for(const format of ['png','pdf']){
  });
 }
 
+function syncMapExpand(){
+ const buttons=topicMapBranches.querySelectorAll('.map-domain-button');
+ const expanded=mapZoom>=.75&&buttons.length>0&&[...buttons].every(button=>button.getAttribute('aria-expanded')==='true');
+ mapExpand.setAttribute('aria-pressed',String(expanded));
+}
+
 function drawDomains(data){
  const groups=new Map();
  for(const topic of data.topics){
@@ -971,7 +979,7 @@ function drawDomains(data){
    else expandedDomains.delete(group.name);
    display(children.hidden);
    if(!children.hidden&&scroll)children.firstElementChild?.scrollIntoView({block:'nearest',inline:'nearest'});
-   mapExpand.setAttribute('aria-pressed',String(ordered.every(item=>expandedDomains.has(item.name))));
+   syncMapExpand();
   };
   if(mapSearch.value.trim())expandedDomains.add(group.name);
   display(expandedDomains.has(group.name));
@@ -982,10 +990,10 @@ function drawDomains(data){
  }
  topicMapBranches.replaceChildren(fragment);
  mapExpand.hidden=!ordered.length;
- mapExpand.setAttribute('aria-pressed',String(ordered.every(group=>expandedDomains.has(group.name))));
+ syncMapExpand();
  mapExpand.onclick=()=>{
-  setMapZoom(Math.max(1,mapZoom));
   const expand=mapExpand.getAttribute('aria-pressed')!=='true';
+  setMapZoom(Math.max(1,mapZoom));
   for(const button of topicMapBranches.querySelectorAll('.map-domain-button')){
    if(button.getAttribute('aria-expanded')!==String(expand))button.click();
   }
