@@ -61,8 +61,17 @@ with tempfile.TemporaryDirectory() as folder:
       assert len(PdfReader(path).pages)==1
     page.locator('#map-back').click()
     expect(page.locator('#topic-map-total')).to_have_text('106 份资料')
-    page.locator('#map-viewport').hover()
-    page.mouse.wheel(0,-50)
+    viewport=page.locator('#map-viewport')
+    viewport.hover()
+    viewport.evaluate("""node=>{
+     if(!node.dispatchEvent(new WheelEvent('wheel',{deltaX:20,deltaY:50,cancelable:true})))throw Error('Scroll was blocked');
+     const gesture=(type,scale)=>node.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{scale}));
+     gesture('gesturestart',1);
+     gesture('gesturechange',1.2);
+     gesture('gestureend',1.2);
+    }""")
+    expect(page.locator('#map-reset')).to_have_text('120%')
+    viewport.evaluate("node=>node.dispatchEvent(new WheelEvent('wheel',{deltaY:50,ctrlKey:true,cancelable:true}))")
     expect(page.locator('#map-reset')).to_have_text('110%')
     page.reload()
     page.locator('#library-open').click()

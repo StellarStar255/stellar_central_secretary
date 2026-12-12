@@ -658,12 +658,30 @@ function zoomAt(value,x,y){
  const offsetY=after?.width?ry:(y-before.top)/before.height;
  mapViewport.scrollBy(rect.left+offsetX*rect.width-x,rect.top+offsetY*rect.height-y);
 }
+let mapPinchStart=null;
 mapViewport.addEventListener('wheel',event=>{
- if(!event.deltaY||event.shiftKey||event.target.closest('select,input'))return;
+ // Keep native two-axis scrolling and momentum. Chromium reports pinch as Ctrl+wheel.
+ if(!(event.ctrlKey||event.metaKey)||!event.deltaY||event.target.closest('select,input'))return;
  event.preventDefault();
+ if(mapPinchStart!==null)return;
  const step=event.deltaMode===0?Math.min(.2,Math.abs(event.deltaY)*.002):.1;
  zoomAt(mapZoom-Math.sign(event.deltaY)*Math.max(.01,step),event.clientX,event.clientY);
 },{passive:false});
+mapViewport.addEventListener('gesturestart',event=>{
+ event.preventDefault();
+ mapPinchStart=mapZoom;
+},{passive:false});
+mapViewport.addEventListener('gesturechange',event=>{
+ event.preventDefault();
+ if(mapPinchStart===null||!Number.isFinite(event.scale)||event.scale<=0)return;
+ const rect=mapViewport.getBoundingClientRect();
+ zoomAt(mapPinchStart*event.scale,event.clientX??rect.left+rect.width/2,event.clientY??rect.top+rect.height/2);
+},{passive:false});
+mapViewport.addEventListener('gestureend',event=>{
+ event.preventDefault();
+ mapPinchStart=null;
+},{passive:false});
+$('#library-dialog').addEventListener('close',()=>{mapPinchStart=null});
 
 let mapStorageKey='',mapSaveTimer,restorePosition=null;
 function loadMapPosition(id){
@@ -1073,6 +1091,7 @@ mapPeriod.onchange=async()=>{
 };
 
 function showLibraryView(map){
+ mapPinchStart=null;
  if(!map){saveMapPosition();expandMapWindow(false)}
  $('#library-dialog').dataset.view=map?'map':'list';
  $('#library-view-list').setAttribute('aria-pressed',String(!map));

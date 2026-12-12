@@ -1672,5 +1672,5 @@
   "暂无调整建议": "No changes suggested",
   "导出高清图片，多页打包为 ZIP": "Export high-resolution images, multiple pages saved as ZIP",
   "导出 PDF": "Export PDF",
-  "滚轮缩放，拖动平移": "Scroll to zoom, drag to pan"
+  "双指滑动平移，捏合或 Ctrl + 滚轮缩放": "Scroll to pan, pinch or Ctrl + wheel to zoom"
 }
