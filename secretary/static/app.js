@@ -1308,7 +1308,6 @@ function bindLibrarySearchHistory(){
  $('#library-search-clear').onclick=()=>{
   recent=[];draft=submit=false;persist();input.focus();dismiss();
  };
- input.addEventListener('focus',()=>{if(!input.value.trim())show()});
  input.addEventListener('click',()=>{if(menu.hidden){editing=true;show()}});
  input.addEventListener('dblclick',()=>{if(!librarySearchComposing){input.select();dismiss()}});
  function changed(){
