@@ -43,7 +43,13 @@ const context={URL,AbortController,console,crypto:require('crypto').webcrypto,se
  return{ok:true,json:async()=>data};
 }};
 context.HTMLDialogElement=class {show(){}showModal(){}};
+const observed=new Set();
+context.ResizeObserver=class {
+ constructor(callback){assert.equal(typeof callback,'function')}
+ observe(target){observed.add(target)}
+};
 vm.createContext(context);for(const file of ['i18n-data.js','i18n.js','drafts.js','model-proxy-ui.js','local-paths.js','app.js'])vm.runInContext(fs.readFileSync('secretary/static/'+file,'utf8'),context);
+assert(observed.has(elements.get('#map-tree'))&&observed.has(elements.get('#map-viewport')));
 context.sampleUrl='https://catalog.example.invalid/collections/fiction/reading-list?sort=title&edition=paperback&filter=short%20stories&view=compact#chapter-two';
 for(const render of ['plainTextLinks','archiveReadingText']){
  const output=vm.runInContext(render+'("归档\\n周末阅读清单\\n"+sampleUrl+"。")',context);
