@@ -602,13 +602,42 @@ mapBack.onclick=async()=>{
  await restoreMap(mapOrigin);
  mapOrigin=null;
 };
-let mapHits=[],hitIndex=-1;
+const hitPageSize=60;
+let mapHits=[],hitIndex=-1,hitStart=-1,visibleHits=new Map();
 const hitBar=$('#map-hits');
+function clearMapHits(){
+ mapHits=[];
+ hitIndex=hitStart=-1;
+ visibleHits.clear();
+ hitBar.hidden=true;
+}
+function drawHitPage(start){
+ hitStart=start;
+ let offset=0;
+ const topics=[];
+ for(const topic of mapData.topics){
+  const first=offset;
+  offset+=topic.items.length;
+  if(offset<=start)continue;
+  if(first>=start+hitPageSize)break;
+  const items=topic.items.slice(Math.max(0,start-first),start+hitPageSize-first);
+  topics.push({...topic,items});
+ }
+ drawDomains({...mapData,topics});
+ highlightMapHits(mapSearch.value.trim());
+ visibleHits=new Map([...topicMapBranches.querySelectorAll('.topic-map-item')].map(node=>[node.dataset.mapItem,node]));
+ $('#map-pages').hidden=mapHits.length<=hitPageSize;
+ $('#map-page-range').textContent=(start+1)+'–'+Math.min(mapHits.length,start+hitPageSize);
+ $('#map-page-prev').disabled=!start;
+ $('#map-page-next').disabled=start+hitPageSize>=mapHits.length;
+}
 function moveHit(step){
  if(!mapHits.length)return;
- mapHits[hitIndex]?.classList.remove('map-current');
+ visibleHits.get(mapHits[hitIndex])?.classList.remove('map-current');
  hitIndex=(hitIndex+step+mapHits.length)%mapHits.length;
- const target=mapHits[hitIndex],branch=target.closest('details');
+ const start=Math.floor(hitIndex/hitPageSize)*hitPageSize;
+ if(start!==hitStart)drawHitPage(start);
+ const target=visibleHits.get(mapHits[hitIndex]),branch=target.closest('details');
  if(mapZoom<.95)setMapZoom(1);
  if(branch.parentElement.hidden)branch.closest('.map-domain').querySelector('.map-domain-button').click();
  branch.open=true;
@@ -616,13 +645,15 @@ function moveHit(step){
  $('#map-hit-count').textContent=(hitIndex+1)+' / '+mapHits.length;
  target.scrollIntoView({block:'center',inline:'center'});
 }
-function indexMapHits(query){
- const previous=mapHits[hitIndex]?.dataset.mapItem;
- mapHits[hitIndex]?.classList.remove('map-current');
- mapHits=[];
- hitBar.hidden=true;
- hitIndex=-1;
- if(!query)return;
+function indexMapHits(){
+ const previous=mapHits[hitIndex];
+ clearMapHits();
+ mapHits=mapData.topics.flatMap(topic=>topic.items.map(item=>item.id));
+ hitBar.hidden=false;
+ hitIndex=mapHits.indexOf(previous);
+ moveHit(hitIndex<0?1:0);
+}
+function highlightMapHits(query){
  const terms=query.split(/\s+/).sort((a,b)=>b.length-a.length);
  const pattern=new RegExp(terms.map(term=>term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'giu');
  for(const node of topicMapBranches.querySelectorAll('summary strong,.topic-map-tags button,.topic-map-item')){
@@ -636,14 +667,10 @@ function indexMapHits(query){
    offset=match.index+match[0].length;
   }
   if(offset)node.replaceChildren(...pieces,value.slice(offset));
-  if(node.dataset.mapItem)mapHits.push(node);
- }
- if(mapHits.length){
-  hitBar.hidden=false;
-  hitIndex=mapHits.findIndex(node=>node.dataset.mapItem===previous);
-  moveHit(hitIndex<0?1:0);
  }
 }
+$('#map-page-prev').onclick=()=>moveHit(hitStart-hitPageSize-hitIndex);
+$('#map-page-next').onclick=()=>moveHit(hitStart+hitPageSize-hitIndex);
 $('#map-prev').onclick=()=>moveHit(-1);
 $('#map-next').onclick=()=>moveHit(1);
 mapSearch.onkeydown=event=>{
@@ -653,7 +680,7 @@ mapSearch.onkeydown=event=>{
  moveHit(event.key==='ArrowUp'||event.shiftKey?-1:1);
 };
 mapSearch.oninput=event=>{
- indexMapHits('');
+ clearMapHits();
  clearTimeout(mapSearchTimer);
  ++topicMapRevision;
  if(!searchOrigin&&mapSearch.value)searchOrigin=mapPosition();
@@ -737,6 +764,9 @@ let mapStorageKey='',mapSaveTimer,restorePosition=null;
 function loadMapPosition(id){
  if(!id||mapStorageKey==='stellar.map.'+id)return;
  mapStorageKey='stellar.map.'+id;
+ let showMini=false;
+ try{showMini=localStorage.getItem(mapStorageKey+'.mini')==='true'}catch{}
+ setMiniVisible(showMini);
  try{
   const state=JSON.parse(localStorage.getItem(mapStorageKey));
   if(!state||![state.zoom,state.left,state.top].every(Number.isFinite))return;
@@ -822,10 +852,16 @@ const miniObserver=new ResizeObserver(refreshMini);
 miniObserver.observe(mapTree);
 miniObserver.observe(mapViewport);
 mapViewport.addEventListener('scroll',miniPosition);
-miniToggle.onclick=()=>{
- mini.hidden=!mini.hidden;
- miniToggle.setAttribute('aria-pressed',String(!mini.hidden));
+function setMiniVisible(show){
+ mini.hidden=!show;
+ miniToggle.setAttribute('aria-pressed',String(show));
  refreshMini();
+}
+miniToggle.onclick=()=>{
+ setMiniVisible(mini.hidden);
+ if(mapStorageKey){
+  try{localStorage.setItem(mapStorageKey+'.mini',String(!mini.hidden))}catch{}
+ }
 };
 function jumpMini(event){
  const rect=mini.getBoundingClientRect();
@@ -1226,21 +1262,24 @@ async function renderTopicMap(){
    const active=document.activeElement;
    const selected=active?.closest('.topic-map-branch')?.dataset.category;
    const left=mapViewport.scrollLeft,top=mapViewport.scrollTop;
-   drawDomains(data);
+   if(search&&data.total)indexMapHits();
+   else{
+    clearMapHits();
+    drawDomains(data);
+   }
    topicMapSignature=signature;
    if(!left&&!top&&!focusedDomain&&!search&&mapTree.classList.contains('split')){
     const root=mapTree.querySelector('.topic-map-root');
     const delta=root.getBoundingClientRect().left-mapViewport.getBoundingClientRect().left;
     mapViewport.scrollLeft+=delta+(root.getBoundingClientRect().width-mapViewport.clientWidth)/2;
-   }else mapViewport.scrollTo(left,top);
-   indexMapHits(search);
+   }else if(!search)mapViewport.scrollTo(left,top);
    if(selected){
     const branch=[...topicMapBranches.querySelectorAll('details')].find(node=>node.dataset.category===selected);
     const item=active.dataset.mapItem&&branch?.querySelector('[data-map-item="'+active.dataset.mapItem+'"]');
     (item||branch?.querySelector('summary')||mapExpand).focus({preventScroll:true});
    }
   }
-  if(search&&!mapHits.length&&data.total)indexMapHits(search);
+  if(search&&!mapHits.length&&data.total)indexMapHits();
   StellarLibraryPreview.sync(allItems);
   if(restorePosition){
    mapViewport.scrollTo(restorePosition.left,restorePosition.top);

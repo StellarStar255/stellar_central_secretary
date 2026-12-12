@@ -55,8 +55,37 @@ with tempfile.TemporaryDirectory() as folder:
     expect(page.locator('.map-focus').first).to_be_visible()
     page.locator('#map-mini-toggle').click()
     expect(page.locator('#map-mini')).to_be_visible()
-    page.locator('#map-mini-toggle').click()
-    expect(page.locator('#map-mini')).to_be_hidden()
+    for enabled in (True,False):
+     page.reload()
+     expect(page.locator('#count')).to_have_text('106')
+     page.locator('#library-open').click()
+     page.locator('#library-view-map').click()
+     expect(page.locator('#topic-map-total')).to_have_text('106 份资料')
+     expect(page.locator('#map-mini-toggle')).to_have_attribute('aria-pressed',str(enabled).lower())
+     if enabled:
+      expect(page.locator('#map-mini')).to_be_visible()
+      page.locator('#map-mini-toggle').click()
+     expect(page.locator('#map-mini')).to_be_hidden()
+    page.locator('#map-search').fill('Other record')
+    expect(page.locator('#map-hit-count')).to_have_text('1 / 105')
+    expect(page.locator('.topic-map-item')).to_have_count(60)
+    page.locator('#map-search').press('ArrowUp')
+    expect(page.locator('#map-hit-count')).to_have_text('105 / 105')
+    expect(page.locator('.topic-map-item')).to_have_count(45)
+    page.locator('#map-search').press('ArrowDown')
+    expect(page.locator('#map-hit-count')).to_have_text('1 / 105')
+    page.locator('#map-page-next').click()
+    expect(page.locator('#map-hit-count')).to_have_text('61 / 105')
+    page.locator('#map-page-prev').click()
+    expect(page.locator('#map-hit-count')).to_have_text('1 / 105')
+    page.evaluate("""async()=>{
+     const title='陶艺'.repeat(2150)+'End',rows=[];
+     const topics=[{name:'Clay',count:1,items:[{title}]}];
+     await StellarMapExport.render({total:1,groups:[{name:'Art',count:1,colorIndex:0,topics}]},
+      new AbortController().signal,async page=>rows.push(...page.lines));
+     if(rows.some(row=>row[2]>775)||rows.filter(row=>row[3]===13).map(row=>row[0]).join('')!==title)
+      throw Error('Long title clipped');
+    }""")
     page.locator('#map-search').fill('Workshop cameras')
     expect(page.locator('#topic-map-total')).to_have_text('2 份资料')
     expect(page.locator('#map-hit-count')).to_have_text('1 / 2')

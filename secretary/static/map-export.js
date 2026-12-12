@@ -20,62 +20,62 @@ globalThis.StellarMapExport=(()=>{
 
  async function layout(context,groups,signal){
   let batchStart=performance.now();
-  const columns=[[]];
+  const columns=[[]],available=height-160;
   let used=0;
-  const available=height-160;
+  function nextColumn(){
+   if(used)columns.push([]);
+   used=0;
+  }
+  function add(row){
+   columns.at(-1).push(row);
+   used+=row.height;
+  }
   for(const {name,count,topics,colorIndex} of groups){
    const color=palette[colorIndex%palette.length];
    context.font=font(18,600);
    const title=wrap(context,name,columnWidth-84);
    const header={title,name,color,count,height:24+title.length*23};
-   if(!topics.length){
-    if(used+header.height>available){
-     columns.push([]);
-     used=0;
-    }
-    columns.at(-1).push(header);
-    used+=header.height;
-    continue;
+   // Repeated headings must leave room for at least one line of the item.
+   const repeatHeader=title.length<=8?header:{...header,title:[title[0]+'…'],height:47};
+   if(used+header.height+(topics.length?30:0)>available)nextColumn();
+   for(let i=0;i<title.length;i+=28){
+    if(i)nextColumn();
+    const part=title.slice(i,i+28);
+    add({...header,title:part,height:24+part.length*23});
    }
-   let needHeader=true;
    for(const topic of topics){
     const entries=[{name:topic.name,count:topic.count}];
     for(const item of topic.items)entries.push({name:item.title,detail:true});
-    let topicRow;
+    let repeatTopic;
     for(const entry of entries){
      if(performance.now()-batchStart>32){
       await new Promise(resolve=>setTimeout(resolve,0));
       if(signal.aborted)return [];
       batchStart=performance.now();
      }
-     const size=entry.detail?13:15;
-     context.font=font(size);
+     context.font=font(entry.detail?13:15);
      const lines=wrap(context,entry.name,columnWidth-105);
      const row={...entry,lines,color,height:lines.length*20+10};
-     if(!entry.detail)topicRow=row;
-     if(used+row.height+(needHeader?header.height:0)>available){
-      columns.push([]);
-      used=0;
-      needHeader=true;
-      if(entry.detail){
-       columns.at(-1).push(header,topicRow);
-       used=header.height+topicRow.height;
-       needHeader=false;
+     if(!entry.detail)repeatTopic=lines.length<=8?row:{...row,lines:[lines[0]+'…'],height:30};
+     const overhead=repeatHeader.height+(entry.detail?repeatTopic.height:0);
+     // Keep normal rows together. Split oversized ones only at measured line breaks.
+     let offset=0;
+     while(offset<lines.length){
+      if(available-used<30||(offset===0&&used+row.height>available&&overhead+row.height<=available)){
+       nextColumn();
+       add(repeatHeader);
+       if(entry.detail)add(repeatTopic);
       }
+      const capacity=Math.floor((available-used-10)/20);
+      const part=lines.slice(offset,offset+capacity);
+      add({...row,lines:part,height:part.length*20+10,count:offset?undefined:row.count});
+      offset+=part.length;
      }
-     if(needHeader){
-      columns.at(-1).push(header);
-      used+=header.height;
-      needHeader=false;
-     }
-     columns.at(-1).push(row);
-     used+=row.height;
     }
    }
   }
   return columns;
  }
-
  function paint(context,columns,index,total,data){
   const lines=[];
   function draw(text,x,y,size,row,index){
