@@ -28,8 +28,16 @@ with tempfile.TemporaryDirectory() as root:
     card=page.locator('#detail-attachments .material-card[data-batch]:not([data-batch=""])').first;card.locator('summary').click()
     expect(card.get_by_role('button',name='默认程序打开')).to_be_visible();card.get_by_role('button',name='默认程序打开').click()
     expect(card.get_by_role('button',name='保存修改回归档')).to_be_visible();assert opened and opened[0][0].name=='Research workbook.xlsx'
+    # Both opens show identical text. Wait for the first notification to
+    # disappear so the second click cannot match an earlier completion.
+    notification=page.locator('#toast.show')
+    expect(notification).to_contain_text('已在默认程序中打开')
+    expect(notification).to_have_count(0,timeout=10000)
     target=opened[0][0];target.write_bytes(sheet('ChangedCell'))
-    card.get_by_role('button',name='默认程序打开').click();expect(page.locator('#toast')).to_contain_text('已在默认程序中打开')
+    with page.expect_response('**/editor/open') as reopened:
+     card.get_by_role('button',name='默认程序打开').click()
+    assert reopened.value.ok and len(opened)==2 and opened[-1]==(target,False)
+    expect(notification).to_contain_text('已在默认程序中打开')
     assert target.read_bytes()==sheet('ChangedCell')
     card.get_by_role('button',name='保存修改回归档').click();expect(page.locator('#toast')).to_contain_text('文件修改已保存')
     current=service.item_detail(parent['id']);assert len(current['additions'])==1 and current['additions'][0]['id']==batch['id']
