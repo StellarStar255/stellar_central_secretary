@@ -19,16 +19,26 @@ def cache_path(parts):
     return any(parts[:len(prefix)] == prefix for prefix in CACHE_DIRS)
 
 
-def idle(profile):
+def usage(profile):
+    """An orphaned lock is inconclusive. Never remove it or assume Chrome has exited."""
     from . import browser_session, browser_reader
-    if any(os.path.lexists(profile/name) for name in ('SingletonLock','SingletonSocket')):
-        return False
-    chrome=browser_reader.chrome_executable()
     try:
-        return not (browser_session.active_port_session(profile,browser_reader.debug_info)
-                    or browser_session.owned_processes(profile,chrome,check_usage=True))
+        chrome=browser_reader.chrome_executable()
+        if (browser_reader.saved_session(profile)
+                or browser_session.active_port_session(profile,browser_reader.debug_info)
+                or browser_session.owned_processes(profile,chrome,check_usage=True)):
+            return 'running'
+        for name in ('SingletonLock','SingletonSocket'):
+            try:(profile/name).lstat()
+            except FileNotFoundError:continue
+            return 'locked'
+        return 'idle' if chrome else 'unknown'
     except (OSError,ValueError,subprocess.TimeoutExpired):
-        return False
+        return 'unknown'
+
+
+def idle(profile):
+    return usage(profile)=='idle'
 
 
 def unused(path):

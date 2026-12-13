@@ -163,10 +163,11 @@ class Storage:
             self.plans[token]={'created':time.time(),'resets':keys,'items':{item['id']:item for item in items}}
             legacy=[{k:entry[k] for k in ('id','folder','created','size')} for entry in self.service.backups.entries()
                     if not entry.get('library_id') and not entry.get('index_issue')]
-            return {'profiles':profiles,'cache_limit':browser_storage.settings(self.service.archive.root),'legacy':legacy,'token':token,'expires_in':600,'items':[{key:value for key,value in item.items() if key not in ('paths','directory','fingerprint')} for item in items],'overview':self.overview()}
+            return {'profiles':profiles,'cache_limit':browser_storage.settings(self.service.archive.root),'offline_limit':browser_storage.settings(self.service.archive.root,'offline_limit'),'legacy':legacy,'token':token,'expires_in':600,'items':[{key:value for key,value in item.items() if key not in ('paths','directory','fingerprint')} for item in items],'overview':self.overview()}
     def configure_browser(self,body):
         with self.lock:
-            return browser_storage.configure(self.service.archive.root,body.get('limit'))
+            root=self.service.archive.root
+            return browser_storage.configure(root,body.get('limit'),body.get('offline_limit',browser_storage.settings(root,'offline_limit')))
 
     def reset_browser(self,body):
         token=body.get('token');profile=body.get('profile')

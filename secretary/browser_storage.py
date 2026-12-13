@@ -18,6 +18,7 @@ from .backup_workspace import _plain
 MIB = 1024**2
 LIMITS = (0, 64, 128, 256, 512, 1024)
 DEFAULT_LIMIT = 256
+OFFLINE = ('Default','Service Worker','CacheStorage')
 WARNING = 1_000_000_000
 # Only standalone downloaded model payloads. Never remove component registries,
 # installed extensions, security lists, site databases or offline content.
@@ -35,7 +36,7 @@ def category(parts):
         return 'models'
     if parts[0] in PACKAGES:
         return 'packages'
-    if len(parts)>3 and parts[:3]==('Default','Service Worker','CacheStorage'):
+    if len(parts)>3 and parts[:3]==OFFLINE:
         return 'offline'
     if copies.cache_path(parts):
         return 'cache'
@@ -117,7 +118,9 @@ def scan(service, *, details=False):
         base=service.archive.root/profile
         if not _plain(base,stat.S_ISDIR) or base.is_mount():
             continue
-        idle=allowed(base,service.backups) and not service.captures and copies.idle(base)
+        state=('protected' if not allowed(base,service.backups) else
+               'capturing' if service.captures else copies.usage(base))
+        idle=state=='idle'
         hosts=bucket_hosts(base) if details else {}
         directories=Counter()
         sites=Counter()
@@ -142,29 +145,29 @@ def scan(service, *, details=False):
         for kind,paths in groups.items():
             choices.append(('browser_'+kind,profile,paths))
         if details:
-            reports.append(dict(profile=profile,idle=idle,bytes=total,sites=sites.most_common(),
+            reports.append(dict(profile=profile,idle=idle,state=state,bytes=total,sites=sites.most_common(),
                                 directories=[[kind,name,size] for (kind,name),size in directories.most_common()]))
     return reports,choices
 
 
-def settings(root):
+def settings(root,key='limit'):
     path=root/'browser-storage.json'
     try:
-        if not _plain(path,stat.S_ISREG):return 0 if os.path.lexists(path) else DEFAULT_LIMIT
-        limit=json.loads(path.read_text(encoding='utf-8'))['limit']
+        if not _plain(path,stat.S_ISREG):return 0 if os.path.lexists(path) else (DEFAULT_LIMIT if key=='limit' else 0)
+        limit=json.loads(path.read_text(encoding='utf-8'))[key]
         if type(limit) is int and limit in LIMITS:return limit
     except (OSError,TypeError,ValueError,KeyError):pass
     return 0
 
 
-def configure(root,limit):
-    if type(limit) is not int or limit not in LIMITS:raise ValueError('无效的请求')
+def configure(root,limit,offline_limit):
+    if any(type(n) is not int or n not in LIMITS for n in (limit,offline_limit)):raise ValueError('无效的请求')
     with tempfile.NamedTemporaryFile(dir=root,delete=False,mode='w',encoding='utf-8') as stream:
-        json.dump({'limit':limit},stream)
+        json.dump({'limit':limit,'offline_limit':offline_limit},stream)
     tmp=Path(stream.name)
     try:tmp.replace(root/'browser-storage.json')
     finally:tmp.unlink(missing_ok=True)
-    return {'limit':limit}
+    return {'limit':limit,'offline_limit':offline_limit}
 
 
 def recognized(base):
@@ -198,36 +201,49 @@ def reset(service,profile,expected):
 
 
 def maintain(service):
-    """Apply a per-profile soft budget to disposable caches only, while idle."""
-    limit=settings(service.archive.root)*MIB
+    """Apply independent budgets. Offline storage is never automatically cleared by default."""
+    root=service.archive.root
+    limits={key:settings(root,key)*MIB for key in ('limit','offline_limit')}
+    if not any(limits.values()) or service.captures or service.stopping:return 0
     removed=0
-    if not limit or service.captures or service.stopping:return removed
     for name in copies.PROFILES:
-        base=service.archive.root/name
+        base=root/name
         if not allowed(base,service.backups) or not recognized(base) or not copies.idle(base):continue
-        groups=defaultdict(list)
-        # Stay out of unrelated data even for very large profiles.
-        for group in (*copies.CACHE_DIRS,*((package,) for package in PACKAGES)):
-            folder=base.joinpath(*group)
-            if len(group)>1 and (not _plain(folder.parent,stat.S_ISDIR) or folder.parent.is_mount()):continue
-            if not _plain(folder,stat.S_ISDIR) or folder.is_mount():continue
-            for path,info in entries(folder):
-                groups[group].append((path,info))
-        size=sum(info.st_size for group in groups.values() for _,info in group)
-        if size<=limit:continue
-        for group in sorted(groups.values(),key=lambda g:max(info.st_mtime for _,info in g)):
-            if size<=limit:break
-            with service.lock,service.backups.lock:
-                if (service.captures or service.stopping or not allowed(base,service.backups)
-                        or not copies.idle(base) or settings(service.archive.root)*MIB!=limit):break
-                for path,info in group:
-                    if (path.resolve()!=base.resolve()/path.relative_to(base)
-                            or copies.identity(path.lstat())!=copies.identity(info)):
-                        raise ValueError(STALE)
-                if not copies.idle(base):break
-                for path,info in group:
-                    if copies.identity(path.lstat())!=copies.identity(info):raise ValueError(STALE)
-                    path.unlink()
-                    size-=info.st_size
-                    removed+=info.st_size
+        for key,limit in limits.items():
+            if not limit:continue
+            folders=[OFFLINE] if key=='offline_limit' else [*copies.CACHE_DIRS,*((p,) for p in PACKAGES)]
+            removed+=_trim(service,base,key,limit,folders)
+    return removed
+
+
+def _trim(service,base,key,limit,folders):
+    removed=0
+    groups={}
+    for parts in folders:
+        folder=base
+        for part in parts:
+            folder=folder/part
+            if not _plain(folder,stat.S_ISDIR) or folder.is_mount():break
+        else:
+            # CacheStorage indexes and payloads form one unit. Skip incomplete trees.
+            try:group=[(p,i) for p,i in entries(folder,strict=True) if stat.S_ISREG(i.st_mode)]
+            except (ValueError,OSError):continue
+            if group:groups[parts]=group
+    size=sum(info.st_size for group in groups.values() for _,info in group)
+    if size<=limit:return 0
+    for group in sorted(groups.values(),key=lambda g:max(info.st_mtime for _,info in g)):
+        if size<=limit:break
+        with service.lock,service.backups.lock:
+            if (service.captures or service.stopping or not allowed(base,service.backups)
+                    or not copies.idle(base) or settings(service.archive.root,key)*MIB!=limit):break
+            for path,info in group:
+                if (path.resolve()!=base.resolve()/path.relative_to(base)
+                        or copies.identity(path.lstat())!=copies.identity(info)):
+                    raise ValueError(STALE)
+            if not copies.idle(base):break
+            for path,info in group:
+                if copies.identity(path.lstat())!=copies.identity(info):raise ValueError(STALE)
+                path.unlink()
+                size-=info.st_size
+                removed+=info.st_size
     return removed

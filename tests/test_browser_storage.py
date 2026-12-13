@@ -24,8 +24,8 @@ class BrowserStorageTest(unittest.TestCase):
         (self.web/'Local State').write_text('{}')
         self.chat.mkdir()
         (self.chat/'Local State').write_text('{}')
-        idle=patch.object(storage_copies,'idle',return_value=True)
-        self.idle=idle.start()
+        idle=patch.object(storage_copies,'usage',return_value='idle')
+        self.usage=idle.start()
         self.addCleanup(idle.stop)
 
     def file(self,name,size=7,profile=None):
@@ -84,9 +84,9 @@ class BrowserStorageTest(unittest.TestCase):
         self.assertEqual(choice['bytes'],300*bs.MIB)
         request=dict(token=plan['token'],ids=[choice['id']],confirmed=True)
         with self.assertRaises(ValueError):self.storage.clean(dict(request,confirmed=False))
-        self.idle.return_value=False
+        self.usage.return_value='running'
         with self.assertRaises(ValueError):self.storage.clean(request)
-        self.idle.return_value=True
+        self.usage.return_value='idle'
         extra=self.file('Default/Service Worker/CacheStorage/catalog/extra')
         with self.assertRaises(ValueError):self.storage.clean(request)
         self.assertTrue(target.exists())
@@ -109,9 +109,9 @@ class BrowserStorageTest(unittest.TestCase):
             with self.assertRaises(ValueError):self.storage.configure_browser({'limit':limit})
         self.storage.configure_browser({'limit':64})
         self.assertEqual(bs.settings(self.root),64)
-        self.idle.return_value=False
+        self.usage.return_value='running'
         self.assertEqual(bs.maintain(self.service),0)
-        self.idle.return_value=True
+        self.usage.return_value='idle'
         self.assertEqual(bs.maintain(self.service),40*bs.MIB)
         self.assertFalse(a.exists())
         self.assertTrue(all(p.exists() for p in (b,other,model)))
@@ -119,15 +119,63 @@ class BrowserStorageTest(unittest.TestCase):
         self.file('component_crx_cache/pack',88*bs.MIB)
         self.assertEqual(bs.maintain(self.service),0)
 
+    def test_offline_budget_is_independent_and_opt_in(self):
+        path='Default/Service Worker/CacheStorage/catalog/body'
+        large=self.file(path,65*bs.MIB)
+        keep=[self.file(path,64*bs.MIB,self.chat),self.file('Default/Network/Cookies'),
+              self.file('Default/Service Worker/Database/store'),self.file('Default/Cache/index',80*bs.MIB)]
+        (self.root/'browser-storage.json').write_text('{"limit":0}')
+        self.assertEqual(self.storage.preview()['offline_limit'],0)
+        self.assertEqual(bs.maintain(self.service),0)
+        for bad in [True,None,-1,1,'64']:
+            with self.assertRaises(ValueError):self.storage.configure_browser(dict(limit=0,offline_limit=bad))
+        self.storage.configure_browser(dict(limit=0,offline_limit=64))
+        self.storage.configure_browser(dict(limit=0))
+        self.assertEqual(self.storage.preview()['offline_limit'],64)
+        for state in ['running','locked','unknown']:
+            self.usage.return_value=state
+            self.assertEqual(bs.maintain(self.service),0)
+            self.assertFalse(self.storage.preview()['items'])
+        self.usage.return_value='idle'
+        self.assertEqual(bs.maintain(self.service),65*bs.MIB)
+        self.assertFalse(large.exists())
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertEqual(bs.maintain(self.service),0)
+
+    def test_offline_cache_skips_links_and_active_capture(self):
+        large=self.file('Default/Service Worker/CacheStorage/shelf/data',80*bs.MIB)
+        self.storage.configure_browser(dict(limit=0,offline_limit=64))
+        self.service.captures['reading']=True
+        try:
+            self.assertEqual(bs.maintain(self.service),0)
+            self.assertTrue(all(p['state']=='capturing' for p in self.storage.preview()['profiles']))
+            with self.assertRaises(ValueError):self.service.close_capture_browsers(profile=self.web.name)
+        finally:self.service.captures.clear()
+        marker=self.file('Default/Local Storage/books')
+        try:(large.parent/'link').symlink_to(marker)
+        except OSError:self.skipTest('links not supported')
+        self.assertEqual(bs.maintain(self.service),0)
+        self.assertTrue(marker.exists() and large.exists())
+
+    def test_scoped_close_does_not_fall_back_to_all_profiles(self):
+        for invalid in ('','../other','other'):
+            with self.assertRaises(ValueError):self.service.close_capture_browsers(profile=invalid)
+        with patch('secretary.browser_reader.existing_session',return_value=None) as session:
+            self.assertEqual(self.service.close_capture_browsers(profile=self.web.name),{'closed':0})
+            session.assert_called_once_with(self.web)
+        with patch('secretary.browser_reader.existing_session',return_value={'endpoint':'http://127.0.0.1:1234'}), \
+             patch('secretary.browser_session.owned_processes',return_value=[{'pid':11,'endpoint':'http://127.0.0.1:4321'}]):
+            self.assertEqual(self.service.close_capture_browsers(profile=self.web.name),{'closed':0})
+
     def test_reset_requires_current_idle_profile_and_confirmation(self):
         self.file('Default/Cookies')
         plan=self.storage.preview()
         req=self.request(plan)
         for invalid in [dict(req,confirmed=False),dict(req,profile='../files'),dict(req,confirm_profile=self.chat.name)]:
             with self.assertRaises(ValueError):self.storage.reset_browser(invalid)
-        self.idle.return_value=False
+        self.usage.return_value='running'
         with self.assertRaises(ValueError):self.storage.reset_browser(req)
-        self.idle.return_value=True
+        self.usage.return_value='idle'
         self.file('Default/History')
         with self.assertRaises(ValueError):self.storage.reset_browser(req)
         self.assertTrue(self.web.exists())
@@ -161,11 +209,11 @@ class BrowserStorageTest(unittest.TestCase):
     def test_budget_change_and_reopen_during_maintenance(self):
         path=self.file('Default/Cache/data',70*bs.MIB)
         self.storage.configure_browser({'limit':64})
-        self.idle.side_effect=lambda base:base==self.web
+        self.usage.side_effect=lambda base:'idle' if base==self.web else 'running'
         self.assertEqual(bs.maintain(self.service),70*bs.MIB)
         self.assertFalse(path.exists())
         path=self.file('Default/Cache/data',70*bs.MIB)
-        self.idle.side_effect=[False,True,False]
+        self.usage.side_effect=['running','idle','running']
         self.assertEqual(bs.maintain(self.service),0)
         self.assertTrue(path.exists())
 
@@ -178,3 +226,21 @@ class BrowserStorageTest(unittest.TestCase):
             self.assertEqual(bs.maintain(self.service),0)
             with self.assertRaises(ValueError):self.storage.reset_browser(self.request(plan))
             self.assertTrue(cache.exists())
+
+
+class ProfileUsageTest(unittest.TestCase):
+    def test_lock_alone_is_not_evidence_of_a_live_browser(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('secretary.browser_reader.chrome_executable',return_value='chrome'), \
+             patch('secretary.browser_session.owned_processes',return_value=[]) as processes:
+            profile=Path(tmp)
+            self.assertEqual(storage_copies.usage(profile),'idle')
+            lock=profile/'SingletonLock'
+            lock.touch()
+            self.assertEqual(storage_copies.usage(profile),'locked')
+            with patch('secretary.browser_reader.saved_session',return_value={'confirmed':True}):
+                self.assertEqual(storage_copies.usage(profile),'running')
+            processes.return_value=[{'pid':17}]
+            self.assertEqual(storage_copies.usage(profile),'running')
+            processes.side_effect=OSError()
+            self.assertEqual(storage_copies.usage(profile),'unknown')
+            self.assertTrue(lock.exists())

@@ -109,13 +109,13 @@ class SnapshotTests(unittest.TestCase):
         groups=self.storage.overview()['groups']
         self.assertEqual(groups['browser_cache']['bytes'],5)
         self.assertEqual(groups['browser_data']['bytes'],4)
-        with patch.object(storage_copies,'idle',return_value=True) as idle:
+        with patch.object(storage_copies,'usage',return_value='idle') as idle:
             plan=self.storage.preview()
             choice,=plan['items']
             request=dict(token=plan['token'],ids=[choice['id']],confirmed=True)
-            idle.return_value=False
+            idle.return_value='running'
             with self.assertRaises(ValueError):self.storage.clean(request)
-            idle.return_value=True
+            idle.return_value='idle'
             self.storage.clean(request)
         self.assertFalse(file.exists())
         self.assertTrue(cookies.exists())

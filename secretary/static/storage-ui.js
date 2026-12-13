@@ -46,21 +46,32 @@
   for(const value of [0,64,128,256,512,1024]){
    limit.add(new Option(value?value+' MiB':t('关闭'),value,false,value===plan.cache_limit));
   }
+  const offlineLimit=limit.cloneNode(true);
+  offlineLimit.id='browser-offline-limit';
+  offlineLimit.value=String(plan.offline_limit??0);
+  const offlineLabel=node('label',t('离线缓存自动清理上限'));
+  offlineLabel.htmlFor=offlineLimit.id;
   const label=node('label',t('每个浏览器的缓存上限'));
   label.htmlFor=limit.id;
   const status=node('span');
   status.setAttribute('role','status');
   const save=action(t('保存设置'),async()=>{
-   save.disabled=limit.disabled=true;
+   save.disabled=limit.disabled=offlineLimit.disabled=true;
    try{
-    await api('/api/storage/browser-settings',{limit:Number(limit.value)});
+    await api('/api/storage/browser-settings',{limit:Number(limit.value),offline_limit:Number(offlineLimit.value)});
     status.textContent=t('已保存');
    }catch(error){status.textContent=t(error.message)}
-   finally{save.disabled=limit.disabled=false}
+   finally{save.disabled=limit.disabled=offlineLimit.disabled=false}
   });
-  limit.onchange=()=>{status.textContent=''};
-  form.append(label,limit,save,status);
-  section.append(form,node('p',t('启动时和每 6 小时检查，仅在浏览器关闭后清理超限缓存。'),'muted'));
+  offlineLimit.onchange=limit.onchange=()=>{status.textContent=''};
+  const control=(label,select)=>{
+   const pair=node('div',null,'profile-line');
+   pair.append(label,select);
+   return pair;
+  };
+  form.append(control(label,limit),control(offlineLabel,offlineLimit),save,status);
+  section.append(form,node('p',t('启用后，超过上限会清空该浏览器的全部网站离线缓存，部分网站需重新联网。'),'muted'));
+  section.append(node('p',t('启动时和每 6 小时检查，仅在浏览器关闭后清理超限缓存。'),'muted'));
   const cards=node('div',null,'profile-cards');
   for(const profile of plan.profiles){
    const card=node('section',null,'profile-card');
@@ -72,19 +83,34 @@
     const [kind,name,bytes]=profile.directories[0];
     card.append(node('p',folderTitle(kind,name)+' · '+size(bytes),'muted'));
    }
-   card.append(node('p',profile.idle?t('可清理空间')+' · '+size(available):t('请先关闭专用浏览器，再重新扫描。')));
+   const reasons={
+    running:'请先关闭专用浏览器，再重新扫描。',
+    locked:'检测到浏览器锁，可能是异常退出后残留。请重新打开并正常退出该浏览器，再扫描。',
+    unknown:'无法核实浏览器状态，请检查 Chrome 和进程访问权限后重新扫描。',
+    protected:'浏览器目录与备份目录重叠，已暂停清理。',
+    capturing:'请先停止所有网页读取，再关闭专用浏览器。'
+   };
+   card.dataset.state=profile.state;
+   card.append(node('p',profile.idle?t('可清理空间')+' · '+size(available):t(reasons[profile.state]||reasons.unknown)));
+   if(!profile.idle){
+    const close=profile.state==='running';
+    const retry=action(t(close?'关闭并重新扫描':'重新扫描'),()=>close?askClose(profile):load());
+    retry.dataset.retryProfile=profile.profile;
+    card.append(retry);
+   }
    card.append(breakdown(t('目录占用'),profile.directories.map(([kind,name,bytes])=>[folderTitle(kind,name),bytes])));
    if(profile.sites.length)card.append(breakdown(t('可识别的网站（已计入目录）'),profile.sites));
    const offline=plan.items.find(item=>item.name===profile.profile&&item.kind==='browser_offline');
-   if(offline){
-    const clear=action(t('清理网站离线缓存')+' · '+size(offline.bytes),()=>{
+   const bytes=profile.directories.find(([kind])=>kind==='offline')?.[2]||0;
+   const clear=action(t('清理网站离线缓存')+' · '+size(bytes),()=>{
      if(busy||pendingCleanup||!plan?.items.includes(offline))return;
      showConfirmation([offline.id],profileTitle(profile.profile)+' · '+t('网站离线缓存')+' · '+size(offline.bytes),
       t('离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。'));
     });
-    clear.dataset.offlineProfile=profile.profile;
-    card.append(clear);
-   }
+   clear.dataset.offlineProfile=profile.profile;
+   clear.disabled=!offline;
+   card.append(clear);
+   if(profile.idle&&!offline)card.append(node('p',t(bytes?'重新扫描':'没有网站离线缓存。'),'muted'));
    if(profile.resettable){
     const reset=action(t('重置此浏览器'),()=>askReset(profile));
     reset.dataset.resetProfile=profile.profile;
@@ -96,6 +122,27 @@
   if(plan.items.some(item=>item.kind==='browser_models')){
    section.append(node('p',t('模型文件可重新下载，不会自动清理。'),'muted'));
   }
+ }
+ function askClose(profile){
+  if(busy||pendingCleanup||!plan?.profiles.includes(profile))return;
+  const title=t('关闭并重新扫描');
+  showConfirmation([],profileTitle(profile.profile),t('将关闭此专用浏览器的所有标签页。请先保存工作，登录资料会保留。'),title,async()=>{
+   busy=true;selection();
+   const button=field('[data-retry-profile="'+profile.profile+'"]');
+   button.disabled=true;
+   button.textContent=t('正在处理…');
+   try{await api('/api/storage/browser-close',{profile:profile.profile,confirmed:true})}
+   catch(error){field('[data-storage-status]').textContent=error.message}
+   try{
+    await scan();
+    const current=plan.profiles.find(p=>p.profile===profile.profile);
+    if(current?.state==='running'){
+     const card=field('[data-retry-profile="'+profile.profile+'"]').closest('.profile-card');
+     card.append(node('p',t('未能自动关闭。请手动退出此专用浏览器后重新扫描。'),'profile-alert'));
+    }
+   }catch(error){field('[data-storage-status]').textContent=error.message}
+   finally{busy=false;selection()}
+  });
  }
  function askReset(profile){
   if(busy||!plan)return;
@@ -267,7 +314,7 @@
   confirmation.addEventListener('close',()=>{
    const request=pendingCleanup;
    pendingCleanup=null;
-   if(confirmation.returnValue==='clean'&&request&&dialog.open)void clean(request);
+   if(confirmation.returnValue==='clean'&&request&&dialog.open)void request();
   });
   field('[data-storage-refresh]').onclick=load;
   field('[data-storage-clean]').onclick=confirmCleanup;
@@ -373,8 +420,11 @@
   if(!ids.length)return;
   showConfirmation(ids,field('[data-storage-selected]').textContent,t('所选项目将被永久移除。'));
  }
- function showConfirmation(ids,summary,details){
-  pendingCleanup={token:plan.token,ids,confirmed:true};
+ function showConfirmation(ids,summary,details,title=t('确认清理'),onConfirm=null){
+  const request={token:plan.token,ids,confirmed:true};
+  pendingCleanup=onConfirm||(()=>clean(request));
+  confirmation.querySelector('#storage-confirm-title').textContent=title;
+  confirmation.querySelector('[value=clean]').textContent=title;
   confirmation.querySelector('[data-storage-confirm-selection]').textContent=summary;
   confirmation.querySelector('#storage-confirm-details').textContent=details;
   confirmation.returnValue='';

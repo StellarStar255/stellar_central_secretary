@@ -50,6 +50,30 @@ def exercise(page,root):
     offline=web/'Default/Service Worker/CacheStorage/catalog/data'
     clear=panel.locator('[data-offline-profile="web-browser-profile"]')
     expect(clear).to_be_visible()
+    retry=panel.locator('[data-retry-profile="web-browser-profile"]')
+    def refresh():
+        page.locator('[data-storage-refresh]').click()
+        expect(page.locator('[data-storage-refresh]')).to_be_enabled()
+    for state,reason in [('unknown','无法核实'),('locked','检测到浏览器锁'),('running','请先关闭')]:
+        storage_copies.usage.side_effect=lambda path:'idle' if path==chat else state
+        refresh()
+        expect(clear).to_be_disabled()
+        expect(clear).to_contain_text('6 B')
+        expect(panel).to_contain_text(reason)
+    retry.click()
+    modal=page.locator('#storage-confirm-dialog')
+    expect(modal).to_contain_text('标签页')
+    page.keyboard.press('Escape')
+    expect(retry).to_be_visible()
+    retry.click()
+    modal.locator('[value=clean]').click()
+    expect(panel).to_contain_text('未能自动关闭')
+    storage_copies.usage.side_effect=None
+    retry.click()
+    modal.locator('[value=clean]').click()
+    expect(clear).to_be_enabled()
+    expect(retry).to_have_count(0)
+    assert offline.exists()
     page.locator('[data-storage-select-all]').click()
     expect(page.locator('[data-storage-id]:checked')).to_have_count(1)
     page.locator('[data-storage-select-all]').click()
@@ -62,7 +86,8 @@ def exercise(page,root):
     assert offline.exists()
     clear.click()
     confirm.locator('[value=clean]').click()
-    expect(clear).to_have_count(0)
+    expect(clear).to_be_disabled()
+    expect(clear).to_contain_text('0 B')
     assert not offline.exists() and (web/'Default/Cookies').read_bytes()==b'preserve'
     expect(panel.locator('.profile-alert')).to_be_visible()
     site=panel.locator('details').filter(has_text='garden.example.invalid')
@@ -71,11 +96,15 @@ def exercise(page,root):
     for width in (390,1120):
         page.set_viewport_size({'width':width,'height':810})
         assert page.locator('#storage-dialog').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
-    panel.locator('select').select_option('128')
+    offline_limit=panel.locator('#browser-offline-limit')
+    expect(offline_limit).to_have_value('0')
+    offline_limit.select_option('512')
+    panel.locator('#browser-cache-limit').select_option('128')
     panel.get_by_role('button',name='保存设置').click()
     expect(panel.locator('[role=status]')).to_have_text('已保存')
     page.locator('[data-storage-refresh]').click()
-    expect(panel.locator('select')).to_have_value('128')
+    expect(panel.locator('#browser-cache-limit')).to_have_value('128')
+    expect(offline_limit).to_have_value('512')
     expect(page.locator('[data-storage-id]:checked')).to_have_count(0)
     page.locator('label').filter(has_text='浏览器模型').locator('input').check()
     page.locator('[data-storage-clean]').click()
@@ -103,7 +132,7 @@ def exercise(page,root):
 
 
 if __name__=='__main__':
-    with tempfile.TemporaryDirectory() as tmp,patch.object(storage_copies,'idle',return_value=True):
+    with tempfile.TemporaryDirectory() as tmp,patch.object(storage_copies,'usage',return_value='idle'):
         root=Path(tmp)
         service=Service(root)
         chat,web=[root/name for name in storage_copies.PROFILES]

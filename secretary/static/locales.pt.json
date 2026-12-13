@@ -1708,5 +1708,14 @@
   "网站离线缓存": "Cache offline dos sites",
   "专用浏览器占用不计入知识库与备份。": "O espaço dos navegadores dedicados não entra no total da biblioteca e dos backups.",
   "清理网站离线缓存": "Limpar cache offline dos sites",
-  "离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。": "O conteúdo offline será excluído permanentemente. Alguns sites podem exigir conexão. Os cookies e outros bancos de dados dos sites serão mantidos."
+  "离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。": "O conteúdo offline será excluído permanentemente. Alguns sites podem exigir conexão. Os cookies e outros bancos de dados dos sites serão mantidos.",
+  "离线缓存自动清理上限": "Limite de limpeza automática do cache offline",
+  "启用后，超过上限会清空该浏览器的全部网站离线缓存，部分网站需重新联网。": "Se ativada, a limpeza apaga todo o cache offline deste navegador ao ultrapassar o limite. Alguns sites podem exigir conexão.",
+  "检测到浏览器锁，可能是异常退出后残留。请重新打开并正常退出该浏览器，再扫描。": "Pode haver um bloqueio após uma falha. Reabra o navegador, feche normalmente e verifique de novo.",
+  "无法核实浏览器状态，请检查 Chrome 和进程访问权限后重新扫描。": "Estado desconhecido. Verifique o Chrome e as permissões dos processos e tente novamente.",
+  "浏览器目录与备份目录重叠，已暂停清理。": "Limpeza pausada porque as pastas do navegador e de backup se sobrepõem.",
+  "关闭并重新扫描": "Fechar e verificar novamente",
+  "没有网站离线缓存。": "Sem cache offline.",
+  "将关闭此专用浏览器的所有标签页。请先保存工作，登录资料会保留。": "Todas as abas deste navegador serão fechadas. Salve seu trabalho. Os dados de acesso serão mantidos.",
+  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Falha ao fechar automaticamente. Feche o navegador manualmente e verifique novamente."
 }

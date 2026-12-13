@@ -166,13 +166,20 @@ def save_session(profile, session):
     temporary.replace(path)
 
 
-def existing_session(profile):
+def saved_session(profile):
+    """Check the saved loopback session without modifying the profile."""
     try:
         saved = json.loads((profile/'.reader-session.json').read_text())
         actual = debug_info(saved['endpoint'])
         if actual['websocket'] == saved['websocket']:
             return dict(actual,confirmed=bool(saved.get('confirmed')),process=None,proxy=saved.get('proxy'))
     except (OSError,ValueError,KeyError,TypeError):pass
+    return None
+
+
+def existing_session(profile):
+    saved=saved_session(profile)
+    if saved:return saved
     # A restarted Chrome has a new websocket nonce. Rebind only after verifying
     # the exact dedicated profile and loopback port, never an arbitrary browser.
     from .browser_session import discover

@@ -1708,5 +1708,14 @@
   "网站离线缓存": "Cache hors connexion des sites",
   "专用浏览器占用不计入知识库与备份。": "Les navigateurs dédiés sont exclus du total de la bibliothèque et des sauvegardes.",
   "清理网站离线缓存": "Vider le cache hors connexion des sites",
-  "离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。": "Le contenu hors connexion sera supprimé définitivement. Certains sites pourront nécessiter une connexion. Les cookies et les autres bases de données des sites seront conservés."
+  "离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。": "Le contenu hors connexion sera supprimé définitivement. Certains sites pourront nécessiter une connexion. Les cookies et les autres bases de données des sites seront conservés.",
+  "离线缓存自动清理上限": "Seuil de nettoyage du cache hors connexion",
+  "启用后，超过上限会清空该浏览器的全部网站离线缓存，部分网站需重新联网。": "Si activé, tout le cache hors connexion de ce navigateur est vidé au-delà du seuil. Certains sites nécessiteront une reconnexion.",
+  "检测到浏览器锁，可能是异常退出后残留。请重新打开并正常退出该浏览器，再扫描。": "Un verrou peut subsister après un plantage. Rouvrez le navigateur, quittez normalement et relancez l’analyse.",
+  "无法核实浏览器状态，请检查 Chrome 和进程访问权限后重新扫描。": "État inconnu. Vérifiez Chrome et les droits d’accès aux processus, puis relancez l’analyse.",
+  "浏览器目录与备份目录重叠，已暂停清理。": "Nettoyage suspendu car les dossiers du navigateur et de sauvegarde se chevauchent.",
+  "关闭并重新扫描": "Fermer et réanalyser",
+  "没有网站离线缓存。": "Aucun cache hors connexion.",
+  "将关闭此专用浏览器的所有标签页。请先保存工作，登录资料会保留。": "Tous les onglets de ce navigateur seront fermés. Enregistrez votre travail. Les données de connexion sont conservées.",
+  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Fermeture automatique impossible. Quittez ce navigateur et relancez l’analyse."
 }

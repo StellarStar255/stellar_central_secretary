@@ -113,14 +113,35 @@ class NativeDesktopTest(unittest.TestCase):
                     def close_with_shortcut():
                         from AppKit import NSEvent, NSEventTypeKeyDown, NSEventModifierFlagCommand
                         app=NSApplication.sharedApplication()
+                        # A concurrently launched Chrome can take focus between the
+                        # visibility check and AppKit's menu dispatch.
+                        window=delegate.window_controller[0]
+                        if app.keyWindow()!=window:
+                            window.makeKeyAndOrderFront_(None)
+                            app.activateIgnoringOtherApps_(True)
+                            return None
                         event=NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
                             NSEventTypeKeyDown,(0,0),NSEventModifierFlagCommand,0,
                             delegate.window_controller[0].windowNumber(),None,'w','w',False,13)
-                        self.assertTrue(app.mainMenu().performKeyEquivalent_(event))
+                        return app.mainMenu().performKeyEquivalent_(event)
+                    def send_shortcut():
+                        def attempt():
+                            done=threading.Event()
+                            result=[]
+                            def invoke():
+                                try:result.append(close_with_shortcut())
+                                finally:done.set()
+                            callAfter(invoke)
+                            self.assertTrue(done.wait(5),'AppKit dispatch timeout')
+                            self.assertTrue(result,'AppKit dispatch failed')
+                            if result[0] is None:return False
+                            self.assertTrue(result[0],'Command-W not handled')
+                            return True
+                        wait_for(attempt)
                     evaluate("document.querySelector('#sidebar-storage').click(); undefined")
                     wait_for(lambda:evaluate("Boolean(document.querySelector('[data-storage-total]')?.textContent)"))
                     self.assertTrue(evaluate("document.querySelector('#storage-dialog').open && document.querySelector('[data-storage-total]').textContent===document.querySelector('#sidebar-storage').textContent"))
-                    callAfter(close_with_shortcut)
+                    send_shortcut()
                     wait_for(lambda:not evaluate("document.querySelector('#storage-dialog').open"))
                     self.assertTrue(delegate.window_controller[0].isVisible())
                     evaluate("document.querySelector('#library-dialog').showModal(); document.querySelector('#detail-dialog').showModal(); StellarImageViewer.open([{name:'photo.png',src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZV8AAAAASUVORK5CYII='}]); undefined")
@@ -137,18 +158,18 @@ class NativeDesktopTest(unittest.TestCase):
                         return label.textContent === '150%';
                     })()"""))
                     for closed,remaining in [('image-viewer',['detail-dialog','library-dialog']),('detail-dialog',['library-dialog']),('library-dialog',[])]:
-                        callAfter(close_with_shortcut)
+                        send_shortcut()
                         wait_for(lambda:not evaluate("document.getElementById("+repr(closed)+").open"))
                         self.assertTrue(delegate.window_controller[0].isVisible())
                         for name in remaining:self.assertTrue(evaluate("document.getElementById("+repr(name)+").open"))
                     # Opening order, rather than DOM order, decides which dialog closes.
                     evaluate("document.querySelector('#settings-dialog').showModal(); document.querySelector('#detail-dialog').showModal(); undefined")
-                    callAfter(close_with_shortcut)
+                    send_shortcut()
                     wait_for(lambda:not evaluate("document.querySelector('#detail-dialog').open"))
                     self.assertTrue(evaluate("document.querySelector('#settings-dialog').open"))
-                    callAfter(close_with_shortcut)
+                    send_shortcut()
                     wait_for(lambda:not evaluate("document.querySelector('#settings-dialog').open"))
-                    callAfter(close_with_shortcut)
+                    send_shortcut()
                     wait_for(lambda:not service.desktop.get('window_visible'))
                     self.assertEqual(service.desktop['state'],'ready')
                     delegate.performSelectorOnMainThread_withObject_waitUntilDone_('openMain:',None,True)

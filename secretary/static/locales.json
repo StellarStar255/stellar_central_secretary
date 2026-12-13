@@ -1708,5 +1708,14 @@
   "网站离线缓存": "Offline website cache",
   "专用浏览器占用不计入知识库与备份。": "Capture browser storage is excluded from library and backup totals.",
   "清理网站离线缓存": "Clear offline website cache",
-  "离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。": "Offline content will be permanently removed. Some sites may need an internet connection again. Cookies and other site databases are kept."
+  "离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。": "Offline content will be permanently removed. Some sites may need an internet connection again. Cookies and other site databases are kept.",
+  "离线缓存自动清理上限": "Offline cache auto-cleanup limit",
+  "启用后，超过上限会清空该浏览器的全部网站离线缓存，部分网站需重新联网。": "When enabled, exceeding this limit clears all offline website caches in that browser. Some sites may need to reconnect.",
+  "检测到浏览器锁，可能是异常退出后残留。请重新打开并正常退出该浏览器，再扫描。": "A browser lock may remain after a crash. Reopen this browser, quit normally and scan again.",
+  "无法核实浏览器状态，请检查 Chrome 和进程访问权限后重新扫描。": "Cannot verify browser status. Check Chrome and process permissions, then scan again.",
+  "浏览器目录与备份目录重叠，已暂停清理。": "Cleanup paused because the browser and backup folders overlap.",
+  "关闭并重新扫描": "Close and rescan",
+  "没有网站离线缓存。": "No offline website cache.",
+  "将关闭此专用浏览器的所有标签页。请先保存工作，登录资料会保留。": "All tabs in this capture browser will close. Save your work first. Sign-in data will be kept.",
+  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Could not close automatically. Quit this capture browser manually and scan again."
 }

@@ -760,18 +760,27 @@ class Service:
             try:self.close_capture_browsers(only_empty=True)
             except Exception:pass
 
-    def close_capture_browsers(self,only_empty=False):
+    def close_capture_browsers(self,only_empty=False,*,profile=None):
+        from . import storage_copies, browser_storage
+        if profile is not None and profile not in storage_copies.PROFILES:
+            raise ValueError('无效的请求')
         closed=0
         with self.lock:
             if self.captures:
                 if only_empty:return {'closed':0}
                 raise ValueError('请先停止所有网页读取，再关闭专用浏览器。')
-            for name in ('browser-live-profile','web-browser-profile'):
-                session=browser_reader.existing_session(self.archive.root/name)
+            for name in ((profile,) if profile else storage_copies.PROFILES):
+                base=self.archive.root/name
+                if profile and (not browser_storage.allowed(base,self.backups) or self.stopping):
+                    raise ValueError(browser_storage.STALE)
+                session=browser_reader.existing_session(base)
                 if not session:continue
                 from playwright.sync_api import sync_playwright
                 from .browser_session import owned_processes
-                old_pids={process['pid'] for process in owned_processes(self.archive.root/name,browser_reader.chrome_executable())}
+                processes=owned_processes(base,browser_reader.chrome_executable())
+                if profile and not any(p['endpoint']==session['endpoint'] for p in processes):
+                    continue
+                old_pids={p['pid'] for p in processes}
                 with sync_playwright() as pw:
                     browser=browser_reader.connect_browser(pw,session,timeout=3000)
                     pages=[page for context in browser.contexts for page in context.pages]
@@ -1812,6 +1821,10 @@ def handler(service):
                     self.send(200, {'ok':True})
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                     return
+                if path=='/api/storage/browser-close':
+                    if body.get('confirmed') is not True or not isinstance(body.get('profile'),str):
+                        raise ValueError('无效的请求')
+                    return self.send(200,service.close_capture_browsers(profile=body['profile']))
                 if path=='/api/browser/close':return self.send(200,service.close_capture_browsers())
                 if path=='/api/mobile/enable':return self.send(200,service.mobile.enable())
                 if path=='/api/mobile/disable':service.mobile.stop(disable=True);return self.send(200,service.mobile.status())
