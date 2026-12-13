@@ -116,6 +116,10 @@ class Storage:
                 result.append(item)
                 return item
             except OSError:return
+        # Reserve the small, bounded set of profile actions before large upload queues.
+        reports,choices=browser_storage.scan(service,details=profiles is not None)
+        if profiles is not None:profiles.extend(reports)
+        for kind,profile,paths in choices:add(kind,profile,paths)
         for meta in service.uploads.folder.glob('*.json'):
             try:
                 value=json.loads(meta.read_text())
@@ -126,9 +130,6 @@ class Storage:
                 value=json.loads(meta.read_text());directory=meta.parent.parent
                 if value.get('kind')=='attachment-deletion' and re.fullmatch('[a-f0-9]{32}',str(value.get('item_id',''))):add('deleted_attachments',str(value['attachment']['name'])[:300],files(directory),directory)
             except (OSError,ValueError,KeyError):continue
-        reports,choices=browser_storage.scan(service,details=profiles is not None)
-        if profiles is not None:profiles.extend(reports)
-        for kind,profile,paths in choices:add(kind,profile,paths)
         for copy,verified in storage_copies.unchanged(service.archive):
             add('unchanged',copy.name,[copy],verified=verified)
         entries=[entry for entry in service.backups.entries() if service.backups.owns(entry)]

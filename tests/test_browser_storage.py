@@ -38,6 +38,21 @@ class BrowserStorageTest(unittest.TestCase):
         name=(profile or self.web).name
         return dict(profile=name,confirm_profile=name,confirmed=True,token=plan['token'])
 
+    def test_offline_action_survives_full_cleanup_list(self):
+        target=self.file('Default/Service Worker/CacheStorage/catalog/index')
+        for n in range(500):
+            key=f'{n:032x}'
+            (self.service.uploads.folder/(key+'.json')).write_text('{"updated":1}')
+            self.service.uploads.path(key).write_bytes(b'book')
+        plan=self.storage.preview()
+        self.assertEqual(len(plan['items']),500)
+        choices=[i['id'] for i in plan['items'] if i['kind']=='browser_offline']
+        self.assertEqual(len(choices),1)
+        result=self.storage.clean(dict(token=plan['token'],ids=choices,confirmed=True))
+        self.assertEqual(result['removed'],choices)
+        self.assertFalse(target.exists())
+        self.assertTrue(self.service.uploads.path(key).exists())
+
     def test_site_and_directory_accounting(self):
         self.file('Default/IndexedDB/https_garden.example.invalid_0.indexeddb.leveldb/log',40)
         self.file('Default/WebStorage/42/CacheStorage/data',10)

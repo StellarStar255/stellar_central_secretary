@@ -91,13 +91,7 @@
     capturing:'请先停止所有网页读取，再关闭专用浏览器。'
    };
    card.dataset.state=profile.state;
-   card.append(node('p',profile.idle?t('可清理空间')+' · '+size(available):t(reasons[profile.state]||reasons.unknown)));
-   if(!profile.idle){
-    const close=profile.state==='running';
-    const retry=action(t(close?'关闭并重新扫描':'重新扫描'),()=>close?askClose(profile):load());
-    retry.dataset.retryProfile=profile.profile;
-    card.append(retry);
-   }
+   if(profile.idle)card.append(node('p',t('可清理空间')+' · '+size(available)));
    card.append(breakdown(t('目录占用'),profile.directories.map(([kind,name,bytes])=>[folderTitle(kind,name),bytes])));
    if(profile.sites.length)card.append(breakdown(t('可识别的网站（已计入目录）'),profile.sites));
    const offline=plan.items.find(item=>item.name===profile.profile&&item.kind==='browser_offline');
@@ -109,8 +103,23 @@
     });
    clear.dataset.offlineProfile=profile.profile;
    clear.disabled=!offline;
-   card.append(clear);
-   if(profile.idle&&!offline)card.append(node('p',t(bytes?'重新扫描':'没有网站离线缓存。'),'muted'));
+   const controls=node('div',null,'offline-actions');
+   if(!offline){
+    const reason=profile.idle?(bytes?'文件已变化，请重新预览清理内容':'没有网站离线缓存。'):reasons[profile.state]||reasons.unknown;
+    const hint=node('p',t(reason),'muted');
+    hint.id='offline-hint-'+profile.profile;
+    clear.title=hint.textContent;
+    clear.setAttribute('aria-describedby',hint.id);
+    controls.append(hint);
+    if(!profile.idle||bytes){
+     const close=profile.state==='running';
+     const retry=action(t(close?'关闭并重新扫描':'重新扫描'),()=>close?askClose(profile):load());
+     retry.dataset.retryProfile=profile.profile;
+     controls.append(retry);
+    }
+   }
+   controls.append(clear);
+   card.append(controls);
    if(profile.resettable){
     const reset=action(t('重置此浏览器'),()=>askReset(profile));
     reset.dataset.resetProfile=profile.profile;
@@ -340,6 +349,11 @@
   }
  }
  function selection(){
+  dialog.toggleAttribute('data-storage-busy',busy);
+  for(const button of dialog.querySelectorAll('[data-offline-profile],[data-retry-profile],[data-reset-profile]')){
+   const profile=button.dataset.offlineProfile;
+   button.disabled=busy||Boolean(profile&&!plan?.items.some(item=>item.kind==='browser_offline'&&item.name===profile));
+  }
   const boxes=dialog.querySelectorAll('[data-storage-id]'),ids=new Set();
   for(const box of boxes){
    box.disabled=busy;
@@ -435,14 +449,27 @@
   const feedback=field('[data-storage-result]');
   feedback.hidden=false;
   feedback.textContent=t('正在清理所选项目…');
+  const offline=plan.items.find(item=>item.kind==='browser_offline'&&request.ids.includes(item.id));
+  const button=offline&&field('[data-offline-profile="'+offline.name+'"]');
+  const original=button?.textContent;
+  if(button)button.textContent=feedback.textContent;
   try{
    const result=await api('/api/storage/clean',request);
    overview(result.overview);
    feedback.textContent=t('已清理项目：')+result.removed.length+(result.failed.length?' · '+t('部分文件被占用，未能清理：')+result.failed.join(', '):'');
    try{await scan()}
    catch(error){field('[data-storage-status]').textContent=error.message}
-  }catch(error){feedback.textContent=error.message}
-  finally{busy=false;selection()}
+  }catch(error){
+   feedback.textContent=error.message;
+   if(button){
+    button.textContent=original;
+    const controls=button.closest('.offline-actions');
+    controls.querySelector('.profile-alert')?.remove();
+    const errorRow=node('div',null,'profile-alert');
+    errorRow.append(node('p',error.message),action(t('重新扫描'),load));
+    controls.append(errorRow);
+   }
+  }finally{busy=false;selection()}
  }
  function open(){create();dialog.showModal();void load()}
  globalThis.StellarStorage={syncLibrary,bind(options){

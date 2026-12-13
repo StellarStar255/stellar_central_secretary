@@ -1,5 +1,6 @@
 """Exercise storage warnings, settings, cleanup and profile-specific reset in a scratch library."""
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -59,7 +60,10 @@ def exercise(page,root):
         refresh()
         expect(clear).to_be_disabled()
         expect(clear).to_contain_text('6 B')
-        expect(panel).to_contain_text(reason)
+        expect(clear).to_have_css('cursor','not-allowed')
+        expect(clear).to_have_attribute('title',re.compile(reason))
+        expect(retry).to_be_enabled()
+        assert clear.evaluate("el=>el.parentElement.contains(document.getElementById(el.getAttribute('aria-describedby')))")
     retry.click()
     modal=page.locator('#storage-confirm-dialog')
     expect(modal).to_contain_text('标签页')
@@ -84,6 +88,19 @@ def exercise(page,root):
     expect(confirm).to_be_hidden()
     expect(dialog).to_be_visible()
     assert offline.exists()
+    pending=[]
+    page.route('**/api/storage/clean',lambda route:pending.append(route),times=1)
+    clear.click()
+    confirm.locator('[value=clean]').click()
+    expect(clear).to_be_disabled()
+    expect(clear).to_contain_text('正在清理')
+    expect(clear).to_have_css('cursor','wait')
+    pending[0].fulfill(status=409,json={'error':'清理预览已失效，请重新预览'})
+    row=panel.locator('.offline-actions .profile-alert')
+    expect(row).to_contain_text('清理预览已失效')
+    assert offline.exists()
+    row.get_by_role('button',name='重新扫描').click()
+    expect(clear).to_be_enabled()
     clear.click()
     confirm.locator('[value=clean]').click()
     expect(clear).to_be_disabled()

@@ -421,6 +421,9 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 .profile-card{border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
 .profile-card p{margin:8px 0}
 .profile-card button{margin-top:6px}
+.offline-actions{margin-top:10px;padding-top:6px;border-top:1px solid var(--line)}
+.offline-actions button{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin-inline-end:6px}
+#storage-dialog:not([data-storage-busy]) button:disabled{cursor:not-allowed}
 .profile-list{max-height:220px;overflow:auto;padding-inline-end:6px}
 .profile-list .profile-line{padding-block:5px;border-bottom:1px solid var(--line);font-size:.9em;font-variant-numeric:tabular-nums}
 .profile-list bdi{flex:1;min-width:0}
