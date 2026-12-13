@@ -222,7 +222,7 @@ def _start_or_reuse_browser(target, profile, cancelled, timeout=20, background=F
     endpoint = f'http://127.0.0.1:{port}'
     # This browser remains alive throughout manual sign-in, extraction and later
     # imports. The debugging endpoint is local and uses this dedicated profile.
-    args = ['--user-data-dir='+str(profile), '--no-first-run',
+    args = ['--user-data-dir='+str(profile), '--no-first-run', '--disk-cache-size=67108864',
             '--remote-debugging-address=127.0.0.1', '--remote-debugging-port='+str(port),
             *(['--no-startup-window'] if background else ['--new-window', target])]
     args.extend(_proxy_args(proxy))

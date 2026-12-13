@@ -2559,7 +2559,7 @@ async function localBackupList(){
   title.textContent=format(entry.created)+' · '+t(reasonNames[entry.reason]||entry.reason);
   const verificationLabel=verificationState==='verified'&&verification.mode==='legacy'
     ?'完整性已验证（旧版无逐文件清单）':verificationNames[verificationState]||'尚未验证';
-  metadata.textContent=[(entry.size/1048576).toFixed(1)+' MB',t(issueNames[entry.index_issue]||verificationLabel),
+  metadata.textContent=[entry.shared?t('去重快照（需保留共享附件目录）'):'',(entry.size/1048576).toFixed(1)+' MiB',t(issueNames[entry.index_issue]||verificationLabel),
     verification?.chat_history_checked?t('对话记录已验证'):'',
     verification?.error?t(verification.error):verification?.anomalies?.map(t).join(' · '),
     !entry.library_id?t('来源知识库未知'):entry.library_id!==result.status?.library_id?t('其他知识库'):'',

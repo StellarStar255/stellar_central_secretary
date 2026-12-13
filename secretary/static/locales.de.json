@@ -1116,7 +1116,7 @@
   "备份失败，已有备份保留：": "Backup fehlgeschlagen; frühere Backups werden beibehalten: ",
   "备份设置已保存，原目录备份仍可恢复。": "Backup-Einstellungen gespeichert. Backups im vorherigen Ordner können weiterhin wiederhergestellt werden.",
   "备份目录": "Backup-Ordner",
-  "容量上限（GB）": "Speichergrenzwert (GB)",
+  "容量上限（GiB）": "Speichergrenzwert (GiB)",
   "每日备份保留份数": "Tägliche Backups zum Halten",
   "其他各类备份保留份数": "Backups für einander zu halten Typ",
   "保存备份设置": "Backup-Einstellungen speichern",
@@ -1681,5 +1681,12 @@
   "导出知识地图": "Wissenskarte exportieren",
   "导出范围": "Exportumfang",
   "当前视图": "Aktuelle Ansicht",
-  "完整知识地图（全部资料标题）": "Gesamte Karte (alle Eintragstitel)"
+  "完整知识地图（全部资料标题）": "Gesamte Karte (alle Eintragstitel)",
+  "浏览器资料": "Browserdaten",
+  "浏览器缓存": "Browsercache",
+  "未修改的副本（30 天以上）": "Unveränderte Kopien (ab 30 Tagen)",
+  "空间变化（最近 30 个记录日）": "Speicheränderungen (letzte 30 erfasste Tage)",
+  "没有可清理的项目。": "Keine Elemente zum Bereinigen.",
+  "去重快照（需保留共享附件目录）": "Deduplizierte Sicherung (gemeinsamen Anhangordner behalten)",
+  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Nur ausgewählte Elemente werden entfernt. Originale, Datenbank, bearbeitete Kopien und die neueste Sicherung je Ordner bleiben erhalten."
 }

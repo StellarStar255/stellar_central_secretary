@@ -1,9 +1,42 @@
 /* A preview is mandatory; no cleanup target is selected automatically. */
 (()=>{
- let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',other:'其他本机文件'};
+ let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',browser_data:'浏览器资料',browser_cache:'浏览器缓存',unchanged:'未修改的副本（30 天以上）',other:'其他本机文件'};
  const field=selector=>dialog.querySelector(selector);
  const cacheKey='stellar.storage-usage';
- const cacheLifetime=86400;
+ const cacheLifetime=300;
+ function history(data){
+  const date=new Date(data.scanned_at*1000);
+  const day=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+  const key='stellar.storage-history.'+library;
+  try{
+   const rows=JSON.parse(localStorage.getItem(key)||'[]').filter(row=>row.day<day).slice(-29);
+   rows.push({day,total:data.total_bytes,groups:Object.fromEntries(Object.entries(data.groups).map(([k,v])=>[k,v.bytes]))});
+   localStorage.setItem(key,JSON.stringify(rows));
+   return rows;
+  }catch{return []}
+ }
+ function showHistory(rows){
+  const panel=field('[data-storage-history]');
+  panel.replaceChildren();
+  const summary=document.createElement('summary');
+  summary.textContent=t('空间变化（最近 30 个记录日）');
+  panel.append(summary);
+  const change=n=>(n>0?'+':'−')+size(Math.abs(n));
+  for(let i=rows.length-1;i>=0;i--){
+   const row=rows[i],before=rows[i-1],line=document.createElement('p');
+   const parts=[row.day,size(row.total)];
+   if(before){
+    if(row.total!==before.total)parts.push(change(row.total-before.total));
+    for(const [k,v] of Object.entries(row.groups)){
+     const delta=v-before.groups[k];
+     if(delta&&names[k])parts.push(t(names[k])+' '+change(delta));
+    }
+   }
+   line.textContent=parts.join(' · ');
+   panel.append(line);
+  }
+  panel.hidden=!rows.length;
+ }
  // Browser clocks can be rounded even for a scan from the same machine.
  const clockTolerance=2;
  let library='',lastScan=0,scannedRevision,retryAfter=0,pendingFolder='',dialogLanguage;
@@ -29,6 +62,7 @@
  function remember(data){
   if(data.scanned_at<lastScan&&lastScan<=Date.now()/1000+clockTolerance)return;
   showTotal(data);
+  if(library)data.history=history(data);
   if(library)try{localStorage.setItem(cacheKey,JSON.stringify({library,total_bytes:data.total_bytes,scanned_at:lastScan,revision:scannedRevision}))}catch{}
  }
  async function syncLibrary(folder,revision){
@@ -65,8 +99,8 @@
   dialog.id='storage-dialog';
   dialog.setAttribute('aria-labelledby','storage-title');
   dialog.innerHTML=`<form method="dialog" class="dialog-head"><h2 id="storage-title">${t('存储空间与清理')}</h2><button type="submit" class="icon-button" aria-label="${t('关闭')}">×</button></form>
-   <p class="muted">${t('先选择明细再清理。原件、数据库和编辑工作文件不会列为清理对象；每个备份目录至少保留最新一份备份。')}</p>
-   <strong data-storage-total></strong><div data-storage-overview></div><p role="status" data-storage-status></p>
+   <p class="muted">${t('仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。')}</p>
+   <strong data-storage-total></strong><div data-storage-overview></div><details data-storage-history hidden></details><details data-storage-legacy hidden></details><p role="status" data-storage-status></p>
    <button type="button" class="secondary" data-storage-select-all aria-controls="storage-candidates" hidden>${t('全选')}</button>
    <div id="storage-candidates" data-storage-items></div><p data-storage-selected></p>
    <button type="button" class="secondary" data-storage-refresh>${t('重新扫描')}</button>
@@ -102,6 +136,7 @@
  function overview(data){
   remember(data);
   field('[data-storage-total]').textContent=t('知识库与备份')+' · '+size(data.total_bytes);
+  showHistory(data.history||[]);
   const target=field('[data-storage-overview]');
   target.replaceChildren();
   for(const [key,value] of Object.entries(data.groups)){
@@ -134,6 +169,25 @@
   plan=await api('/api/storage/preview',{});
   const target=field('[data-storage-items]');
   overview(plan.overview);
+  const legacy=field('[data-storage-legacy]');
+  legacy.hidden=!plan.legacy?.length;
+  const summary=document.createElement('summary');
+  summary.textContent=t('来源知识库未知')+' · '+(plan.legacy?.length||0);
+  legacy.replaceChildren(summary);
+  for(const entry of plan.legacy||[]){
+   const line=document.createElement('p'),verify=document.createElement('button');
+   line.textContent=[new Date(entry.created).toLocaleString(),size(entry.size),entry.folder,entry.id].join(' · ')+' ';
+   verify.type='button';verify.className='secondary';verify.textContent=t('验证此备份');
+   verify.onclick=async()=>{
+    verify.disabled=true;
+    try{
+     await api('/api/backups/verify',{id:entry.id,folder:entry.folder});
+     verify.textContent=t('备份验证通过，当前资料未修改');
+    }catch(error){verify.textContent=error.message}
+    finally{verify.disabled=false}
+   };
+   line.append(verify);legacy.append(line);
+  }
   for(const item of plan.items){
    const label=document.createElement('label'),box=document.createElement('input');
    label.className='check';
@@ -152,7 +206,7 @@
     target.append(row);
    }else target.append(label);
   }
-  field('[data-storage-status]').textContent=t(plan.items.length?'预览有效期 10 分钟；清理恢复副本后将无法撤销该附件删除。':'没有可清理的过期上传、恢复副本或旧备份。');
+  field('[data-storage-status]').textContent=t(plan.items.length?'预览有效期 10 分钟；清理恢复副本后将无法撤销该附件删除。':'没有可清理的项目。');
  }
  async function load(){
   if(busy)return;

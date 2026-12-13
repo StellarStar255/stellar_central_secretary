@@ -57,7 +57,7 @@ def valid_verification(value):
 def entries(folder):
     result = []
     try:
-        names = {p.stem for p in folder.iterdir() if p.suffix in ('.json', '.zip')
+        names = {p.stem for p in folder.iterdir() if p.suffix in ('.json', '.zip', '.snapshot')
                  and re.fullmatch('[0-9a-f]{32}', p.stem)}
     except OSError:
         return result
@@ -70,6 +70,8 @@ def entries(folder):
 
 def read_entry(folder, key):
     source = folder / (key + '.zip')
+    if source.with_suffix('.snapshot').is_file():
+        source = source.with_suffix('.snapshot')
     meta = source.with_suffix('.json')
     try:
         if source.is_symlink():
@@ -107,6 +109,8 @@ def read_entry(folder, key):
              'reason': reason if reason in REASONS else 'recovered'}
     if isinstance(index.get('library_id'), str) and re.fullmatch(r'[0-9a-f]{32}', index['library_id']):
         entry['library_id'] = index['library_id']
+    if source.suffix == '.snapshot':
+        entry['shared'] = True
     if has_digest:
         entry['sha256'] = digest
     if issue:

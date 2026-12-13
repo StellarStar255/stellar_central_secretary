@@ -190,7 +190,7 @@ with tempfile.TemporaryDirectory() as temp:
     before_cleanup=footer.inner_text()
     confirmation.get_by_role('button',name='Confirm cleanup').click()
     expect(page.locator('[data-storage-result]')).to_have_text('Removed entries: 2')
-    expect(page.locator('[data-storage-status]')).to_contain_text('no eligible expired uploads')
+    expect(page.locator('[data-storage-status]')).to_contain_text('No items eligible for cleanup')
     expect(boxes).to_have_count(0)
     expect(toggle).to_be_hidden()
     expect(footer).not_to_have_text(before_cleanup)
@@ -199,6 +199,21 @@ with tempfile.TemporaryDirectory() as temp:
     assert not any(service.uploads.path(upload['id']).exists() for upload in expired)
     assert service.uploads.path(active['id']).exists()
     assert (service.archive.root/'files'/ident).read_bytes()==b'KEEP'
+    history=page.locator('[data-storage-history]')
+    history.locator('summary').click()
+    expect(history).to_contain_text('Storage changes')
+    expect(history.locator('p')).to_have_count(1)
+    page.evaluate('''()=>{
+     const k=Object.keys(localStorage).find(k=>k.startsWith('stellar.storage-history.'));
+     const rows=JSON.parse(localStorage[k]);
+     rows[0].day='2000-01-01';
+     rows[0].groups.originals=0;
+     localStorage[k]=JSON.stringify(rows);
+    }''')
+    page.locator('[data-storage-refresh]').click()
+    expect(history.locator('p')).to_have_count(2)
+    expect(history).to_contain_text('Original files +4 B')
+    history.locator('summary').click()
     backups=service.backups
     old=backups.folder
     snapshot=backups.create()

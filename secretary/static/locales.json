@@ -1116,7 +1116,7 @@
   "备份失败，已有备份保留：": "Backup failed; previous backups are retained: ",
   "备份设置已保存，原目录备份仍可恢复。": "Backup settings saved. Backups in the previous folder can still be restored.",
   "备份目录": "Backup folder",
-  "容量上限（GB）": "Storage limit (GB)",
+  "容量上限（GiB）": "Storage limit (GiB)",
   "每日备份保留份数": "Daily backups to keep",
   "其他各类备份保留份数": "Backups to keep for each other type",
   "保存备份设置": "Save backup settings",
@@ -1681,5 +1681,12 @@
   "导出知识地图": "Export knowledge map",
   "导出范围": "Export scope",
   "当前视图": "Current view",
-  "完整知识地图（全部资料标题）": "Full map (all item titles)"
+  "完整知识地图（全部资料标题）": "Full map (all item titles)",
+  "浏览器资料": "Browser data",
+  "浏览器缓存": "Browser cache",
+  "未修改的副本（30 天以上）": "Unchanged copies (30+ days)",
+  "空间变化（最近 30 个记录日）": "Storage changes (last 30 recorded days)",
+  "没有可清理的项目。": "No items eligible for cleanup.",
+  "去重快照（需保留共享附件目录）": "Deduplicated snapshot (keep the shared attachment folder)",
+  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Only selected items are removed. Originals, the database, edited copies and the latest backup in each folder are kept."
 }

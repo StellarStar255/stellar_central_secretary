@@ -152,7 +152,7 @@ with tempfile.TemporaryDirectory() as temp, patch.object(library_location, 'pref
     page.locator('#backup-history-dialog .dialog-head button').click()
     expect(page.locator('#backup-history-dialog')).to_be_hidden()
     expect(page.locator('#settings-dialog')).to_be_visible()
-    expect(page.locator('#backup-status')).to_contain_text('0.2 GB')
+    expect(page.locator('#backup-status')).to_contain_text('0.2 GiB')
     history_fixture=page.request.get(base+'/api/backups').json()
     history_fixture['items']=[{**history_fixture['items'][0],'id':f'{i:032x}'} for i in range(24)]
     page.set_viewport_size({'width':500,'height':620})

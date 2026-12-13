@@ -170,6 +170,10 @@ Data stays outside the replaceable application bundle:
 - Windows: new libraries prefer a writable non-system fixed drive. On a single-drive system the default is `%LOCALAPPDATA%\Stellar Secretary`. Existing libraries and custom folders are retained during upgrades.
 - Linux: `${XDG_DATA_HOME:-~/.local/share}/stellar-secretary`
 
+Daily snapshots with attachments keep a separate database and manifest for each day. Identical attachments share a compressed copy within the same library and backup folder. Keep the `.snapshot`, matching `.json` and `stellar-objects-*` directory together. A missing shared file may affect multiple days. Each new daily backup checks the objects it uses and can repair them from matching originals. Older ZIPs remain usable and rotate normally. For an independent copy on another drive, use a full ZIP export.
+
+The sidebar shows file sizes including backups and dedicated browser profiles. Open it to rescan, review up to 30 recorded days in this browser, and preview cleanup. Unchanged PDF viewer copies can expire at startup after 30 days of inactivity. Modified files, edit history and browser sign-ins are kept.
+
 Use **Export library backup** for a ZIP containing originals, the database and a JSON list. **Import library backup** merges items and skips duplicates. Archived originals may use item IDs as filenames; downloading through the app restores the original filename.
 
 The app listens on `http://127.0.0.1:8768`. Original material stays on your computer; AI features send relevant text and submitted images to your selected model provider and use that account's quota. Backups exclude browser sign-in credentials.

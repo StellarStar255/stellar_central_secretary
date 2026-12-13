@@ -2,10 +2,10 @@
 import hashlib,json,os,re,shutil,threading,time,uuid
 from collections import Counter
 from pathlib import Path
-from . import backup_index, backup_workspace
+from . import backup_index, backup_workspace, snapshot_objects, storage_copies
 from .backup_index import directory_key
 
-KINDS=('originals','backups','deleted_attachments','uploads','working_files','video_cache','database','other')
+KINDS=('originals','backups','deleted_attachments','uploads','working_files','video_cache','database','browser_cache','browser_data','other')
 def files(root,seen_directories=None):
     if root.is_symlink():return []
     if root.is_file():return [] if root.is_symlink() else [root]
@@ -34,21 +34,31 @@ class Storage:
     def __init__(self,service):self.service=service;self.lock=threading.RLock();self.plans={}
 
     def revision(self):
-        """Changes to archived originals and backup state, without walking the library."""
+        """Cheap change hints. Nested changes are also covered by a bounded UI TTL."""
         backups=self.service.backups
-        try:originals=(self.service.archive.root/'files').stat().st_mtime_ns
-        except OSError:originals=0
-        return f"{backups.binding}:{originals}:{backups.config.get('revision',0)}:{backups.state.get('revision',0)}"
+        root=self.service.archive.root
+        hints=[]
+        for name in ('files','uploads','open-files','video-cache','updates','archive.sqlite3',
+                     'archive.sqlite3-wal','conversations.json',*storage_copies.PROFILES):
+            try:
+                info=(root/name).stat()
+                hints.append((info.st_mtime_ns,info.st_size))
+            except OSError:hints.append(None)
+        return hashlib.sha256(repr((backups.binding,hints,backups.config.get('revision',0),
+                                    backups.state.get('revision',0))).encode()).hexdigest()
 
     def _external_backup_files(self, folder):
         if folder.is_symlink():
             return
         for entry in backup_index.entries(folder):
             if self.service.backups.owns(entry):
-                for suffix in ('.zip', '.json'):
-                    path = folder / (entry['id'] + suffix)
+                for path in (snapshot_objects.payload(entry),folder/(entry['id']+'.json')):
                     if not path.is_symlink() and path.is_file():
                         yield path
+        owner=self.service.backups.library_id
+        if owner:
+            try:yield from snapshot_objects.objects(snapshot_objects.store(folder,owner))
+            except (OSError,ValueError):pass
         yield from backup_workspace.library_files(folder, self.service.archive.root)
 
     def overview(self):
@@ -65,6 +75,8 @@ class Storage:
                 try:
                     relative=path.relative_to(root) if location==root else None
                     if relative is None:kind='backups'
+                    elif relative and relative.parts[0] in storage_copies.PROFILES:
+                        kind='browser_cache' if storage_copies.cache_path(relative.parts[1:]) else 'browser_data'
                     elif relative and relative.parts[0]=='files':kind='originals'
                     elif relative and relative.parts[0]=='uploads':kind='uploads'
                     elif relative and relative.parts[0]=='open-files':
@@ -100,6 +112,16 @@ class Storage:
                 value=json.loads(meta.read_text());directory=meta.parent.parent
                 if value.get('kind')=='attachment-deletion' and re.fullmatch('[a-f0-9]{32}',str(value.get('item_id',''))):add('deleted_attachments',str(value['attachment']['name'])[:300],files(directory),directory)
             except (OSError,ValueError,KeyError):continue
+        for profile in storage_copies.PROFILES:
+            base=root/profile
+            if base.is_symlink() or not base.is_dir() or service.captures:continue
+            paths=[]
+            for parts in storage_copies.CACHE_DIRS:
+                cache=base.joinpath(*parts)
+                if not cache.parent.is_symlink():paths.extend(files(cache))
+            if paths and storage_copies.idle(base):add('browser_cache',profile,paths)
+        for copy in storage_copies.unchanged(service.archive):
+            add('unchanged',copy.name,[copy])
         entries=[entry for entry in service.backups.entries() if service.backups.owns(entry)]
         copies=Counter(entry['id'] for entry in entries)
         restore_protected=service.backups.restore_protected()
@@ -112,7 +134,7 @@ class Storage:
         for entry in entries:
             folder=Path(entry['folder'])
             if not entry.get('index_issue') and entry['id'] not in restore_protected and (folder,entry['id']) not in protected:
-                item=add('backups',entry['created'],[folder/(entry['id']+'.zip'),folder/(entry['id']+'.json')])
+                item=add('backups',entry['created'],[snapshot_objects.payload(entry),folder/(entry['id']+'.json')])
                 if item and copies[entry['id']]>1:
                     item.update(backup_folder=str(folder),current_folder=folder==service.backups.folder)
         return result
@@ -121,7 +143,9 @@ class Storage:
             self.plans={key:value for key,value in self.plans.items() if time.time()-value['created']<600}
             while len(self.plans)>=8:self.plans.pop(next(iter(self.plans)))
             token=uuid.uuid4().hex;items=self.candidates();self.plans[token]={'created':time.time(),'items':{item['id']:item for item in items}}
-            return {'token':token,'expires_in':600,'items':[{key:value for key,value in item.items() if key not in ('paths','directory','fingerprint')} for item in items],'overview':self.overview()}
+            legacy=[{k:entry[k] for k in ('id','folder','created','size')} for entry in self.service.backups.entries()
+                    if not entry.get('library_id') and not entry.get('index_issue')]
+            return {'legacy':legacy,'token':token,'expires_in':600,'items':[{key:value for key,value in item.items() if key not in ('paths','directory','fingerprint')} for item in items],'overview':self.overview()}
     def clean(self,body):
         ids=body.get('ids');token=body.get('token')
         if not isinstance(token,str) or not re.fullmatch('[a-f0-9]{32}',token) or body.get('confirmed') is not True or not isinstance(ids,list) or not ids or len(ids)>500 or len(set(map(str,ids)))!=len(ids):raise ValueError('请选择并确认具体清理项目')
@@ -143,4 +167,6 @@ class Storage:
                         for path in sorted(item['paths'],key=lambda path:path.suffix=='.json'):path.unlink()
                     removed.append(item['id'])
                 except OSError:failed.append(item['name'])
+            for folder in {item['paths'][0].parent for item in chosen if item['kind']=='backups'}:
+                snapshot_objects.collect(folder,self.service.backups.library_id)
             return {'removed':removed,'failed':failed,'overview':self.overview()}

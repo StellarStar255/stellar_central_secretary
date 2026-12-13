@@ -144,7 +144,7 @@ class BackupCapacityTest(unittest.TestCase):
      self.assertEqual(len(entries),2)
      failed=[e for e in entries if e['verification']['state']=='failed']
      self.assertEqual([e['reason'] for e in failed],[reason])
-     self.assertEqual(len(list(backups.folder.glob('*.zip'))),2)
+     self.assertEqual(len(list(backups.folder.glob('*.zip')))+len(list(backups.folder.glob('*.snapshot'))),2)
     # One new snapshot fits alone, but the diagnostic plus the verified one do not.
     backups.limit=max(e['size'] for e in backups.entries())+1024
     with self.assertRaisesRegex(ValueError,'note.txt'):backups.create('manual')

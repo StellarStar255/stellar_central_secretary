@@ -10,7 +10,7 @@ from .library_location import lease
 PREFIX = '.stellar-backup-work-v1-'
 DATABASE = 'archive.sqlite3'
 PART = 'snapshot.part'
-FILES = (PART, DATABASE, DATABASE+'-journal', DATABASE+'-wal', DATABASE+'-shm')
+FILES = (PART, 'object.part', DATABASE, DATABASE+'-journal', DATABASE+'-wal', DATABASE+'-shm')
 
 
 def _plain(path, predicate):

@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import sys
-from . import backup_identity, backup_index, backup_workspace, paths, restore_transaction
+from . import snapshot_objects, backup_identity, backup_index, backup_workspace, paths, restore_transaction
 
 class Backups:
     def __init__(self,archive,*,on_restored=None):
@@ -55,7 +55,7 @@ class Backups:
                 'daily_retry':state.get('daily_retry') if backup_index.same_folder((state.get('daily_retry') or {}).get('folder'),folder) else None,
                 'last_attempt':state.get('last_attempt') if current else None,
                 'warning':state.get('warning','') if current else '',
-                'owned_bytes':sum(entry['size'] for entry in owned),'temporary_bytes':temporary_size,'used_bytes':temporary_size+sum(entry['size'] for entry in entries),'snapshot_count':sum(e.get('index_issue')!='missing_zip' for e in entries),
+                'owned_bytes':sum(entry['size'] for entry in owned)+(snapshot_objects.usage(folder,self.library_id) if self.library_id else 0),'temporary_bytes':temporary_size,'used_bytes':temporary_size+snapshot_objects.usage(folder)+sum(entry['size'] for entry in entries),'snapshot_count':sum(e.get('index_issue')!='missing_zip' for e in entries),
                 'index_issue_count':sum('index_issue' in e for e in entries),
                 'last_success':max((entry['created'] for entry in verified),default=None),
                 'last_verification':verification,
@@ -105,7 +105,7 @@ class Backups:
         from . import backup_verification
         if entry['index_issue'] in ('unreadable_index', 'missing_zip'):
             raise ValueError('无法读取备份索引或找不到对应的 ZIP 文件。')
-        source=Path(entry['folder'])/(entry['id']+'.zip')
+        source=snapshot_objects.payload(entry)
         expected=entry.get('sha256')
         with self.archive.db() as db:
             schema=db.execute('PRAGMA user_version').fetchone()[0]
@@ -160,15 +160,28 @@ class Backups:
             limit=self.daily_keep if kind=='daily' else self.other_keep
             remove.update(entry['id'] for entry in matching[limit:])
         remove.difference_update(protected)
-        total=sum(value['size'] for value in active if value['id'] not in remove)
+        try:
+            sizes,refs=snapshot_objects.inventory(self.folder,self.library_id)
+        except snapshot_objects.INVENTORY_ERRORS:
+            # An unreadable index must never cause extra eviction for capacity.
+            sizes,refs={},{}
+        def retained_bytes():
+            live=set().union(*(paths for key,paths in refs.items() if key not in remove))
+            return sum(sizes.get(path,0) for path in live)+sum(value['size'] for value in active if value['id'] not in remove)
+        total=retained_bytes()
         for value in reversed(candidates):
             if total<=self.limit:break
             if value.get('index_issue') or value['id'] in protected or value['id'] in remove:continue
-            remove.add(value['id']);total-=value['size']
-        for key in remove:
-            try:(self.folder/(key+'.zip')).unlink(missing_ok=True);(self.folder/(key+'.json')).unlink(missing_ok=True)
+            remove.add(value['id']);total=retained_bytes()
+        for entry in active:
+            if entry['id'] not in remove:continue
+            try:
+                payload=snapshot_objects.payload(entry)
+                payload.unlink(missing_ok=True)
+                payload.with_suffix('.json').unlink(missing_ok=True)
             except OSError:continue  # An open Windows download may temporarily hold an old backup.
-        used=sum(value['size'] for value in self.entries() if Path(value['folder'])==self.folder and self.owns(value))
+        snapshot_objects.collect(self.folder,self.library_id)
+        used=snapshot_objects.usage(self.folder,self.library_id)+sum(value['size'] for value in self.entries() if Path(value['folder'])==self.folder and self.owns(value))
         if used>self.limit and self.restore_protected():
             self._save_state(warning='为保留恢复所需的备份，暂时超过容量上限。')
             return
@@ -184,17 +197,20 @@ class Backups:
         for entry in entries:
             if entry['id']==newest or entry['id'] in protected or entry.get('verification',{}).get('state')!='failed':
                 continue
-            payload=self.folder/(entry['id']+'.zip')
+            payload=snapshot_objects.payload(entry)
             try:
                 payload.unlink()
                 used-=entry['size']
                 payload.with_suffix('.json').unlink()
             except OSError:
                 continue  # A later attempt retries files locked by another process.
+        snapshot_objects.collect(self.folder,self.library_id)
+        used+=snapshot_objects.usage(self.folder,self.library_id)
         if used>self.limit and newest not in protected:
-            payload=self.folder/(newest+'.zip')
+            payload=snapshot_objects.payload(current)
             payload.unlink()
             payload.with_suffix('.json').unlink()
+            snapshot_objects.collect(self.folder,self.library_id)
 
     def create(self,reason='manual',*,expected_folder=None,restore_source=None,transaction=None):
         with self.lock:
@@ -226,14 +242,24 @@ class Backups:
                             def write_bytes(name,value):
                                 raw=value.encode();output.writestr(name,raw);manifest[name]={'sha256':hashlib.sha256(raw).hexdigest(),'size':len(raw)}
                             write_file(snapshot,'archive.sqlite3');write_bytes('archive.json',json.dumps(self.archive.export(),ensure_ascii=False))
+                            shared=reason=='daily' and any((self.archive.root/'files').iterdir())
+                            if shared:
+                                target=target.with_suffix('.snapshot')
+                                directory=snapshot_objects.store(self.folder,self.library_id)
                             for source in (self.archive.root/'files').iterdir():
-                                if source.is_file():write_file(source,'files/'+source.name)
+                                if not source.is_file():continue
+                                name='files/'+source.name
+                                if shared:
+                                    manifest[name]=snapshot_objects.put(directory,source,work/'object.part')
+                                else:write_file(source,name)
                             chats=self.archive.root/'conversations.json'
                             if chats.exists():write_file(chats,'conversations.json')
-                            output.writestr('manifest.json',json.dumps({'version':1,'records':record_count,'files':manifest,'snapshot':snapshot_info}))
+                            output.writestr('manifest.json',json.dumps({'version':2 if shared else 1,'records':record_count,'files':manifest,'snapshot':snapshot_info}))
                     snapshot.unlink()
                     with temporary.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()
-                    if temporary.stat().st_size>self.limit:raise ValueError('单份备份超过容量上限，请提高备份容量；已有备份保留。')
+                    object_bytes=sum((directory/h).stat().st_size for h in
+                                     {v['sha256'] for n,v in manifest.items() if n.startswith('files/')}) if shared else 0
+                    if temporary.stat().st_size+object_bytes>self.limit:raise ValueError('单份备份超过容量上限，请提高备份容量；已有备份保留。')
                     temporary.replace(target)
                 value={**snapshot_info,'size':target.stat().st_size,'sha256':digest}
                 meta=self.folder/(key+'.json')
@@ -256,6 +282,8 @@ class Backups:
                 self._save_state(state='ready',last_error='',daily_retry=None)
                 self.error='';return {**value,'folder':str(self.folder)}
             except Exception as error:
+                if reason=='daily':
+                    snapshot_objects.collect(self.folder,self.library_id)
                 if restore_source:
                     self._save_state(restore_protected=sorted(previous | {restore_source}))
                 self.error=str(error);self._save_state(state='error',last_error=self.error);raise
@@ -282,7 +310,7 @@ class Backups:
             self._save_state(last_verification={'state':'checking','id':key,'checked_at':checked,'folder':entry['folder']})
             try:
                 with self.archive.db() as db:max_schema=db.execute('PRAGMA user_version').fetchone()[0]
-                result=backup_verification.verify(Path(entry['folder'])/(key+'.zip'),entry['sha256'],max_schema,allow_source_mismatch)
+                result=backup_verification.verify(snapshot_objects.payload(entry),entry['sha256'],max_schema,allow_source_mismatch)
                 result.pop('sha256',None)
                 result.pop('snapshot',None)
                 value={**result,'id':key,'checked_at':datetime.now(timezone.utc).isoformat()};save(value)
@@ -339,9 +367,15 @@ class Backups:
                         try:self._finish_restore_retention()
                         except (ValueError,OSError):
                             logging.getLogger(__name__).warning('Post-restore backup cleanup deferred',exc_info=True)
+            expired_viewers=False
             while not self.stop.is_set():
                 try:self.due()
                 except Exception as error:self.error=str(error)
+                if not self.stop.is_set() and not self.error and not expired_viewers:
+                    from .storage_copies import expire_viewers
+                    try:expire_viewers(self.archive)
+                    except Exception:logging.getLogger(__name__).warning('Viewer cleanup deferred',exc_info=True)
+                    expired_viewers=True
                 self.stop.wait(3600)
         self.worker=threading.Thread(target=loop,name='local-backups',daemon=True)
         self.worker.start()
@@ -352,12 +386,14 @@ class Backups:
         with self.lock,self.archive.lock:
             entry=self._find_entry(key,folder)
             checked=self.verify(key,folder=entry['folder'])
-            source=Path(entry['folder'])/(key+'.zip')
+            source=snapshot_objects.payload(entry)
             with source.open('rb') as stream:
                 if hashlib.file_digest(stream,'sha256').hexdigest()!=checked['sha256']:raise ValueError('备份校验失败，未修改当前资料')
             with restore_transaction.workspace(self.archive.root,self._save_state) as (stage,transaction):
                 incoming=stage/'files';incoming.mkdir()
                 with zipfile.ZipFile(source) as archive:
+                    if entry.get('shared'):
+                        snapshot_objects.read_objects(source,json.loads(archive.read('manifest.json')),stage)
                     for info in archive.infolist():
                         name=info.filename
                         if name not in ('archive.sqlite3','archive.json','conversations.json','manifest.json') and not re.fullmatch(r'files/[a-f0-9]{32}',name):raise ValueError('备份包含无效文件')

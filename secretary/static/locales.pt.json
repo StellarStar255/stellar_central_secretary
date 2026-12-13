@@ -1116,7 +1116,7 @@
   "备份失败，已有备份保留：": "A cópia de segurança falhou; as cópias de segurança anteriores são retidas: ",
   "备份设置已保存，原目录备份仍可恢复。": "Configurações de backup salvas. As cópias de segurança na pasta anterior ainda podem ser restauradas.",
   "备份目录": "Pasta de cópia de segurança",
-  "容量上限（GB）": "Limite de armazenamento (GB)",
+  "容量上限（GiB）": "Limite de armazenamento (GiB)",
   "每日备份保留份数": "Cópias de segurança diárias para manter",
   "其他各类备份保留份数": "Cópias de segurança para manter um para o outro tipo",
   "保存备份设置": "Gravar as configurações de cópia de segurança",
@@ -1681,5 +1681,12 @@
   "导出知识地图": "Exportar mapa do conhecimento",
   "导出范围": "Âmbito da exportação",
   "当前视图": "Vista atual",
-  "完整知识地图（全部资料标题）": "Mapa completo (todos os títulos)"
+  "完整知识地图（全部资料标题）": "Mapa completo (todos os títulos)",
+  "浏览器资料": "Dados do navegador",
+  "浏览器缓存": "Cache do navegador",
+  "未修改的副本（30 天以上）": "Cópias sem alterações (30 dias ou mais)",
+  "空间变化（最近 30 个记录日）": "Variações de espaço (últimos 30 dias registrados)",
+  "没有可清理的项目。": "Nenhum item para limpar.",
+  "去重快照（需保留共享附件目录）": "Snapshot deduplicado (mantenha a pasta de anexos compartilhados)",
+  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Apenas os itens selecionados serão removidos. Originais, banco de dados, cópias editadas e o último backup de cada pasta serão mantidos."
 }

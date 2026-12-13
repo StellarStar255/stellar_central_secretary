@@ -2,6 +2,7 @@
 import hashlib,json,re,sqlite3,tempfile,zipfile
 from contextlib import closing
 from pathlib import Path
+from . import snapshot_objects
 from .chat_cleanup import validate_chat_history, clean_chats
 
 def verify(source,expected_sha,max_schema,allow_source_mismatch=False):
@@ -16,9 +17,12 @@ def verify(source,expected_sha,max_schema,allow_source_mismatch=False):
         if 'manifest.json' in names:
             if archive.getinfo('manifest.json').file_size>32*1024**2:raise ValueError('备份清单过大')
             manifest=json.loads(archive.read('manifest.json'));values=manifest.get('files')
-            if manifest.get('version')!=1 or not isinstance(values,dict) or set(values)!=names-{'manifest.json'}:raise ValueError('备份文件清单不完整')
+            external=snapshot_objects.references(source,manifest)
+            if external.keys() & names:raise ValueError('备份文件清单无效')
+            names.update(external)
+            if len(names)>200000 or manifest.get('version')!=(2 if source.suffix=='.snapshot' else 1) or not isinstance(values,dict) or set(values)!=names-{'manifest.json'}:raise ValueError('备份文件清单不完整')
             if any(not isinstance(value,dict) or type(value.get('size')) is not int or value['size']<0 or not re.fullmatch('[a-f0-9]{64}',str(value.get('sha256',''))) for value in values.values()):raise ValueError('备份文件清单无效')
-        if manifest is None and expected_sha is None:
+        if manifest is None and (expected_sha is None or source.suffix=='.snapshot'):
             raise ValueError('缺少备份校验值和逐文件清单，无法重建索引。')
         database=Path(temp)/'archive.sqlite3';actual={}
         for entry in entries:
@@ -32,6 +36,9 @@ def verify(source,expected_sha,max_schema,allow_source_mismatch=False):
                 if output:output.close()
             value={'sha256':hasher.hexdigest(),'size':size};actual[entry.filename]=value
             if manifest and entry.filename!='manifest.json' and value!=manifest['files'][entry.filename]:raise ValueError('备份文件校验失败：'+entry.filename)
+        if manifest and external:
+            snapshot_objects.read_objects(source,manifest)
+            actual.update({name:values[name] for name in external})
         with closing(sqlite3.connect(database)) as db:
             if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('备份数据库校验失败')
             if db.execute('PRAGMA user_version').fetchone()[0]>max_schema:raise ValueError('备份来自更新版本，请先更新程序')
