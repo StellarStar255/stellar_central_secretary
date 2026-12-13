@@ -16,10 +16,38 @@ def exercise(page,root):
     chat,web=[root/n for n in storage_copies.PROFILES]
     footer=page.locator('#sidebar-storage')
     expect(footer).to_have_attribute('data-warning','')
+    expect(page.locator('#sidebar-storage-size')).not_to_contain_text('GB')
+    page.evaluate("""()=>{
+      const key=Object.keys(localStorage).find(k=>k.startsWith('stellar.storage-history.'));
+      const [row]=JSON.parse(localStorage[key]);
+      delete row.scope;
+      row.day='2000-01-01';
+      row.total+=row.groups.browser_data+row.groups.browser_cache;
+      localStorage[key]=JSON.stringify([row]);
+    }""")
     footer.click()
     panel=page.locator('[data-browser-storage]')
     expect(panel).to_be_visible()
     expect(panel.locator('.profile-card')).to_have_count(2)
+    expect(panel.locator('.profile-alert')).to_be_visible()
+    expect(page.locator('[data-storage-overview]')).not_to_contain_text('浏览器')
+    expect(page.locator('[data-storage-history] p')).to_have_count(2)
+    expect(page.locator('[data-storage-history] p').first).not_to_contain_text('GB')
+    offline=web/'Default/Service Worker/CacheStorage/catalog/data'
+    clear=panel.locator('[data-offline-profile="web-browser-profile"]')
+    expect(clear).to_be_visible()
+    page.locator('[data-storage-select-all]').click()
+    expect(page.locator('[data-storage-id]:checked')).to_have_count(1)
+    page.locator('[data-storage-select-all]').click()
+    clear.click()
+    confirm=page.locator('#storage-confirm-dialog')
+    expect(confirm).to_contain_text('Cookie')
+    confirm.locator('[value=cancel]').click()
+    assert offline.exists()
+    clear.click()
+    confirm.locator('[value=clean]').click()
+    expect(clear).to_have_count(0)
+    assert not offline.exists() and (web/'Default/Cookies').read_bytes()==b'preserve'
     expect(panel.locator('.profile-alert')).to_be_visible()
     site=panel.locator('details').filter(has_text='garden.example.invalid')
     site.locator('summary').click()
@@ -67,6 +95,9 @@ if __name__=='__main__':
             (path/'Local State').write_text('{}')
         (chat/'OptGuideOnDeviceModel').mkdir()
         with (chat/'OptGuideOnDeviceModel/weights').open('wb') as f:f.truncate(1000000001)
+        cache=web/'Default/Service Worker/CacheStorage/catalog'
+        cache.mkdir(parents=True)
+        (cache/'data').write_bytes(b'cached')
         site=web/'Default/IndexedDB/https_garden.example.invalid_0.indexeddb.leveldb'
         site.mkdir(parents=True)
         (site/'data').write_bytes(b'sample')

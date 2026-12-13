@@ -103,7 +103,7 @@ class Storage:
                     if kind.startswith('browser_'):browser_bytes[relative.parts[0]]+=size
                     totals[kind]['bytes']+=size;totals[kind]['files']+=1
                 except OSError:continue
-        return {'browser_bytes':browser_bytes,'warning_bytes':browser_storage.WARNING,'groups':totals,'total_bytes':sum(value['bytes'] for value in totals.values()),'scanned_at':time.time(),'revision':revision}
+        return {'browser_bytes':browser_bytes,'warning_bytes':browser_storage.WARNING,'groups':totals,'total_bytes':sum(value['bytes'] for kind,value in totals.items() if not kind.startswith('browser_')),'scanned_at':time.time(),'revision':revision}
     def candidates(self,profiles=None):
         service=self.service;root=service.archive.root;result=[]
         backup_folders=service.backups.folders()

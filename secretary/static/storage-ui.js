@@ -1,6 +1,6 @@
 /* A preview is mandatory; no cleanup target is selected automatically. */
 (()=>{
- let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',browser_data:'浏览器资料',browser_packages:'组件安装缓存',browser_models:'浏览器模型',browser_cache:'浏览器缓存',unchanged:'未修改的副本（30 天以上）',other:'其他本机文件'};
+ let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',browser_data:'浏览器资料',browser_offline:'网站离线缓存',browser_packages:'组件安装缓存',browser_models:'浏览器模型',browser_cache:'浏览器缓存',unchanged:'未修改的副本（30 天以上）',other:'其他本机文件'};
  const field=selector=>dialog.querySelector(selector);
  const cacheKey='stellar.storage-usage';
  const cacheLifetime=300;
@@ -34,6 +34,7 @@
   section.replaceChildren();
   const amount=data.groups.browser_data.bytes+data.groups.browser_cache.bytes;
   section.append(node('summary',t('专用浏览器空间')+' · '+size(amount)));
+  section.append(node('p',t('专用浏览器占用不计入知识库与备份。'),'muted'));
   section.open=Boolean(data.warning)||section.open;
   if(data.warning){
    const reason=amount>=data.warning_bytes?size(amount)+' ≥ '+size(data.warning_bytes):'+'+size(data.browserGrowth);
@@ -74,6 +75,16 @@
    card.append(node('p',profile.idle?t('可清理空间')+' · '+size(available):t('请先关闭专用浏览器，再重新扫描。')));
    card.append(breakdown(t('目录占用'),profile.directories.map(([kind,name,bytes])=>[folderTitle(kind,name),bytes])));
    if(profile.sites.length)card.append(breakdown(t('可识别的网站（已计入目录）'),profile.sites));
+   const offline=plan.items.find(item=>item.name===profile.profile&&item.kind==='browser_offline');
+   if(offline){
+    const clear=action(t('清理网站离线缓存')+' · '+size(offline.bytes),()=>{
+     if(busy||pendingCleanup||!plan?.items.includes(offline))return;
+     showConfirmation([offline.id],profileTitle(profile.profile)+' · '+t('网站离线缓存')+' · '+size(offline.bytes),
+      t('离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。'));
+    });
+    clear.dataset.offlineProfile=profile.profile;
+    card.append(clear);
+   }
    if(profile.resettable){
     const reset=action(t('重置此浏览器'),()=>askReset(profile));
     reset.dataset.resetProfile=profile.profile;
@@ -129,7 +140,13 @@
   const key='stellar.storage-history.'+library;
   try{
    const rows=JSON.parse(localStorage.getItem(key)||'[]').filter(row=>row.day<day).slice(-29);
-   rows.push({day,total:data.total_bytes,groups:Object.fromEntries(Object.entries(data.groups).map(([k,v])=>[k,v.bytes]))});
+   // Older records included both browser groups in the library total.
+   for(const row of rows){
+    if(row.scope==='library')continue;
+    row.total-=(row.groups.browser_data||0)+(row.groups.browser_cache||0);
+    row.scope='library';
+   }
+   rows.push({day,scope:'library',total:data.total_bytes,groups:Object.fromEntries(Object.entries(data.groups).map(([k,v])=>[k,v.bytes]))});
    localStorage.setItem(key,JSON.stringify(rows));
    return rows;
   }catch{return []}
@@ -148,7 +165,7 @@
     if(row.total!==before.total)parts.push(change(row.total-before.total));
     for(const [k,v] of Object.entries(row.groups)){
      const delta=v-before.groups[k];
-     if(delta&&names[k])parts.push(t(names[k])+' '+change(delta));
+     if(delta&&names[k]&&!k.startsWith('browser_'))parts.push(t(names[k])+' '+change(delta));
     }
    }
    line.textContent=parts.join(' · ');
@@ -177,7 +194,7 @@
  function readCache(raw){
   try{
    const cached=JSON.parse(raw);
-   if(cached?.library===library&&Number.isSafeInteger(cached.total_bytes)&&cached.total_bytes>=0&&
+   if(cached?.scope==='library'&&cached.library===library&&Number.isSafeInteger(cached.total_bytes)&&cached.total_bytes>=0&&
       Number.isFinite(cached.scanned_at)&&cached.scanned_at>lastScan&&cached.scanned_at<=Date.now()/1000+clockTolerance)showTotal(cached);
   }catch{}
  }
@@ -189,7 +206,7 @@
   data.browserGrowth=prior?current-prior.browser_cache-prior.browser_data:0;
   data.warning=current>=data.warning_bytes||data.browserGrowth>=256000000;
   showTotal(data);
-  if(library)try{localStorage.setItem(cacheKey,JSON.stringify({library,total_bytes:data.total_bytes,scanned_at:lastScan,revision:scannedRevision,warning:data.warning}))}catch{}
+  if(library)try{localStorage.setItem(cacheKey,JSON.stringify({scope:'library',library,total_bytes:data.total_bytes,scanned_at:lastScan,revision:scannedRevision,warning:data.warning}))}catch{}
  }
  async function syncLibrary(folder,revision){
   if(!folder)return;
@@ -267,6 +284,7 @@
   target.replaceChildren();
   for(const [key,value] of Object.entries(data.groups)){
    const row=document.createElement('p');
+   if(key.startsWith('browser_'))continue;
    row.textContent=t(names[key])+' · '+size(value.bytes)+' · '+value.files;
    target.append(row);
   }
@@ -318,6 +336,7 @@
    line.append(verify);legacy.append(line);
   }
   for(const item of plan.items){
+   if(item.kind==='browser_offline')continue;
    const label=document.createElement('label'),box=document.createElement('input');
    label.className='check';
    box.type='checkbox';
@@ -349,8 +368,12 @@
   if(busy||!plan||pendingCleanup)return;
   const ids=selection();
   if(!ids.length)return;
+  showConfirmation(ids,field('[data-storage-selected]').textContent,t('所选项目将被永久移除。'));
+ }
+ function showConfirmation(ids,summary,details){
   pendingCleanup={token:plan.token,ids,confirmed:true};
-  confirmation.querySelector('[data-storage-confirm-selection]').textContent=field('[data-storage-selected]').textContent;
+  confirmation.querySelector('[data-storage-confirm-selection]').textContent=summary;
+  confirmation.querySelector('#storage-confirm-details').textContent=details;
   confirmation.returnValue='';
   confirmation.showModal();
  }

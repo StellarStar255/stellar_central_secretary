@@ -58,7 +58,7 @@ class BrowserStorageTest(unittest.TestCase):
 
     def test_deep_clean_protects_login_sites_extensions_and_security(self):
         kept=[self.file(p) for p in ('Default/Cookies','Default/Login Data','Default/IndexedDB/store',
-              'Default/Extensions/addon','Default/Service Worker/CacheStorage/index','Default/Local Storage/db',
+              'Default/Extensions/addon','Default/Service Worker/Database/index','Default/Local Storage/db',
               'Safe Browsing/list','CertificateRevocation/component','Default/Network/Cookies','Default/History')]
         removed=[self.file(p) for p in ('component_crx_cache/payload','extensions_crx_cache/pkg',
                  'OptGuideOnDeviceModel/1/weights','optimization_guide_model_store/file','Default/DawnWebGPUCache/bin')]
@@ -68,6 +68,35 @@ class BrowserStorageTest(unittest.TestCase):
         self.assertFalse(result['failed'])
         self.assertTrue(all(p.exists() for p in kept))
         self.assertFalse(any(p.exists() for p in removed))
+
+    def test_offline_cache_is_separate_explicit_and_profile_specific(self):
+        before=self.storage.overview()['total_bytes']
+        name='Default/Service Worker/CacheStorage/catalog/index'
+        target=self.file(name,300*bs.MIB)
+        kept=[self.file(name,9,self.chat)]
+        kept.extend(self.file(p) for p in ('Default/Network/Cookies','Default/Service Worker/ScriptCache/code',
+            'Default/Service Worker/Database/log','Default/IndexedDB/books','Default/WebStorage/7/CacheStorage/index',
+            'Default/Cache/index','Default/Local Storage/db'))
+        self.assertEqual(bs.maintain(self.service),0)
+        plan=self.storage.preview()
+        self.assertEqual(plan['overview']['total_bytes'],before)
+        choice,=[i for i in plan['items'] if i['kind']=='browser_offline' and i['name']==self.web.name]
+        self.assertEqual(choice['bytes'],300*bs.MIB)
+        request=dict(token=plan['token'],ids=[choice['id']],confirmed=True)
+        with self.assertRaises(ValueError):self.storage.clean(dict(request,confirmed=False))
+        self.idle.return_value=False
+        with self.assertRaises(ValueError):self.storage.clean(request)
+        self.idle.return_value=True
+        extra=self.file('Default/Service Worker/CacheStorage/catalog/extra')
+        with self.assertRaises(ValueError):self.storage.clean(request)
+        self.assertTrue(target.exists())
+        plan=self.storage.preview()
+        ids=[i['id'] for i in plan['items'] if i['kind']=='browser_offline' and i['name']==self.web.name]
+        result=self.storage.clean(dict(token=plan['token'],ids=ids,confirmed=True))
+        self.assertEqual(result['removed'],ids)
+        self.assertFalse(target.exists() or extra.exists())
+        self.assertTrue(all(p.exists() for p in kept))
+        self.assertEqual(result['overview']['total_bytes'],before)
 
     def test_automatic_limit_is_per_profile_persistent_and_idle_only(self):
         a=self.file('Default/Cache/data',40*bs.MIB)

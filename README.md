@@ -2,9 +2,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Version **v0.1.184** · [MIT License](LICENSE) · [Release notes](docs/releases/v0.1.184.md)
+Version **v0.1.185** · [MIT License](LICENSE) · [Release notes](docs/releases/v0.1.185.md)
 
-**The macOS installer is signed with Developer ID and notarized by Apple.** [Download for Mac](https://github.com/StellarStar255/stellar_central_secretary/releases/tag/v0.1.184)
+**The macOS installer is signed with Developer ID and notarized by Apple.** [Download for Mac](https://github.com/StellarStar255/stellar_central_secretary/releases/tag/v0.1.185)
 
 HEIC/HEIF photos support local thumbnails, the in-app image viewer and visual summarization with an image-capable model. Originals stay intact; compatible JPEG images are generated locally for preview and analysis. Existing HEIC attachments work without re-uploading; use **Summarize again** to replace an earlier summary that did not read the image.
 
@@ -172,7 +172,7 @@ Data stays outside the replaceable application bundle:
 
 Daily snapshots with attachments keep a separate database and manifest for each day. Identical attachments share a compressed copy within the same library and backup folder. Keep the `.snapshot`, matching `.json` and `stellar-objects-*` directory together. A missing shared file may affect multiple days. Each new daily backup checks the objects it uses and can repair them from matching originals. Older ZIPs remain usable and rotate normally. For an independent copy on another drive, use a full ZIP export.
 
-Under **Library & backups → Capture browser storage**, compare the ChatGPT and webpage profiles by folder. Identifiable sites use IndexedDB folder names and Chrome storage bucket metadata. Shared files remain in the folder totals. A warning appears at 1 GB combined or 256 MB growth since the previous recorded day. The default 256 MiB budget per profile covers disposable browser and component caches. The app checks at startup and every six hours and only evicts caches in closed profiles. Browser models are selectable separately. Resetting a single profile requires typing `RESET` and permanently removes its sign-ins, extensions and offline data.
+Under **Library & backups → Capture browser storage**, compare the ChatGPT and webpage profiles by folder. Identifiable sites use IndexedDB folder names and Chrome storage bucket metadata. Shared files remain in the folder totals. A warning appears at 1 GB combined or 256 MB growth since the previous recorded day. The default 256 MiB budget per profile covers disposable browser and component caches. The app checks at startup and every six hours and only evicts caches in closed profiles. Browser storage is tracked separately from library and backup totals. Downloaded models are optional cleanup items. Use **Clear offline website cache** separately for each closed profile. This removes Service Worker CacheStorage files and may affect offline use. Resetting a single profile requires typing `RESET` and permanently removes its sign-ins, extensions and offline data.
 
 The sidebar shows file sizes including backups and dedicated browser profiles. Open it to rescan, review up to 30 recorded days in this browser, and preview cleanup. Unchanged PDF viewer copies can expire at startup after 30 days of inactivity. Modified files, edit history and browser sign-ins are kept.
 

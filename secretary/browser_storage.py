@@ -35,6 +35,8 @@ def category(parts):
         return 'models'
     if parts[0] in PACKAGES:
         return 'packages'
+    if len(parts)>3 and parts[:3]==('Default','Service Worker','CacheStorage'):
+        return 'offline'
     if copies.cache_path(parts):
         return 'cache'
     if parts[0]=='Default' and len(parts)>1:
@@ -126,7 +128,7 @@ def scan(service, *, details=False):
             kind=category(parts)
             if details:
                 if parts[0]=='Default' and len(parts)>2:
-                    label='/'.join(parts[:2])
+                    label='/'.join(parts[:3] if kind=='offline' else parts[:2])
                 elif parts[0]=='Default':
                     label='Default/*'
                 else:
@@ -135,7 +137,7 @@ def scan(service, *, details=False):
                 host=site(parts,hosts)
                 if host:sites[host]+=info.st_size
                 total+=info.st_size
-            if idle and kind in ('cache','packages','models'):
+            if idle and kind in ('cache','packages','models','offline'):
                 groups[kind].append(path)
         for kind,paths in groups.items():
             choices.append(('browser_'+kind,profile,paths))

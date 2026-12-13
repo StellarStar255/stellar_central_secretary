@@ -1704,5 +1704,9 @@
   "将永久删除此专用浏览器的全部资料，包括登录、扩展和离线数据。需要重新登录。": "Toutes les données de ce navigateur dédié seront définitivement supprimées, y compris les connexions, extensions et données hors ligne. Vous devrez vous reconnecter.",
   "重置完成": "Réinitialisation terminée",
   "浏览器模型": "Modèles du navigateur",
-  "组件安装缓存": "Cache des paquets de composants"
+  "组件安装缓存": "Cache des paquets de composants",
+  "网站离线缓存": "Cache hors connexion des sites",
+  "专用浏览器占用不计入知识库与备份。": "Les navigateurs dédiés sont exclus du total de la bibliothèque et des sauvegardes.",
+  "清理网站离线缓存": "Vider le cache hors connexion des sites",
+  "离线内容将永久移除，部分网站可能需要重新联网。保留 Cookie 和其他网站数据库。": "Le contenu hors connexion sera supprimé définitivement. Certains sites pourront nécessiter une connexion. Les cookies et les autres bases de données des sites seront conservés."
 }
