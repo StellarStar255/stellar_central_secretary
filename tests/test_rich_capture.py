@@ -56,7 +56,10 @@ class BrowserCaptureTest(unittest.TestCase):
                 self.assertIn('```stellar-chart', text)
                 self.assertNotIn('复制', text)
                 self.assertIn('角色节点之外', text)
-                page.evaluate(renderer)
+                # Match the application script order and retain renderer bindings across evaluations.
+                for script in ('i18n-data.js', 'i18n.js'):
+                    page.add_script_tag(path=str(root/'secretary/static'/script))
+                page.add_script_tag(content=renderer)
                 html = page.evaluate('(text) => renderArchivedBody({kind:"link",text})', message_text(captured['messages']))
                 page.set_content('<meta charset="utf-8"><style>'+(root/'secretary/static/style.css').read_text()+'</style><div id="detail-content">'+html+'</div>')
                 self.assertEqual(page.locator('table tbody tr').count(), 2)
