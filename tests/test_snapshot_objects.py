@@ -139,3 +139,64 @@ class SnapshotTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.storage.clean(dict(token=plan['token'],ids=[choice['id']],confirmed=True))
             self.assertEqual(copy.read_bytes(),b'new edits')
+
+    def test_viewer_changes_during_final_open_handle_check(self):
+        viewer=self.root/'open-files'/self.key/'atlas.pdf'
+        viewer.parent.mkdir(parents=True)
+        viewer.write_bytes(self.data)
+        old=time.time()-35*86400
+        os.utime(viewer,(old,old))
+        def released(path):
+            if check.call_count==2:
+                path.write_bytes(b'annotations saved while checking')
+            return True
+        with patch.object(storage_copies,'unused',side_effect=released) as check:
+            storage_copies.expire_viewers(self.archive)
+        self.assertTrue(viewer.exists())
+        self.assertEqual(viewer.read_bytes(),b'annotations saved while checking')
+
+    def test_daily_rotation_with_changed_files_and_reopen(self):
+        from secretary.local_backups import Backups
+        b=self.backups
+        b.configure({'daily_keep':3})
+        expected={}
+        for i in range(10):
+            if i%2==0:
+                self.archive.add(f'Card {i}', 'collection', filename=f'{i}.png', data=os.urandom(8192))
+            snap=b.create('daily')
+            expected[snap['id']]={p.name:p.read_bytes() for p in (self.root/'files').iterdir()}
+            b=Backups(self.archive)
+            self.assertEqual(len(b.entries()),min(3,i+1))
+        for e in b.entries():
+            b.restore(e['id'])
+            self.assertEqual({p.name:p.read_bytes() for p in (self.root/'files').iterdir()},expected[e['id']])
+
+    def test_shared_folder_isolation_after_pruning(self):
+        other=Service(self.root.parent/'second')
+        self.addCleanup(other.close)
+        other.archive.add('Other','catalogue',filename='sample.pdf',data=self.data)
+        for b in (self.backups,other.backups):
+            b.configure({'folder':str(self.root.parent/'shared'),'daily_keep':1})
+            b.create('daily')
+        daily=next(e for e in other.backups.entries() if other.backups.owns(e))
+        self.archive.delete(self.key,self.archive.get(self.key)['updated'])
+        self.backups.create('daily')
+        self.assertEqual(self.blobs(),[])
+        self.assertEqual(other.backups.verify(daily['id'])['verification']['state'],'verified')
+
+    def test_manual_cleanup_rechecks_after_editor_releases_file(self):
+        copy,_,_=attachment_editor.local_copy(self.archive,self.key)
+        old=time.time()-35*86400
+        os.utime(copy,(old,old))
+        with patch.object(storage_copies,'unused',return_value=True):
+            plan=self.storage.preview()
+        choice,=plan['items']
+        def released(path):
+            if check.call_count==2:
+                path.write_bytes(b'edited')
+            return True
+        with patch.object(storage_copies,'unused',side_effect=released) as check:
+            result=self.storage.clean(dict(token=plan['token'],ids=[choice['id']],confirmed=True))
+        self.assertEqual(result['removed'],[])
+        self.assertEqual(result['failed'],[copy.name])
+        self.assertEqual(copy.read_bytes(),b'edited')

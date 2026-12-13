@@ -1688,5 +1688,6 @@
   "空间变化（最近 30 个记录日）": "Speicheränderungen (letzte 30 erfasste Tage)",
   "没有可清理的项目。": "Keine Elemente zum Bereinigen.",
   "去重快照（需保留共享附件目录）": "Deduplizierte Sicherung (gemeinsamen Anhangordner behalten)",
-  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Nur ausgewählte Elemente werden entfernt. Originale, Datenbank, bearbeitete Kopien und die neueste Sicherung je Ordner bleiben erhalten."
+  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Nur ausgewählte Elemente werden entfernt. Originale, Datenbank, bearbeitete Kopien und die neueste Sicherung je Ordner bleiben erhalten.",
+  "连接更新服务器失败。请检查网络或代理后重试。": "Updateserver nicht erreichbar. Netzwerk oder Proxy prüfen und erneut versuchen."
 }

@@ -53,6 +53,10 @@ def sha(path):
         return hashlib.file_digest(stream,'sha256').hexdigest()
 
 
+def identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def unchanged(archive, *, viewers_only=False):
     root = archive.root
     cutoff = time.time() - 30*86400
@@ -87,8 +91,8 @@ def unchanged(archive, *, viewers_only=False):
                 if (before.st_mtime < cutoff and (not viewers_only or before.st_atime < cutoff)
                         and before.st_size == original.stat().st_size and unused(path)
                         and sha(path)==item['digest']==sha(original)
-                        and path.stat().st_mtime_ns==before.st_mtime_ns and path.stat().st_ino==before.st_ino):
-                    yield path
+                        and identity(path.lstat())==identity(before)):
+                    yield path,identity(before)
         except (OSError,KeyError,ValueError,AttributeError):
             continue
 
@@ -96,8 +100,8 @@ def unchanged(archive, *, viewers_only=False):
 def expire_viewers(archive):
     try:
         with archive.lock:
-            for path in unchanged(archive,viewers_only=True):
-                if unused(path):
+            for path,verified in unchanged(archive,viewers_only=True):
+                if unused(path) and identity(path.lstat())==verified:
                     path.unlink(missing_ok=True)
     except OSError:
         pass

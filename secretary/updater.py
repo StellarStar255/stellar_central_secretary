@@ -13,7 +13,11 @@ Verification before anything is installed:
 If an in-place install isn't possible (running from the DMG, App Translocation, no write
 access), we fall back to opening the downloaded installer for a manual install.
 """
+import errno
 import hashlib
+import http.client
+import socket
+import urllib.error
 import json
 import os
 import platform
@@ -138,9 +142,49 @@ def _vtuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
 
 
-def _get(url, timeout=20):
+def _transient(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 429, 500, 502, 503, 504)
+    reason = getattr(error, 'reason', error)
+    if isinstance(reason, OSError) and reason.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN):
+        return True
+    return isinstance(reason, (TimeoutError, ConnectionError, socket.gaierror,
+                               http.client.IncompleteRead, ssl.SSLEOFError))
+
+
+def _retry(operation):
+    # Retry network reads only. Never replay verification, backup or installation.
+    for attempt in range(3):
+        try:
+            return operation()
+        except (OSError, http.client.IncompleteRead) as exc:
+            if not _transient(exc):
+                raise
+            delay = 2 ** attempt
+            if isinstance(exc, urllib.error.HTTPError):
+                hint = (exc.headers or {}).get('Retry-After')
+                exc.close()
+                if hint:
+                    if not hint.isdigit() or len(hint)>2 or int(hint)>15:
+                        raise
+                    delay = max(delay, int(hint))
+            if attempt==2:
+                raise RuntimeError('连接更新服务器失败。请检查网络或代理后重试。') from exc
+            time.sleep(delay)
+
+
+def _read(url):
+    def fetch():
+        with _get(url) as response:
+            return response.read()
+    return _retry(fetch)
+
+
+def _get(url, timeout=20, offset=0):
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
                                                "User-Agent": f"{APP_NAME}/{__version__}"})
+    if offset:
+        req.add_header('Range',f'bytes={offset}-')
     return urllib.request.urlopen(req, timeout=timeout)
 
 
@@ -160,8 +204,7 @@ def check():
         return status()
     _set(phase="checking", error=None)
     try:
-        with _get(API) as r:
-            rel = json.load(r)
+        rel = json.loads(_read(API))
         if rel.get("draft") or rel.get("prerelease"):
             raise RuntimeError("没有可用的正式版本")
         latest = rel["tag_name"].lstrip("v")
@@ -178,7 +221,9 @@ def check():
              checked_at=time.time(), phase="idle")
     except Exception as e:
         reason = getattr(e, 'reason', e)
-        if isinstance(reason, ssl.SSLCertVerificationError):
+        if isinstance(e, RuntimeError):
+            message = str(e)
+        elif isinstance(reason, ssl.SSLCertVerificationError):
             print('Update certificate validation failed:', e, file=sys.stderr, flush=True)
             message = '无法验证更新服务器证书。请检查系统证书或代理设置。'
         else:
@@ -206,15 +251,45 @@ def check_periodically():
 # ---------- download & verify ----------
 
 def _download(url, dest):
-    with _get(url, timeout=60) as r:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        with open(dest, "wb") as f:
-            while chunk := r.read(1 << 16):
-                f.write(chunk)
-                done += len(chunk)
-                if total:
-                    _set(progress=round(done * 100 / total))
+    # Only resume bytes received during this attempt. A 200 means the server
+    # ignored Range, so truncate the partial copy before reading from byte zero.
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix='download-') as folder:
+        partial = Path(folder)/'installer.part'
+        def transfer():
+            offset = partial.stat().st_size if partial.exists() else 0
+            try:
+                response = _get(url, timeout=60, offset=offset)
+            except urllib.error.HTTPError as exc:
+                if not offset or exc.code!=416:
+                    raise
+                exc.close()
+                partial.unlink()
+                raise ConnectionResetError('Range rejected') from exc
+            with response as r:
+                length = int(r.headers.get('Content-Length') or 0)
+                if r.status==206:
+                    span = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',r.headers.get('Content-Range',''))
+                    if (not span or int(span[1])!=offset or int(span[2])+1!=int(span[3])
+                            or int(span[3])<=offset or (length and offset+length!=int(span[3]))):
+                        partial.unlink(missing_ok=True)
+                        raise ConnectionResetError('Unexpected download range')
+                    total = int(span[3])
+                elif r.status==200:
+                    total,offset = length,0
+                else:
+                    raise RuntimeError('连接更新服务器失败。请检查网络或代理后重试。')
+                done = offset
+                with partial.open('ab' if offset else 'wb') as f:
+                    while chunk := r.read(1 << 16):
+                        f.write(chunk)
+                        done += len(chunk)
+                        if total:
+                            _set(progress=min(99,done*100//total))
+                if not done or (total and done!=total):
+                    raise ConnectionResetError('Incomplete download')
+        _retry(transfer)
+        partial.replace(dest)
+        _set(progress=100)
 
 
 def _sha256(path):
@@ -228,11 +303,10 @@ def _sha256(path):
 def _expected_sha(sums_url, name):
     if not sums_url:
         return None
-    with _get(sums_url) as r:
-        for line in r.read().decode().splitlines():
-            parts = line.split()
-            if len(parts) == 2 and parts[1].lstrip("*") == name:
-                return parts[0].lower()
+    for line in _read(sums_url).decode().splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == name:
+            return parts[0].lower()
     return None
 
 
@@ -303,13 +377,14 @@ def start(on_ready_to_quit, desktop=False, before_install=None, before_handoff=N
                 raise RuntimeError("无效的安装包文件名")
             dest = work / name
             _set(phase="downloading", progress=0, error=None)
-            _download(st["installer"], dest)
-            _set(phase="verifying")
             expected = _expected_sha(st.get("sums"), st["installer_name"])
-            if expected and _sha256(dest) != expected:
-                raise RuntimeError("下载的文件校验失败（SHA256 不一致），已删除，请稍后重试")
             if not expected:
                 raise RuntimeError("这个版本没有提供校验文件，为了安全不自动安装，请到 Release 页面手动下载")
+            if not dest.is_file() or dest.is_symlink() or _sha256(dest)!=expected:
+                _download(st["installer"], dest)
+            _set(phase="verifying")
+            if _sha256(dest) != expected:
+                raise RuntimeError("下载的文件校验失败（SHA256 不一致），已删除，请稍后重试")
             if before_install:
                 before_install()
             _set(phase="installing")
@@ -325,7 +400,10 @@ def start(on_ready_to_quit, desktop=False, before_install=None, before_handoff=N
             if ready:
                 on_ready_to_quit()
         except Exception as e:
-            _set(phase="error", error=str(e))
+            reason = getattr(e,'reason',e)
+            message = ('无法验证更新服务器证书。请检查系统证书或代理设置。'
+                       if isinstance(reason,ssl.SSLCertVerificationError) else str(e))
+            _set(phase="error", error=message)
             print('Update failed:', str(e), file=sys.stderr, flush=True)
             try:
                 if "dest" in locals() and "校验失败" in str(e):

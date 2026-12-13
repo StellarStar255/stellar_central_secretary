@@ -23,11 +23,13 @@ def files(root,seen_directories=None):
             if not path.is_symlink() and path.is_file():result.append(path)
     return result
 
-def fingerprint(paths):
+def fingerprint(paths,verified=None):
     values=[]
     for path in paths:
         if path.is_symlink():raise ValueError('文件已变化，请重新预览清理内容')
-        stat=path.stat();values.append((str(path),stat.st_size,stat.st_mtime_ns,stat.st_ino))
+        current=storage_copies.identity(path.lstat())
+        if verified is not None and current!=verified:raise OSError('文件已变化，请重新预览清理内容')
+        values.append((str(path),current))
     return hashlib.sha256(json.dumps(sorted(values)).encode()).hexdigest()
 
 class Storage:
@@ -39,10 +41,12 @@ class Storage:
         root=self.service.archive.root
         hints=[]
         for name in ('files','uploads','open-files','video-cache','updates','archive.sqlite3',
-                     'archive.sqlite3-wal','conversations.json',*storage_copies.PROFILES):
+                     'conversations.json',*storage_copies.PROFILES):
             try:
                 info=(root/name).stat()
-                hints.append((info.st_mtime_ns,info.st_size))
+                # SQLite can commit background metadata between the status poll
+                # and the scan. Same-size writes do not change storage usage.
+                hints.append(info.st_size if name.startswith('archive.sqlite3') else (info.st_mtime_ns,info.st_size))
             except OSError:hints.append(None)
         return hashlib.sha256(repr((backups.binding,hints,backups.config.get('revision',0),
                                     backups.state.get('revision',0))).encode()).hexdigest()
@@ -93,12 +97,12 @@ class Storage:
     def candidates(self):
         service=self.service;root=service.archive.root;result=[]
         backup_folders=service.backups.folders()
-        def add(kind,name,paths,directory=None):
+        def add(kind,name,paths,directory=None,*,verified=None):
             if len(result)>=500 or not paths:return
             try:
                 base=root if paths[0].is_relative_to(root) else next((folder for folder in backup_folders if paths[0].is_relative_to(folder)),None)
                 if base is None or any(path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent==base or base in parent.parents) for path in paths):return
-                item={'id':uuid.uuid4().hex,'kind':kind,'name':name,'bytes':sum(path.stat().st_size for path in paths),'files':len(paths),'paths':paths,'directory':directory,'fingerprint':fingerprint(paths)}
+                item={'id':uuid.uuid4().hex,'kind':kind,'name':name,'bytes':sum(path.stat().st_size for path in paths),'files':len(paths),'paths':paths,'directory':directory,'fingerprint':fingerprint(paths,verified)}
                 result.append(item)
                 return item
             except OSError:return
@@ -120,8 +124,8 @@ class Storage:
                 cache=base.joinpath(*parts)
                 if not cache.parent.is_symlink():paths.extend(files(cache))
             if paths and storage_copies.idle(base):add('browser_cache',profile,paths)
-        for copy in storage_copies.unchanged(service.archive):
-            add('unchanged',copy.name,[copy])
+        for copy,verified in storage_copies.unchanged(service.archive):
+            add('unchanged',copy.name,[copy],verified=verified)
         entries=[entry for entry in service.backups.entries() if service.backups.owns(entry)]
         copies=Counter(entry['id'] for entry in entries)
         restore_protected=service.backups.restore_protected()
@@ -161,6 +165,10 @@ class Storage:
             del self.plans[token];removed=[];failed=[]
             for item in chosen:
                 try:
+                    if item['kind']=='unchanged':
+                        if not storage_copies.unused(item['paths'][0]) or fingerprint(item['paths'])!=item['fingerprint']:
+                            failed.append(item['name'])
+                            continue
                     if item['directory']:shutil.rmtree(item['directory'])
                     else:
                         # Remove backup/upload payload before metadata so a failed unlink keeps its record.

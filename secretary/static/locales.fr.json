@@ -1688,5 +1688,6 @@
   "空间变化（最近 30 个记录日）": "Évolution du stockage (30 derniers jours relevés)",
   "没有可清理的项目。": "Aucun élément à nettoyer.",
   "去重快照（需保留共享附件目录）": "Instantané dédupliqué (conserver le dossier des pièces jointes partagées)",
-  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Seuls les éléments cochés sont supprimés. Les originaux, la base de données, les copies modifiées et la dernière sauvegarde de chaque dossier sont conservés."
+  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Seuls les éléments cochés sont supprimés. Les originaux, la base de données, les copies modifiées et la dernière sauvegarde de chaque dossier sont conservés.",
+  "连接更新服务器失败。请检查网络或代理后重试。": "Serveur de mise à jour inaccessible. Vérifiez le réseau ou le proxy et réessayez."
 }

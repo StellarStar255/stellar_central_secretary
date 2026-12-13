@@ -1688,5 +1688,6 @@
   "空间变化（最近 30 个记录日）": "Variazioni di spazio (ultimi 30 giorni registrati)",
   "没有可清理的项目。": "Nessun elemento da eliminare.",
   "去重快照（需保留共享附件目录）": "Istantanea deduplicata (conserva la cartella degli allegati condivisi)",
-  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Si eliminano solo gli elementi selezionati. Originali, database, copie modificate e ultimo backup di ogni cartella vengono conservati."
+  "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Si eliminano solo gli elementi selezionati. Originali, database, copie modificate e ultimo backup di ogni cartella vengono conservati.",
+  "连接更新服务器失败。请检查网络或代理后重试。": "Server degli aggiornamenti non raggiungibile. Controlla la rete o il proxy e riprova."
 }
