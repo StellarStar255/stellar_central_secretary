@@ -1336,6 +1336,7 @@ class Service:
             ids=list(self.captures)
             for stop in self.captures.values():stop.set()
         for item_id in ids:self.cancel_capture(item_id)
+        self.storage.close()
         self.backups.close()
         self.summary_jobs.close();ai.cancel_all()
         self.question_jobs.close()
@@ -1696,6 +1697,8 @@ def handler(service):
                     return self.send(200,{'native':native})
                 if path=='/api/storage/overview':return self.send(200,service.storage.overview())
                 if path=='/api/storage/preview':return self.send(200,service.storage.preview())
+                if path=='/api/storage/browser-settings':return self.send(200,service.storage.configure_browser(body))
+                if path=='/api/storage/browser-reset':return self.send(200,service.storage.reset_browser(body))
                 if path=='/api/storage/clean':return self.send(200,service.storage.clean(body))
                 if path=='/api/library/export':
                     return self.send(200,map_downloads.prepare(body))
@@ -2007,6 +2010,7 @@ def run_service(service, server, args, desktop):
     print(f'Stellar Secretary：{address}\n资料目录：{service.archive.root}', flush=True)
     updater.check_periodically()
     service.backups.start()
+    service.storage.start()
     try:
         if desktop:
             if sys.platform=='darwin':

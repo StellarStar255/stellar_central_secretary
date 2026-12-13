@@ -1689,5 +1689,20 @@
   "没有可清理的项目。": "Keine Elemente zum Bereinigen.",
   "去重快照（需保留共享附件目录）": "Deduplizierte Sicherung (gemeinsamen Anhangordner behalten)",
   "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Nur ausgewählte Elemente werden entfernt. Originale, Datenbank, bearbeitete Kopien und die neueste Sicherung je Ordner bleiben erhalten.",
-  "连接更新服务器失败。请检查网络或代理后重试。": "Updateserver nicht erreichbar. Netzwerk oder Proxy prüfen und erneut versuchen."
+  "连接更新服务器失败。请检查网络或代理后重试。": "Updateserver nicht erreichbar. Netzwerk oder Proxy prüfen und erneut versuchen.",
+  "专用浏览器空间": "Speicher der Aufnahmebrowser",
+  "浏览器占用较大，请查看明细。": "Hoher Speicherverbrauch der Browser. Details prüfen.",
+  "每个浏览器的缓存上限": "Cache-Limit je Browser",
+  "启动时和每 6 小时检查，仅在浏览器关闭后清理超限缓存。": "Prüfung beim Start und alle 6 Stunden. Übermäßiger Cache wird nur bei geschlossenem Browser geleert.",
+  "可清理空间": "Freigebbarer Speicher",
+  "请先关闭专用浏览器，再重新扫描。": "Aufnahmebrowser schließen und erneut scannen.",
+  "目录占用": "Speicher je Ordner",
+  "可识别的网站（已计入目录）": "Erkannte Websites (oben enthalten)",
+  "重置此浏览器": "Diesen Browser zurücksetzen",
+  "模型文件可重新下载，不会自动清理。": "Modelle können erneut geladen werden und werden nicht automatisch entfernt.",
+  "输入 RESET 确认": "Zur Bestätigung RESET eingeben",
+  "将永久删除此专用浏览器的全部资料，包括登录、扩展和离线数据。需要重新登录。": "Alle Daten dieses Aufnahmebrowsers einschließlich Anmeldungen, Erweiterungen und Offlinedaten werden dauerhaft gelöscht. Eine erneute Anmeldung ist erforderlich.",
+  "重置完成": "Zurückgesetzt",
+  "浏览器模型": "Browsermodelle",
+  "组件安装缓存": "Komponentenpaket-Cache"
 }

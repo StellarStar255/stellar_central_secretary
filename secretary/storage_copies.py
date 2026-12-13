@@ -11,7 +11,8 @@ from .backup_workspace import _plain
 
 PROFILES = ('browser-live-profile', 'web-browser-profile')
 CACHE_DIRS = (('Default','Cache'), ('Default','Code Cache'), ('Default','GPUCache'),
-              ('ShaderCache',), ('GrShaderCache',), ('GraphiteDawnCache',))
+              ('Default','DawnGraphiteCache'), ('Default','DawnWebGPUCache'),
+              ('GPUPersistentCache',), ('ShaderCache',), ('GrShaderCache',), ('GraphiteDawnCache',))
 
 
 def cache_path(parts):
@@ -22,7 +23,12 @@ def idle(profile):
     from . import browser_session, browser_reader
     if any(os.path.lexists(profile/name) for name in ('SingletonLock','SingletonSocket')):
         return False
-    return not browser_session.discover(profile,browser_reader.chrome_executable(),browser_reader.debug_info)
+    chrome=browser_reader.chrome_executable()
+    try:
+        return not (browser_session.active_port_session(profile,browser_reader.debug_info)
+                    or browser_session.owned_processes(profile,chrome,check_usage=True))
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        return False
 
 
 def unused(path):

@@ -76,7 +76,7 @@ class Backups:
         if folder not in (self.default.resolve(),self.folder.resolve()) and folder.name!='Stellar Secretary Backups':folder=(folder/'Stellar Secretary Backups').resolve()
         if paths.inside_program(folder):raise ValueError('备份目录不能位于程序安装目录中。')
         root=self.archive.root.resolve()
-        if folder==root or any(folder.is_relative_to(root/name) for name in ('files','uploads','open-files')):raise ValueError('备份目录不能放在原件或工作文件目录内')
+        if folder==root or any(folder.is_relative_to(root/name) for name in ('files','uploads','open-files','browser-live-profile','web-browser-profile')):raise ValueError('备份目录不能放在原件或工作文件目录内')
         with self.lock:
             probe=folder/('.write-test-'+uuid.uuid4().hex)
             try:folder.mkdir(parents=True,exist_ok=True);probe.write_bytes(b'');probe.unlink()

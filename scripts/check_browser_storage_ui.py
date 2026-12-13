@@ -1,0 +1,89 @@
+"""Exercise storage warnings, settings, cleanup and profile-specific reset in a scratch library."""
+import os
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from unittest.mock import patch
+from playwright.sync_api import sync_playwright,expect
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from secretary.server import Service,handler
+from secretary.local_http import LocalHTTPServer
+from secretary import storage_copies
+
+
+def exercise(page,root):
+    chat,web=[root/n for n in storage_copies.PROFILES]
+    footer=page.locator('#sidebar-storage')
+    expect(footer).to_have_attribute('data-warning','')
+    footer.click()
+    panel=page.locator('[data-browser-storage]')
+    expect(panel).to_be_visible()
+    expect(panel.locator('.profile-card')).to_have_count(2)
+    expect(panel.locator('.profile-alert')).to_be_visible()
+    site=panel.locator('details').filter(has_text='garden.example.invalid')
+    site.locator('summary').click()
+    expect(site.locator('bdi')).to_have_text('garden.example.invalid')
+    for width in (390,1120):
+        page.set_viewport_size({'width':width,'height':810})
+        assert page.locator('#storage-dialog').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    panel.locator('select').select_option('128')
+    panel.get_by_role('button',name='保存设置').click()
+    expect(panel.locator('[role=status]')).to_have_text('已保存')
+    page.locator('[data-storage-refresh]').click()
+    expect(panel.locator('select')).to_have_value('128')
+    expect(page.locator('[data-storage-id]:checked')).to_have_count(0)
+    page.locator('label').filter(has_text='浏览器模型').locator('input').check()
+    page.locator('[data-storage-clean]').click()
+    page.locator('#storage-confirm-dialog [value=clean]').click()
+    expect(page.locator('[data-storage-result]')).to_contain_text('已清理项目')
+    expect(footer).not_to_have_attribute('data-warning','')
+    assert (chat/'Default/Cookies').exists() and not (chat/'OptGuideOnDeviceModel/weights').exists()
+    button=panel.locator('[data-reset-profile="web-browser-profile"]')
+    button.click()
+    modal=page.locator('#browser-reset-dialog')
+    expect(modal).to_contain_text('需要重新登录')
+    expect(modal.locator('.danger-button')).to_be_disabled()
+    modal.locator('input').fill('RESET')
+    page.keyboard.press('Escape')
+    assert web.exists()
+    button.click()
+    expect(modal.locator('.danger-button')).to_be_disabled()
+    modal.locator('input').fill('RESET')
+    modal.locator('.danger-button').click()
+    expect(panel.locator('.profile-card')).to_have_count(1)
+    expect(page.locator('[data-storage-result]')).to_contain_text('重置完成')
+    assert not web.exists() and (chat/'Default/Cookies').read_bytes()==b'preserve'
+
+
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory() as tmp,patch.object(storage_copies,'idle',return_value=True):
+        root=Path(tmp)
+        service=Service(root)
+        chat,web=[root/name for name in storage_copies.PROFILES]
+        for path in (chat,web):
+            (path/'Default').mkdir(parents=True)
+            (path/'Default/Cookies').write_bytes(b'preserve')
+            (path/'Local State').write_text('{}')
+        (chat/'OptGuideOnDeviceModel').mkdir()
+        with (chat/'OptGuideOnDeviceModel/weights').open('wb') as f:f.truncate(1000000001)
+        site=web/'Default/IndexedDB/https_garden.example.invalid_0.indexeddb.leveldb'
+        site.mkdir(parents=True)
+        (site/'data').write_bytes(b'sample')
+        server=LocalHTTPServer(('127.0.0.1',0),handler(service))
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(headless=True,executable_path=os.environ.get('CHROME_PATH') or ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' if sys.platform=='darwin' else None))
+                page=browser.new_page()
+                errors=[]
+                page.on('pageerror',lambda e:errors.append(str(e)))
+                page.goto(f'http://127.0.0.1:{server.server_port}')
+                exercise(page,root)
+                assert not errors,errors
+                browser.close()
+                print('PASS: alert, site details, cache settings, narrow layout, cleanup, reset cancellation and isolation')
+        finally:
+            server.shutdown()
+            server.server_close()
+            service.close()

@@ -1689,5 +1689,20 @@
   "没有可清理的项目。": "No items eligible for cleanup.",
   "去重快照（需保留共享附件目录）": "Deduplicated snapshot (keep the shared attachment folder)",
   "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Only selected items are removed. Originals, the database, edited copies and the latest backup in each folder are kept.",
-  "连接更新服务器失败。请检查网络或代理后重试。": "Cannot reach the update server. Check your network or proxy and try again."
+  "连接更新服务器失败。请检查网络或代理后重试。": "Cannot reach the update server. Check your network or proxy and try again.",
+  "专用浏览器空间": "Capture browser storage",
+  "浏览器占用较大，请查看明细。": "High browser usage. Review the breakdown.",
+  "每个浏览器的缓存上限": "Cache limit per browser",
+  "启动时和每 6 小时检查，仅在浏览器关闭后清理超限缓存。": "Checked at startup and every 6 hours. Excess cache is cleared only when the browser is closed.",
+  "可清理空间": "Reclaimable space",
+  "请先关闭专用浏览器，再重新扫描。": "Close the capture browser and scan again.",
+  "目录占用": "Storage by folder",
+  "可识别的网站（已计入目录）": "Identified sites (included above)",
+  "重置此浏览器": "Reset this browser",
+  "模型文件可重新下载，不会自动清理。": "Models can be downloaded again. They are excluded from automatic cleanup.",
+  "输入 RESET 确认": "Type RESET to confirm",
+  "将永久删除此专用浏览器的全部资料，包括登录、扩展和离线数据。需要重新登录。": "All data in this capture browser will be permanently deleted, including sign-ins, extensions and offline data. You will need to sign in again.",
+  "重置完成": "Reset complete",
+  "浏览器模型": "Browser models",
+  "组件安装缓存": "Component package cache"
 }

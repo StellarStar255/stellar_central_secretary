@@ -1,13 +1,19 @@
 """Read-only accounting and explicit, expiring cleanup plans for managed files."""
-import hashlib,json,os,re,shutil,threading,time,uuid
+import hashlib,json,logging,os,re,shutil,stat,threading,time,uuid
 from collections import Counter
 from pathlib import Path
-from . import backup_index, backup_workspace, snapshot_objects, storage_copies
+from . import backup_index, backup_workspace, snapshot_objects, storage_copies, browser_storage
 from .backup_index import directory_key
 
 KINDS=('originals','backups','deleted_attachments','uploads','working_files','video_cache','database','browser_cache','browser_data','other')
+def linked(path):
+    try:
+        if os.name=='nt':return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        return path.is_symlink()
+    except OSError:return True
+
 def files(root,seen_directories=None):
-    if root.is_symlink():return []
+    if linked(root):return []
     if root.is_file():return [] if root.is_symlink() else [root]
     result=[]
     for directory,folders,names in os.walk(root,followlinks=False):
@@ -17,10 +23,10 @@ def files(root,seen_directories=None):
                 folders.clear()
                 continue
             seen_directories.add(key)
-        folders[:]=[name for name in folders if not (Path(directory)/name).is_symlink()]
+        folders[:]=[name for name in folders if not linked(Path(directory)/name)]
         for name in names:
             path=Path(directory)/name
-            if not path.is_symlink() and path.is_file():result.append(path)
+            if not linked(path) and path.is_file():result.append(path)
     return result
 
 def fingerprint(paths,verified=None):
@@ -33,7 +39,7 @@ def fingerprint(paths,verified=None):
     return hashlib.sha256(json.dumps(sorted(values)).encode()).hexdigest()
 
 class Storage:
-    def __init__(self,service):self.service=service;self.lock=threading.RLock();self.plans={}
+    def __init__(self,service):self.service=service;self.lock=threading.RLock();self.plans={};self.browser_revision=0
 
     def revision(self):
         """Cheap change hints. Nested changes are also covered by a bounded UI TTL."""
@@ -48,7 +54,7 @@ class Storage:
                 # and the scan. Same-size writes do not change storage usage.
                 hints.append(info.st_size if name.startswith('archive.sqlite3') else (info.st_mtime_ns,info.st_size))
             except OSError:hints.append(None)
-        return hashlib.sha256(repr((backups.binding,hints,backups.config.get('revision',0),
+        return hashlib.sha256(repr((backups.binding,hints,self.browser_revision,backups.config.get('revision',0),
                                     backups.state.get('revision',0))).encode()).hexdigest()
 
     def _external_backup_files(self, folder):
@@ -69,6 +75,7 @@ class Storage:
         root=self.service.archive.root.resolve();totals={key:{'bytes':0,'files':0} for key in KINDS}
         revision=self.revision()
         seen=set()
+        browser_bytes=Counter()
         # Count backup directories first, including ones reachable inside the library.
         for location in [*self.service.backups.folders(),root]:
             if location.resolve().is_relative_to(root):
@@ -80,7 +87,8 @@ class Storage:
                     relative=path.relative_to(root) if location==root else None
                     if relative is None:kind='backups'
                     elif relative and relative.parts[0] in storage_copies.PROFILES:
-                        kind='browser_cache' if storage_copies.cache_path(relative.parts[1:]) else 'browser_data'
+                        category=browser_storage.category(relative.parts[1:])
+                        kind='browser_cache' if category in ('cache','packages') else 'browser_data'
                     elif relative and relative.parts[0]=='files':kind='originals'
                     elif relative and relative.parts[0]=='uploads':kind='uploads'
                     elif relative and relative.parts[0]=='open-files':
@@ -91,17 +99,19 @@ class Storage:
                     elif relative and relative.parts[0]=='video-cache':kind='video_cache'
                     elif relative and relative.name.startswith('archive.sqlite3'):kind='database'
                     else:kind='other'
-                    totals[kind]['bytes']+=path.stat().st_size;totals[kind]['files']+=1
+                    size=path.stat().st_size
+                    if kind.startswith('browser_'):browser_bytes[relative.parts[0]]+=size
+                    totals[kind]['bytes']+=size;totals[kind]['files']+=1
                 except OSError:continue
-        return {'groups':totals,'total_bytes':sum(value['bytes'] for value in totals.values()),'scanned_at':time.time(),'revision':revision}
-    def candidates(self):
+        return {'browser_bytes':browser_bytes,'warning_bytes':browser_storage.WARNING,'groups':totals,'total_bytes':sum(value['bytes'] for value in totals.values()),'scanned_at':time.time(),'revision':revision}
+    def candidates(self,profiles=None):
         service=self.service;root=service.archive.root;result=[]
         backup_folders=service.backups.folders()
         def add(kind,name,paths,directory=None,*,verified=None):
             if len(result)>=500 or not paths:return
             try:
                 base=root if paths[0].is_relative_to(root) else next((folder for folder in backup_folders if paths[0].is_relative_to(folder)),None)
-                if base is None or any(path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent==base or base in parent.parents) for path in paths):return
+                if base is None or any(linked(path) or any(linked(parent) for parent in path.parents if parent==base or base in parent.parents) for path in paths):return
                 item={'id':uuid.uuid4().hex,'kind':kind,'name':name,'bytes':sum(path.stat().st_size for path in paths),'files':len(paths),'paths':paths,'directory':directory,'fingerprint':fingerprint(paths,verified)}
                 result.append(item)
                 return item
@@ -116,14 +126,9 @@ class Storage:
                 value=json.loads(meta.read_text());directory=meta.parent.parent
                 if value.get('kind')=='attachment-deletion' and re.fullmatch('[a-f0-9]{32}',str(value.get('item_id',''))):add('deleted_attachments',str(value['attachment']['name'])[:300],files(directory),directory)
             except (OSError,ValueError,KeyError):continue
-        for profile in storage_copies.PROFILES:
-            base=root/profile
-            if base.is_symlink() or not base.is_dir() or service.captures:continue
-            paths=[]
-            for parts in storage_copies.CACHE_DIRS:
-                cache=base.joinpath(*parts)
-                if not cache.parent.is_symlink():paths.extend(files(cache))
-            if paths and storage_copies.idle(base):add('browser_cache',profile,paths)
+        reports,choices=browser_storage.scan(service,details=profiles is not None)
+        if profiles is not None:profiles.extend(reports)
+        for kind,profile,paths in choices:add(kind,profile,paths)
         for copy,verified in storage_copies.unchanged(service.archive):
             add('unchanged',copy.name,[copy],verified=verified)
         entries=[entry for entry in service.backups.entries() if service.backups.owns(entry)]
@@ -146,10 +151,58 @@ class Storage:
         with self.lock:
             self.plans={key:value for key,value in self.plans.items() if time.time()-value['created']<600}
             while len(self.plans)>=8:self.plans.pop(next(iter(self.plans)))
-            token=uuid.uuid4().hex;items=self.candidates();self.plans[token]={'created':time.time(),'items':{item['id']:item for item in items}}
+            token=uuid.uuid4().hex
+            profiles=[];items=self.candidates(profiles)
+            keys={}
+            for report in profiles:
+                profile=report['profile']
+                if report['idle']:
+                    try:keys[profile]=browser_storage.reset_key(self.service.archive.root/profile)
+                    except (OSError,ValueError):pass
+                report['resettable']=bool(keys.get(profile))
+            self.plans[token]={'created':time.time(),'resets':keys,'items':{item['id']:item for item in items}}
             legacy=[{k:entry[k] for k in ('id','folder','created','size')} for entry in self.service.backups.entries()
                     if not entry.get('library_id') and not entry.get('index_issue')]
-            return {'legacy':legacy,'token':token,'expires_in':600,'items':[{key:value for key,value in item.items() if key not in ('paths','directory','fingerprint')} for item in items],'overview':self.overview()}
+            return {'profiles':profiles,'cache_limit':browser_storage.settings(self.service.archive.root),'legacy':legacy,'token':token,'expires_in':600,'items':[{key:value for key,value in item.items() if key not in ('paths','directory','fingerprint')} for item in items],'overview':self.overview()}
+    def configure_browser(self,body):
+        with self.lock:
+            return browser_storage.configure(self.service.archive.root,body.get('limit'))
+
+    def reset_browser(self,body):
+        token=body.get('token');profile=body.get('profile')
+        if (not isinstance(token,str) or not isinstance(profile,str) or body.get('confirmed') is not True
+                or body.get('confirm_profile')!=profile):raise ValueError(browser_storage.STALE)
+        service=self.service
+        with self.lock,service.lock,service.backups.lock:
+            plan=self.plans.get(token)
+            if not plan or time.time()-plan['created']>=600:raise ValueError(browser_storage.STALE)
+            if service.busy or service.captures or service.questions or service.stopping:
+                raise ValueError('请等待当前任务结束后清理')
+            browser_storage.reset(service,profile,plan['resets'].get(profile))
+            self.plans.clear()
+            self.browser_revision+=1
+            return {'ok':True}
+
+    def start(self):
+        self.stop=threading.Event()
+        def loop():
+            while not self.stop.is_set():
+                try:
+                    with self.lock:
+                        if browser_storage.maintain(self.service):
+                            self.plans.clear()
+                            self.browser_revision+=1
+                except (OSError,ValueError):
+                    logging.getLogger(__name__).warning('Browser cache cleanup deferred')
+                self.stop.wait(6*3600)
+        self.worker=threading.Thread(target=loop,name='browser-cache',daemon=True)
+        self.worker.start()
+
+    def close(self):
+        if hasattr(self,'worker'):
+            self.stop.set()
+            self.worker.join()
+
     def clean(self,body):
         ids=body.get('ids');token=body.get('token')
         if not isinstance(token,str) or not re.fullmatch('[a-f0-9]{32}',token) or body.get('confirmed') is not True or not isinstance(ids,list) or not ids or len(ids)>500 or len(set(map(str,ids)))!=len(ids):raise ValueError('请选择并确认具体清理项目')
@@ -165,6 +218,12 @@ class Storage:
             del self.plans[token];removed=[];failed=[]
             for item in chosen:
                 try:
+                    if item['kind'].startswith('browser_'):
+                        base=self.service.archive.root/item['name']
+                        if (not browser_storage.allowed(base,self.service.backups) or not storage_copies.idle(base)
+                                or fingerprint(item['paths'])!=item['fingerprint']):
+                            failed.append(item['name'])
+                            continue
                     if item['kind']=='unchanged':
                         if not storage_copies.unused(item['paths'][0]) or fingerprint(item['paths'])!=item['fingerprint']:
                             failed.append(item['name'])
@@ -177,4 +236,5 @@ class Storage:
                 except OSError:failed.append(item['name'])
             for folder in {item['paths'][0].parent for item in chosen if item['kind']=='backups'}:
                 snapshot_objects.collect(folder,self.service.backups.library_id)
+            if removed:self.browser_revision+=1
             return {'removed':removed,'failed':failed,'overview':self.overview()}

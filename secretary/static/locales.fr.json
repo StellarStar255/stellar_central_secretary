@@ -1689,5 +1689,20 @@
   "没有可清理的项目。": "Aucun élément à nettoyer.",
   "去重快照（需保留共享附件目录）": "Instantané dédupliqué (conserver le dossier des pièces jointes partagées)",
   "仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。": "Seuls les éléments cochés sont supprimés. Les originaux, la base de données, les copies modifiées et la dernière sauvegarde de chaque dossier sont conservés.",
-  "连接更新服务器失败。请检查网络或代理后重试。": "Serveur de mise à jour inaccessible. Vérifiez le réseau ou le proxy et réessayez."
+  "连接更新服务器失败。请检查网络或代理后重试。": "Serveur de mise à jour inaccessible. Vérifiez le réseau ou le proxy et réessayez.",
+  "专用浏览器空间": "Stockage des navigateurs de capture",
+  "浏览器占用较大，请查看明细。": "Stockage élevé des navigateurs. Vérifiez les détails.",
+  "每个浏览器的缓存上限": "Limite du cache par navigateur",
+  "启动时和每 6 小时检查，仅在浏览器关闭后清理超限缓存。": "Vérification au démarrage et toutes les 6 h. Le cache excédentaire est vidé uniquement si le navigateur est fermé.",
+  "可清理空间": "Espace récupérable",
+  "请先关闭专用浏览器，再重新扫描。": "Fermez le navigateur de capture et relancez l’analyse.",
+  "目录占用": "Espace par dossier",
+  "可识别的网站（已计入目录）": "Sites identifiés (déjà inclus)",
+  "重置此浏览器": "Réinitialiser ce navigateur",
+  "模型文件可重新下载，不会自动清理。": "Les modèles peuvent être téléchargés à nouveau et sont exclus du nettoyage automatique.",
+  "输入 RESET 确认": "Saisissez RESET pour confirmer",
+  "将永久删除此专用浏览器的全部资料，包括登录、扩展和离线数据。需要重新登录。": "Toutes les données de ce navigateur dédié seront définitivement supprimées, y compris les connexions, extensions et données hors ligne. Vous devrez vous reconnecter.",
+  "重置完成": "Réinitialisation terminée",
+  "浏览器模型": "Modèles du navigateur",
+  "组件安装缓存": "Cache des paquets de composants"
 }

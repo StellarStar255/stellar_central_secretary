@@ -1,0 +1,151 @@
+"""Synthetic browser profiles. No live Chrome or personal data."""
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from secretary import browser_storage as bs, storage_copies
+from secretary.server import Service
+
+
+class BrowserStorageTest(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.service=Service(Path(tmp.name)/'library')
+        self.addCleanup(self.service.close)
+        self.storage=self.service.storage
+        self.root=self.service.archive.root
+        self.chat,self.web=[self.root/name for name in storage_copies.PROFILES]
+        self.web.mkdir()
+        (self.web/'Local State').write_text('{}')
+        self.chat.mkdir()
+        (self.chat/'Local State').write_text('{}')
+        idle=patch.object(storage_copies,'idle',return_value=True)
+        self.idle=idle.start()
+        self.addCleanup(idle.stop)
+
+    def file(self,name,size=7,profile=None):
+        path=(profile or self.web)/name
+        path.parent.mkdir(exist_ok=True,parents=True)
+        with path.open('wb') as stream:stream.truncate(size)
+        return path
+
+    def request(self,plan,profile=None):
+        name=(profile or self.web).name
+        return dict(profile=name,confirm_profile=name,confirmed=True,token=plan['token'])
+
+    def test_site_and_directory_accounting(self):
+        self.file('Default/IndexedDB/https_garden.example.invalid_0.indexeddb.leveldb/log',40)
+        self.file('Default/WebStorage/42/CacheStorage/data',10)
+        self.file('Default/WebStorage/99/CacheStorage/data',55)
+        self.file('Default/Local Storage/leveldb/log',77)
+        self.file('Default/Cookies').write_bytes(b'private-sentinel')
+        with sqlite3.connect(self.web/'Default/WebStorage/QuotaManager') as db:
+            db.execute('CREATE TABLE buckets(id INTEGER,host TEXT)')
+            db.executemany('INSERT INTO buckets VALUES (?,?)',[(42,'garden.example.invalid'),(99,'private-sentinel/path')])
+        db.close()
+        plan=self.storage.preview()
+        profile=next(p for p in plan['profiles'] if p['profile']==self.web.name)
+        self.assertEqual(profile['sites'],[('garden.example.invalid',50)])
+        self.assertEqual(sum(row[2] for row in profile['directories']),profile['bytes'])
+        self.assertEqual(sum(p['bytes'] for p in plan['profiles']),plan['overview']['groups']['browser_data']['bytes'])
+        self.assertNotIn('private-sentinel',json.dumps(plan))
+        self.assertEqual(plan['items'],[])
+
+    def test_deep_clean_protects_login_sites_extensions_and_security(self):
+        kept=[self.file(p) for p in ('Default/Cookies','Default/Login Data','Default/IndexedDB/store',
+              'Default/Extensions/addon','Default/Service Worker/CacheStorage/index','Default/Local Storage/db',
+              'Safe Browsing/list','CertificateRevocation/component','Default/Network/Cookies','Default/History')]
+        removed=[self.file(p) for p in ('component_crx_cache/payload','extensions_crx_cache/pkg',
+                 'OptGuideOnDeviceModel/1/weights','optimization_guide_model_store/file','Default/DawnWebGPUCache/bin')]
+        plan=self.storage.preview()
+        self.assertEqual({i['kind'] for i in plan['items']},{'browser_models','browser_packages','browser_cache'})
+        result=self.storage.clean(dict(token=plan['token'],confirmed=True,ids=[i['id'] for i in plan['items']]))
+        self.assertFalse(result['failed'])
+        self.assertTrue(all(p.exists() for p in kept))
+        self.assertFalse(any(p.exists() for p in removed))
+
+    def test_automatic_limit_is_per_profile_persistent_and_idle_only(self):
+        a=self.file('Default/Cache/data',40*bs.MIB)
+        b=self.file('Default/GPUCache/index',30*bs.MIB)
+        other=self.file('Default/Cache/data',60*bs.MIB,self.chat)
+        model=self.file('OptGuideOnDeviceModel/data',70*bs.MIB)
+        os.utime(a,(1,1))
+        self.assertEqual(bs.maintain(self.service),0)
+        for limit in (True,-1,1,None,'64'):
+            with self.assertRaises(ValueError):self.storage.configure_browser({'limit':limit})
+        self.storage.configure_browser({'limit':64})
+        self.assertEqual(bs.settings(self.root),64)
+        self.idle.return_value=False
+        self.assertEqual(bs.maintain(self.service),0)
+        self.idle.return_value=True
+        self.assertEqual(bs.maintain(self.service),40*bs.MIB)
+        self.assertFalse(a.exists())
+        self.assertTrue(all(p.exists() for p in (b,other,model)))
+        self.storage.configure_browser({'limit':0})
+        self.file('component_crx_cache/pack',88*bs.MIB)
+        self.assertEqual(bs.maintain(self.service),0)
+
+    def test_reset_requires_current_idle_profile_and_confirmation(self):
+        self.file('Default/Cookies')
+        plan=self.storage.preview()
+        req=self.request(plan)
+        for invalid in [dict(req,confirmed=False),dict(req,profile='../files'),dict(req,confirm_profile=self.chat.name)]:
+            with self.assertRaises(ValueError):self.storage.reset_browser(invalid)
+        self.idle.return_value=False
+        with self.assertRaises(ValueError):self.storage.reset_browser(req)
+        self.idle.return_value=True
+        self.file('Default/History')
+        with self.assertRaises(ValueError):self.storage.reset_browser(req)
+        self.assertTrue(self.web.exists())
+        plan=self.storage.preview()
+        self.storage.reset_browser(self.request(plan))
+        self.assertFalse(self.web.exists())
+        self.assertTrue(self.chat.exists())
+        with self.assertRaises(ValueError):self.storage.reset_browser(self.request(plan,self.chat))
+
+    def test_links_and_backup_folders_are_never_removed(self):
+        valuable=self.root/'outside'
+        valuable.mkdir()
+        marker=valuable/'keep'
+        marker.write_bytes(b'safe')
+        with self.assertRaises(ValueError):self.service.backups.configure({'folder':str(self.web/'cache')})
+        try:(self.web/'component_crx_cache').symlink_to(valuable,target_is_directory=True)
+        except OSError:self.skipTest('links not supported')
+        plan=self.storage.preview()
+        self.assertFalse(plan['items'])
+        with self.assertRaises(ValueError):self.storage.reset_browser(self.request(plan))
+        self.assertTrue(marker.exists())
+
+    def test_reset_rejected_during_capture(self):
+        req=self.request(self.storage.preview())
+        self.service.captures['fixture']=True
+        try:
+            with self.assertRaises(ValueError):self.storage.reset_browser(req)
+            self.assertFalse(self.storage.preview()['items'])
+        finally:self.service.captures.clear()
+
+    def test_budget_change_and_reopen_during_maintenance(self):
+        path=self.file('Default/Cache/data',70*bs.MIB)
+        self.storage.configure_browser({'limit':64})
+        self.idle.side_effect=lambda base:base==self.web
+        self.assertEqual(bs.maintain(self.service),70*bs.MIB)
+        self.assertFalse(path.exists())
+        path=self.file('Default/Cache/data',70*bs.MIB)
+        self.idle.side_effect=[False,True,False]
+        self.assertEqual(bs.maintain(self.service),0)
+        self.assertTrue(path.exists())
+
+    def test_shared_backup_folder_inside_profile_is_protected(self):
+        cache=self.file('Default/Cache/file',70*bs.MIB)
+        self.storage.configure_browser({'limit':64})
+        with patch.object(self.service.backups,'folders',return_value=[self.web/'Default/Cache']):
+            plan=self.storage.preview()
+            self.assertFalse(plan['items'])
+            self.assertEqual(bs.maintain(self.service),0)
+            with self.assertRaises(ValueError):self.storage.reset_browser(self.request(plan))
+            self.assertTrue(cache.exists())

@@ -1,9 +1,128 @@
 /* A preview is mandatory; no cleanup target is selected automatically. */
 (()=>{
- let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',browser_data:'浏览器资料',browser_cache:'浏览器缓存',unchanged:'未修改的副本（30 天以上）',other:'其他本机文件'};
+ let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',browser_data:'浏览器资料',browser_packages:'组件安装缓存',browser_models:'浏览器模型',browser_cache:'浏览器缓存',unchanged:'未修改的副本（30 天以上）',other:'其他本机文件'};
  const field=selector=>dialog.querySelector(selector);
  const cacheKey='stellar.storage-usage';
  const cacheLifetime=300;
+ const folderTitle=(kind,name)=>names['browser_'+kind]?t(names['browser_'+kind])+' · '+name:name;
+ const profileTitle=name=>name==='browser-live-profile'?'ChatGPT':t('网页读取');
+ function node(tag,text,cls){
+  const result=document.createElement(tag);
+  if(text!=null)result.textContent=text;
+  if(cls)result.className=cls;
+  return result;
+ }
+ function action(text,run){
+  const button=node('button',text,'secondary');
+  button.type='button';button.onclick=run;
+  return button;
+ }
+ function breakdown(title,rows){
+  const details=node('details');
+  details.append(node('summary',title+' · '+rows.length));
+  const list=node('div',null,'profile-list');
+  for(const [name,bytes] of rows){
+   const row=node('div',null,'profile-line');
+   row.append(node('bdi',name),node('span',size(bytes)));
+   list.append(row);
+  }
+  details.append(list);
+  return details;
+ }
+ function browserDetails(data){
+  const section=field('[data-browser-storage]');
+  section.replaceChildren();
+  const amount=data.groups.browser_data.bytes+data.groups.browser_cache.bytes;
+  section.append(node('summary',t('专用浏览器空间')+' · '+size(amount)));
+  section.open=Boolean(data.warning)||section.open;
+  if(data.warning){
+   const reason=amount>=data.warning_bytes?size(amount)+' ≥ '+size(data.warning_bytes):'+'+size(data.browserGrowth);
+   section.append(node('p','⚠ '+t('浏览器占用较大，请查看明细。')+' '+reason,'profile-alert'));
+  }
+  const form=node('div',null,'profile-line');
+  const limit=node('select');
+  limit.id='browser-cache-limit';
+  for(const value of [0,64,128,256,512,1024]){
+   limit.add(new Option(value?value+' MiB':t('关闭'),value,false,value===plan.cache_limit));
+  }
+  const label=node('label',t('每个浏览器的缓存上限'));
+  label.htmlFor=limit.id;
+  const status=node('span');
+  status.setAttribute('role','status');
+  const save=action(t('保存设置'),async()=>{
+   save.disabled=limit.disabled=true;
+   try{
+    await api('/api/storage/browser-settings',{limit:Number(limit.value)});
+    status.textContent=t('已保存');
+   }catch(error){status.textContent=t(error.message)}
+   finally{save.disabled=limit.disabled=false}
+  });
+  limit.onchange=()=>{status.textContent=''};
+  form.append(label,limit,save,status);
+  section.append(form,node('p',t('启动时和每 6 小时检查，仅在浏览器关闭后清理超限缓存。'),'muted'));
+  const cards=node('div',null,'profile-cards');
+  for(const profile of plan.profiles){
+   const card=node('section',null,'profile-card');
+   const title=node('div',null,'profile-line');
+   const available=plan.items.filter(item=>item.name===profile.profile&&item.kind.startsWith('browser_')).reduce((n,item)=>n+item.bytes,0);
+   title.append(node('strong',profileTitle(profile.profile)),node('strong',size(profile.bytes)));
+   card.append(title);
+   if(profile.directories.length){
+    const [kind,name,bytes]=profile.directories[0];
+    card.append(node('p',folderTitle(kind,name)+' · '+size(bytes),'muted'));
+   }
+   card.append(node('p',profile.idle?t('可清理空间')+' · '+size(available):t('请先关闭专用浏览器，再重新扫描。')));
+   card.append(breakdown(t('目录占用'),profile.directories.map(([kind,name,bytes])=>[folderTitle(kind,name),bytes])));
+   if(profile.sites.length)card.append(breakdown(t('可识别的网站（已计入目录）'),profile.sites));
+   if(profile.resettable){
+    const reset=action(t('重置此浏览器'),()=>askReset(profile));
+    reset.dataset.resetProfile=profile.profile;
+    card.append(reset);
+   }
+   cards.append(card);
+  }
+  section.append(cards);
+  if(plan.items.some(item=>item.kind==='browser_models')){
+   section.append(node('p',t('模型文件可重新下载，不会自动清理。'),'muted'));
+  }
+ }
+ function askReset(profile){
+  if(busy||!plan)return;
+  const token=plan.token;
+  const modal=node('dialog');
+  modal.id='browser-reset-dialog';
+  const title=node('h2',t('重置此浏览器')+' · '+profileTitle(profile.profile));
+  title.id='browser-reset-title';modal.setAttribute('aria-labelledby',title.id);
+  const label=node('label',t('输入 RESET 确认'));
+  const input=node('input');input.autocomplete='off';input.spellcheck=false;
+  label.append(input);
+  const cancel=action(t('取消'),()=>modal.close());
+  cancel.autofocus=true;
+  const error=node('p');error.setAttribute('role','alert');
+  const reset=action(t('重置此浏览器'),async()=>{
+   if(busy||input.value!=='RESET'||token!==plan?.token)return;
+   busy=true;selection();reset.disabled=cancel.disabled=input.disabled=true;
+   error.textContent=t('正在处理…');
+   try{
+    await api('/api/storage/browser-reset',{token,profile:profile.profile,confirm_profile:profile.profile,confirmed:true});
+    modal.close();
+    field('[data-storage-result]').hidden=true;
+    await scan();
+    field('[data-storage-result]').textContent=profileTitle(profile.profile)+' · '+t('重置完成');
+    field('[data-storage-result]').hidden=false;
+   }catch(e){
+    error.textContent=t(e.message);cancel.disabled=false;
+    if(!modal.open)field('[data-storage-status]').textContent=error.textContent;
+   }finally{busy=false;selection()}
+  });
+  reset.className='danger-button';reset.disabled=true;
+  input.oninput=()=>{reset.disabled=input.value!=='RESET'};
+  const actions=node('div',null,'profile-line');actions.append(cancel,reset);
+  modal.append(title,node('p',size(profile.bytes)+' · '+t('将永久删除此专用浏览器的全部资料，包括登录、扩展和离线数据。需要重新登录。')),label,error,actions);
+  modal.oncancel=e=>{if(cancel.disabled)e.preventDefault()};
+  modal.onclose=()=>modal.remove();
+  document.body.append(modal);modal.showModal();
+ }
  function history(data){
   const date=new Date(data.scanned_at*1000);
   const day=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
@@ -51,6 +170,9 @@
   scannedRevision=data.revision;
   retryAfter=0;
   document.querySelector('#sidebar-storage-size').textContent=size(data.total_bytes);
+  const button=document.querySelector('#sidebar-storage');
+  button.toggleAttribute('data-warning',Boolean(data.warning));
+  button.title=t(data.warning?'浏览器占用较大，请查看明细。':'查看最新空间占用和分类明细');
  }
  function readCache(raw){
   try{
@@ -61,9 +183,13 @@
  }
  function remember(data){
   if(data.scanned_at<lastScan&&lastScan<=Date.now()/1000+clockTolerance)return;
-  showTotal(data);
   if(library)data.history=history(data);
-  if(library)try{localStorage.setItem(cacheKey,JSON.stringify({library,total_bytes:data.total_bytes,scanned_at:lastScan,revision:scannedRevision}))}catch{}
+  const current=data.groups.browser_cache.bytes+data.groups.browser_data.bytes;
+  const prior=data.history?.at(-2)?.groups;
+  data.browserGrowth=prior?current-prior.browser_cache-prior.browser_data:0;
+  data.warning=current>=data.warning_bytes||data.browserGrowth>=256000000;
+  showTotal(data);
+  if(library)try{localStorage.setItem(cacheKey,JSON.stringify({library,total_bytes:data.total_bytes,scanned_at:lastScan,revision:scannedRevision,warning:data.warning}))}catch{}
  }
  async function syncLibrary(folder,revision){
   if(!folder)return;
@@ -100,7 +226,7 @@
   dialog.setAttribute('aria-labelledby','storage-title');
   dialog.innerHTML=`<form method="dialog" class="dialog-head"><h2 id="storage-title">${t('存储空间与清理')}</h2><button type="submit" class="icon-button" aria-label="${t('关闭')}">×</button></form>
    <p class="muted">${t('仅清理勾选的项目。保留原件、数据库、已修改的编辑副本和每个目录的最新备份。')}</p>
-   <strong data-storage-total></strong><div data-storage-overview></div><details data-storage-history hidden></details><details data-storage-legacy hidden></details><p role="status" data-storage-status></p>
+   <strong data-storage-total></strong><div data-storage-overview></div><details data-browser-storage hidden></details><details data-storage-history hidden></details><details data-storage-legacy hidden></details><p role="status" data-storage-status></p>
    <button type="button" class="secondary" data-storage-select-all aria-controls="storage-candidates" hidden>${t('全选')}</button>
    <div id="storage-candidates" data-storage-items></div><p data-storage-selected></p>
    <button type="button" class="secondary" data-storage-refresh>${t('重新扫描')}</button>
@@ -163,12 +289,15 @@
  }
  async function scan(){
   plan=null;
+  field('[data-browser-storage]').hidden=true;
   field('[data-storage-items]').replaceChildren();
   selection();
   field('[data-storage-status]').textContent=t('正在扫描存储空间…');
   plan=await api('/api/storage/preview',{});
   const target=field('[data-storage-items]');
   overview(plan.overview);
+  browserDetails(plan.overview);
+  field('[data-browser-storage]').hidden=false;
   const legacy=field('[data-storage-legacy]');
   legacy.hidden=!plan.legacy?.length;
   const summary=document.createElement('summary');
@@ -193,7 +322,7 @@
    label.className='check';
    box.type='checkbox';
    box.dataset.storageId=item.id;
-   label.append(box,document.createTextNode(t(names[item.kind])+' · '+item.name+' · '+size(item.bytes)));
+   label.append(box,document.createTextNode(t(names[item.kind])+' · '+(item.kind.startsWith('browser_')?profileTitle(item.name):item.name)+' · '+size(item.bytes)));
    if(item.backup_folder){
     const row=document.createElement('div'),details=document.createElement('details');
     const summary=document.createElement('summary'),path=document.createElement('span');
