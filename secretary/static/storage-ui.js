@@ -139,6 +139,7 @@
    busy=true;selection();
    const button=field('[data-retry-profile="'+profile.profile+'"]');
    button.disabled=true;
+   button.setAttribute('aria-busy','true');
    button.textContent=t('正在处理…');
    try{await api('/api/storage/browser-close',{profile:profile.profile,confirmed:true})}
    catch(error){field('[data-storage-status]').textContent=error.message}
@@ -352,7 +353,7 @@
   dialog.toggleAttribute('data-storage-busy',busy);
   for(const button of dialog.querySelectorAll('[data-offline-profile],[data-retry-profile],[data-reset-profile]')){
    const profile=button.dataset.offlineProfile;
-   button.disabled=busy||Boolean(profile&&!plan?.items.some(item=>item.kind==='browser_offline'&&item.name===profile));
+   button.disabled=busy||button.hasAttribute('data-stale')||Boolean(profile&&!plan?.items.some(item=>item.kind==='browser_offline'&&item.name===profile));
   }
   const boxes=dialog.querySelectorAll('[data-storage-id]'),ids=new Set();
   for(const box of boxes){
@@ -444,6 +445,22 @@
   confirmation.returnValue='';
   confirmation.showModal();
  }
+ function offlineFailure(button,message){
+  const controls=button.closest('.offline-actions');
+  button.setAttribute('data-stale','');
+  button.title=message;
+  const errorRow=node('div',null,'profile-alert');
+  errorRow.id='offline-error-'+button.dataset.offlineProfile;
+  errorRow.setAttribute('role','alert');
+  button.setAttribute('aria-describedby',errorRow.id);
+  errorRow.append(node('p',message));
+  if(!controls.querySelector('[data-retry-profile]')){
+   const retry=action(t('重新扫描'),load);
+   retry.dataset.retryProfile=button.dataset.offlineProfile;
+   errorRow.append(retry);
+  }
+  controls.append(errorRow);
+ }
  async function clean(request){
   busy=true;selection();
   const feedback=field('[data-storage-result]');
@@ -452,22 +469,27 @@
   const offline=plan.items.find(item=>item.kind==='browser_offline'&&request.ids.includes(item.id));
   const button=offline&&field('[data-offline-profile="'+offline.name+'"]');
   const original=button?.textContent;
-  if(button)button.textContent=feedback.textContent;
+  if(button){
+   button.setAttribute('aria-busy','true');
+   button.textContent=feedback.textContent;
+  }
   try{
    const result=await api('/api/storage/clean',request);
    overview(result.overview);
    feedback.textContent=t('已清理项目：')+result.removed.length+(result.failed.length?' · '+t('部分文件被占用，未能清理：')+result.failed.join(', '):'');
-   try{await scan()}
-   catch(error){field('[data-storage-status]').textContent=error.message}
+   try{
+    await scan();
+    if(offline&&result.failed.length){
+     const current=field('[data-offline-profile="'+offline.name+'"]');
+     if(current)offlineFailure(current,t('部分文件被占用，未能清理：')+profileTitle(offline.name));
+    }
+   }catch(error){field('[data-storage-status]').textContent=error.message}
   }catch(error){
    feedback.textContent=error.message;
    if(button){
+    button.removeAttribute('aria-busy');
     button.textContent=original;
-    const controls=button.closest('.offline-actions');
-    controls.querySelector('.profile-alert')?.remove();
-    const errorRow=node('div',null,'profile-alert');
-    errorRow.append(node('p',error.message),action(t('重新扫描'),load));
-    controls.append(errorRow);
+    offlineFailure(button,error.message);
    }
   }finally{busy=false;selection()}
  }
