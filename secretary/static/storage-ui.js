@@ -1,6 +1,6 @@
 /* A preview is mandatory; no cleanup target is selected automatically. */
 (()=>{
- let api,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',browser_data:'浏览器资料',browser_offline:'网站离线缓存',browser_packages:'组件安装缓存',browser_models:'浏览器模型',browser_cache:'浏览器缓存',unchanged:'未修改的副本（30 天以上）',other:'其他本机文件'};
+ let api,bindBackdropDismiss,dialog,confirmation,plan,pendingCleanup,busy=false;const t=s=>StellarI18n.t(s),names={originals:'原件',backups:'本机备份',deleted_attachments:'已删附件恢复副本',uploads:'上传暂存',working_files:'编辑工作文件',video_cache:'视频缓存',database:'数据库',browser_data:'浏览器资料',browser_offline:'网站离线缓存',browser_packages:'组件安装缓存',browser_models:'浏览器模型',browser_cache:'浏览器缓存',unchanged:'未修改的副本（30 天以上）',other:'其他本机文件'};
  const field=selector=>dialog.querySelector(selector);
  const cacheKey='stellar.storage-usage';
  const cacheLifetime=300;
@@ -132,6 +132,7 @@
   modal.append(title,node('p',size(profile.bytes)+' · '+t('将永久删除此专用浏览器的全部资料，包括登录、扩展和离线数据。需要重新登录。')),label,error,actions);
   modal.oncancel=e=>{if(cancel.disabled)e.preventDefault()};
   modal.onclose=()=>modal.remove();
+  bindBackdropDismiss(modal,{checkCancel:true});
   document.body.append(modal);modal.showModal();
  }
  function history(data){
@@ -260,6 +261,8 @@
     <button class="secondary" value="cancel" autofocus>${t('取消')}</button>
     <button class="danger-button" value="clean">${t('确认清理')}</button>
    </form>`;
+  bindBackdropDismiss(dialog);
+  bindBackdropDismiss(confirmation);
   document.body.append(dialog,confirmation);
   confirmation.addEventListener('close',()=>{
    const request=pendingCleanup;
@@ -393,7 +396,7 @@
  }
  function open(){create();dialog.showModal();void load()}
  globalThis.StellarStorage={syncLibrary,bind(options){
-  ({api}=options);
+  ({api,bindBackdropDismiss}=options);
   document.querySelector('#storage-open').onclick=open;
   document.querySelector('#sidebar-storage').onclick=open;
   window.addEventListener('storage',event=>{

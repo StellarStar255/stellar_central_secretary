@@ -1772,7 +1772,7 @@ document.addEventListener('pointerdown',event=>{
  }
 },true);
 // The backdrop targets the dialog itself; its padding and scrollbar do too.
-document.querySelectorAll('dialog').forEach(dialog=>{
+function bindBackdropDismiss(dialog,{checkCancel=false}={}){
  let startedOutside=false;
  const outside=event=>{const rect=dialog.getBoundingClientRect();return event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom};
  dialog.addEventListener('pointerdown',event=>{startedOutside=event.button===0&&event.target===dialog&&outside(event)});
@@ -1780,10 +1780,11 @@ document.querySelectorAll('dialog').forEach(dialog=>{
  dialog.addEventListener('click',event=>{
   const dismiss=startedOutside&&event.target===dialog&&outside(event);
   startedOutside=false;
-  if(dismiss&&(dialog.id!=='link-dialog'||dialog.dispatchEvent(new Event('cancel',{cancelable:true}))))dialog.close();
+  if(dismiss&&(!checkCancel||dialog.dispatchEvent(new Event('cancel',{cancelable:true}))))dialog.close();
  });
  dialog.addEventListener('close',()=>{startedOutside=false});
-});
+}
+document.querySelectorAll('dialog').forEach(dialog=>bindBackdropDismiss(dialog,{checkCancel:dialog.id==='link-dialog'}));
 document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&['k','j'].includes(e.key.toLowerCase())){e.preventDefault();if(e.repeat||$('#link-dialog').open)return;e.key.toLowerCase()==='k'?toggleLibrary().catch(e=>toast(e.message)):newChat()}});
 function resizeInput(){const input=$('#message-input');input.style.height='auto';input.style.height=Math.min(input.scrollHeight,220)+'px';updateSend()}
 function updateSend(){$('#send-button').disabled=sending||(!$('#message-input').value.trim()&&!attachedFiles.length)}
@@ -2623,7 +2624,7 @@ if(globalThis.StellarBackups)StellarBackups.bind({api,toast,localBackupList,prep
  return StellarDrafts.flush();
 }});
 
-globalThis.StellarStorage?.bind({api});
+globalThis.StellarStorage?.bind({api,bindBackdropDismiss});
 
 // Native desktop downloads report into the dialog that initiated them.
 const desktopDownloadContexts=new Map();
