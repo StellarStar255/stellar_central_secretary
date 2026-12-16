@@ -1,11 +1,11 @@
 """Synthetic append UI regression. No live model or real user data."""
 import base64,io,json,os,sys,tempfile,threading,time
 from pathlib import Path
-from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from PIL import Image
 from playwright.sync_api import sync_playwright,expect
+from secretary.local_http import LocalHTTPServer
 from secretary.server import Service,handler
 from secretary import ai,attachment_editor as editor
 
@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as root:
  service=Service(root);service.archive.configure('codex',False)
  item_id,_=service.archive.add('Original archive','Original paper text',filename='paper.txt',data=b'Original paper text')
  service.archive.update(item_id,summary='Original summary retained')
- server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{server.server_port}'
+ server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{server.server_port}'
  try:
   with patch.object(ai,'run',return_value=json.dumps({'summary':'New supplemental findings','vision_text':'SyntheticBlueDiagram','tags':[]})) as model,patch.object(editor,'launch') as launched,sync_playwright() as pw:
    browser=pw.chromium.launch(executable_path=os.environ.get('CHROME_PATH') or ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' if sys.platform=='darwin' else None),headless=True)
