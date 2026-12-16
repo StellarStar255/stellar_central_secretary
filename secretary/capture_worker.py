@@ -18,10 +18,16 @@ def terminate_job(proc):
         else:os.killpg(proc.pid,signal.SIGTERM)
         try:proc.wait(timeout=1)
         except subprocess.TimeoutExpired:
+            if proc.poll() is not None:return
             if os.name=='nt':proc.kill()
             else:os.killpg(proc.pid,signal.SIGKILL)
             proc.wait(timeout=2)
     except ProcessLookupError:pass
+    except PermissionError as error:
+        # On macOS a group can disappear during signal delivery while another
+        # thread is reaping the leader. Only accept a confirmed child exit.
+        try:proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:raise error from None
 
 
 def run(kind,url,profile,notify,cancelled,login_complete,**options):

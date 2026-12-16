@@ -1,10 +1,32 @@
 import subprocess,sys,tempfile,threading,time,unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import patch,Mock
 from secretary import capture_worker,browser_reader
 from secretary.server import Service
 
 class CaptureStopTest(unittest.TestCase):
+ @unittest.skipIf(sys.platform=='win32','POSIX process groups')
+ def test_group_exit_race_requires_confirmed_exit(self):
+  expired=subprocess.TimeoutExpired('fixture',1)
+  for result in [0,expired]:
+   proc=Mock(pid=321)
+   proc.poll.return_value=None
+   proc.wait.side_effect=[expired,result]
+   with self.subTest(result=result),patch.object(capture_worker.os,'killpg',side_effect=[None,PermissionError()]):
+    if result==0:capture_worker.terminate_job(proc)
+    else:
+     with self.assertRaises(PermissionError):capture_worker.terminate_job(proc)
+    self.assertEqual(proc.wait.call_count,2)
+
+ @unittest.skipIf(sys.platform=='win32','POSIX process groups')
+ def test_exited_process_is_not_signalled_again(self):
+  proc=Mock(pid=321)
+  proc.poll.side_effect=[None,0]
+  proc.wait.side_effect=subprocess.TimeoutExpired('fixture',1)
+  with patch.object(capture_worker.os,'killpg') as send:
+   capture_worker.terminate_job(proc)
+   send.assert_called_once_with(proc.pid,capture_worker.signal.SIGTERM)
+
  def test_stop_interrupts_stuck_browser_process_without_touching_other_process(self):
   # A blocked child stands in for a browser driver stuck in navigation.
   real_popen=subprocess.Popen;owned=[];other=real_popen([sys.executable,'-c','import time;time.sleep(30)'])
