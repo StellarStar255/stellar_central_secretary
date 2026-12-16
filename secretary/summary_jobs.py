@@ -23,13 +23,22 @@ class SummaryJobs:
             now=value['ended'] or time.monotonic();start=value['started']
             durations=dict(value['durations'])
             if value['ended'] is None:durations[value['stage']]=durations.get(value['stage'],0)+now-value['stage_at']
-            return {'stage':value['stage'],'active':value['ended'] is None,'lane':value['lane'],'input_chars':value['input_chars'],
+            return {**value.get('segments',{}),'stage':value['stage'],'active':value['ended'] is None,'lane':value['lane'],'input_chars':value['input_chars'],
                     'elapsed_seconds':round(now-value['queued'],1),'queue_seconds':round((start or now)-value['queued'],1),
                     'batch_id':value.get('batch_id'),'operation':value.get('operation','summary'),'summarize':value.get('summarize'),'model_seconds':round(now-start,1) if start else 0,'stages_seconds':{stage:round(seconds,2) for stage,seconds in durations.items()}}
     def stage(self,key,stage):
         with self.lock:
             if key in self.jobs:
                 value=self.jobs[key];now=time.monotonic();previous=value['stage']
+                if value['ended'] is not None or (previous=='stopping' and stage!='stopped'):return
+                if isinstance(stage,ai.SegmentProgress):
+                    done,total=stage
+                    value['segments']={'segments_done':done,'segments_total':total}
+                    stage='waiting_model'
+                elif 'segments' in value:
+                    parts=value['segments']
+                    if parts['segments_done']<parts['segments_total'] and stage in ('starting_model','waiting_model','processing_result'):
+                        return  # A single worker finishing does not mean the whole job is saving.
                 value['durations'][previous]=value['durations'].get(previous,0)+now-value['stage_at']
                 value.update(stage=stage,stage_at=now)
     def finish(self,key,stage='done'):

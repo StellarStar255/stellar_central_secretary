@@ -12,6 +12,66 @@ def wait(check):
     raise AssertionError('Timed out waiting for synthetic model work')
 
 class SummaryPerformanceTest(unittest.TestCase):
+    def test_parallel_parts_preserve_order_context_and_visible_progress(self):
+        from secretary import mobile_privacy
+        jobs=SummaryJobs()
+        release=threading.Event()
+        consent=object()
+        finished=[]
+        def model(prompt,*args,**kwargs):
+            self.assertIs(mobile_privacy.active.get(),consent)
+            self.assertIs(ai._job_cancel.get(),jobs.jobs['book']['cancel'])
+            ai.report('waiting_model')
+            if 'original_title' in prompt:
+                self.assertEqual(jobs.snapshot('book')['segments_done'],5)
+                self.assertEqual(json.loads(prompt.split('\n')[-1])['source'],'A\n\nB\n\nC\n\nD\n\nE')
+                return '{"summary":"Complete"}'
+            part=json.loads(prompt.split('\n')[-1])[0]
+            if part=='A':self.assertTrue(release.wait(4))
+            if part=='B':
+                self.assertEqual(jobs.snapshot('book')['segments_total'],5)
+                self.assertEqual(jobs.snapshot('book')['segments_done'],0)
+            if part=='C':
+                self.assertEqual(jobs.snapshot('book')['segments_done'],1)
+                self.assertEqual(jobs.snapshot('book')['stage'],'waiting_model')
+                release.set()
+            finished.append(part)
+            ai.report('processing_result')
+            return part
+        token=mobile_privacy.active.set(consent)
+        try:
+            with jobs.session('book'),patch.object(ai,'run',side_effect=model):
+                ai.summarize(''.join(c*24000 for c in 'ABCDE'),'book','codex')
+        finally:mobile_privacy.active.reset(token)
+        self.assertEqual(finished[0],'B')
+        self.assertEqual(jobs.snapshot('book')['stage'],'done')
+
+    def test_parallel_stop_and_failure_do_not_merge_or_start_later_parts(self):
+        for stop in (True,False):
+            jobs=SummaryJobs()
+            barrier=threading.Barrier(2,timeout=3)
+            def model(prompt,*args,**kwargs):
+                barrier.wait()
+                if '1/5' in prompt:
+                    if stop:ai.cancel_job(jobs.cancel('book'))
+                    else:raise ValueError('failed part')
+                if stop:
+                    self.assertTrue(ai._job_cancel.get().wait(2))
+                    ai.check_cancelled()
+                self.assertTrue(ai._segment_abort.get().wait(2))
+                raise ai.ModelCancelledError('aborted sibling')
+            with self.subTest(stop=stop),patch.object(ai,'run',side_effect=model) as run:
+                with self.assertRaises(ai.ModelCancelledError if stop else ValueError),jobs.session('book'):
+                    ai.summarize('a'*120000,'book','codex')
+                self.assertEqual(run.call_count,2)
+                self.assertEqual(jobs.snapshot('book')['stage'],'stopped' if stop else 'error')
+
+    def test_other_backends_keep_serial_calls_and_segment_counts(self):
+        stages=[]
+        with patch.object(ai,'run',side_effect=['first','second','{"summary":"Complete"}']),ai.progress(stages.append):
+            ai.summarize('x'*25000,'book',{'model':'local'})
+        self.assertEqual(stages,[(0,2),(1,2),(2,2)])
+
     def test_short_prompts_are_bounded_and_long_text_keeps_hierarchical_coverage(self):
         value={'title':'Synthetic','summary':'Summary','category':'Test','tags':[]}
         with patch.object(ai,'run',return_value=json.dumps(value)) as model:
@@ -39,7 +99,12 @@ class SummaryPerformanceTest(unittest.TestCase):
 
     def test_timeout_recovery_keeps_previously_completed_segments(self):
         output=json.dumps({'summary':'All parts','tags':[]})
-        with patch.object(ai,'run',side_effect=['completed first part',ai.ModelTimeoutError('deadline'),'last part facts',output]) as model:
+        def respond(prompt,*args,**kwargs):
+            if 'original_title' in prompt:return output
+            if '1/2' in prompt:return 'completed first part'
+            if kwargs['timeout']==240:raise ai.ModelTimeoutError('deadline')
+            return 'last part facts'
+        with patch.object(ai,'run',side_effect=respond) as model:
             ai.summarize('a'*24000+'TAIL'*200,'PDF','codex')
         self.assertEqual(model.call_count,4)
         self.assertIn('completed first part',model.call_args.args[0])

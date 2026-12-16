@@ -870,6 +870,8 @@
   "这里暂时没有任务。": "No tasks here yet.",
   "查看任务": "View tasks",
   "等待模型响应": "Waiting for model response",
+  "已完成段落": "Sections completed",
+  "正在汇总摘要": "Combining summaries",
   "正在分段重试": "Retrying in smaller parts",
   "正文已保存": "Source text saved",
   "未完成": "Not completed",

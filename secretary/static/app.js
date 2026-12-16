@@ -438,7 +438,7 @@ function bindDetails(container,items=allItems){container.querySelectorAll('[data
 function summaryProgress(item){
  const p=item?.summary_progress;if(!p)return '';
  const labels={queued:'排队中',reading_sources:'正在读取来源',preparing:'正在准备摘要',starting_model:'正在启动模型',waiting_model:'模型处理中',processing_result:'正在保存结果',done:'处理完成',saved:'已保存',error:'整理失败',stopped:'已停止',stopping:'正在停止',retrying_model:'正在分段重试'};
- return `<span>${esc(t(labels[p.stage]||'正在整理'))} · ${esc(t('耗时'))} ${Math.round(p.elapsed_seconds)}s</span><small>${esc(t('等待/准备'))} ${Math.round(p.queue_seconds)}s · ${esc(t('模型阶段（含启动）'))} ${Math.round(p.model_seconds)}s</small>`;
+ return `<span>${esc(globalThis.StellarTasks?.segmentLabel?.(p)||t(labels[p.stage]||'正在整理'))} · ${esc(t('耗时'))} ${Math.round(p.elapsed_seconds)}s</span><small>${esc(t('等待/准备'))} ${Math.round(p.queue_seconds)}s · ${esc(t('模型阶段（含启动）'))} ${Math.round(p.model_seconds)}s</small>`;
 }
 function updateSummaryProgress(){
  document.querySelectorAll('[data-summary-id]').forEach(node=>{const html=summaryProgress(allItems.find(item=>item.id===node.dataset.summaryId));if(node.innerHTML!==html)node.innerHTML=html});
@@ -1921,7 +1921,7 @@ function archiveReply(result){const i=result.item;
  if(i.state==='error')return t('正文已保存并建立检索索引，但自动总结失败了。具体原因在资料详情中，可以重新整理。');
  if(i.summary)return t('已整理这份资料：\n\n')+i.summary;
  if(!result.created&&!result.updated)return t('正文已在知识库中。')+(i.state==='processing'?t('正在生成总结，请稍候。'):t('尚未生成总结，可点击资料中的「重新整理」。'));
- return t('已存入知识库，正文现在就可以检索。')+($('#auto-ai').checked?t('我会继续在后台整理摘要和主题，结果会更新在下方。'):t('自动整理已关闭，之后可以在资料详情中生成摘要。'))}
+ return t('已存入知识库，正文现在就可以检索。')+(['zh','zh-Hant','ja'].includes(StellarI18n.language)?'':' ')+($('#auto-ai').checked?t('我会继续在后台整理摘要和主题，结果会更新在下方。'):t('自动整理已关闭，之后可以在资料详情中生成摘要。'))}
 
 function updateInputMode(){
  const mode=$('#input-mode').value,archive=$('#archive-only').checked===true,note=mode==='note',library=mode==='library',dialogue=mode==='auto'&&hasKnowledgeContext();

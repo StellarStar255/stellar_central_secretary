@@ -870,6 +870,8 @@
   "这里暂时没有任务。": "Keine Aufgaben hier noch.",
   "查看任务": "Aufgaben ansehen",
   "等待模型响应": "Warten auf die Antwort des Modells",
+  "已完成段落": "Fertige Abschnitte",
+  "正在汇总摘要": "Zusammenfassungen werden kombiniert",
   "正在分段重试": "Wiederholen in kleineren Teilen",
   "正文已保存": "Quelltext gespeichert",
   "未完成": "Nicht abgeschlossen",

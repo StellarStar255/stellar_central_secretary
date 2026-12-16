@@ -10,7 +10,9 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from typing import NamedTuple
 from pathlib import Path
 from . import network, summary_language
 from .i18n import LANGUAGES, translate
@@ -69,13 +71,15 @@ class ModelTimeoutError(RuntimeError):
     """A model deadline, distinct from authentication, format and stop errors."""
 
 class ModelCancelledError(RuntimeError):pass
+_segment_abort=ContextVar('segment_abort',default=None)
 _job_cancel=ContextVar('model_job_cancel',default=None)
 @contextmanager
 def cancellation(event):
     token=_job_cancel.set(event)
     try:yield
     finally:_job_cancel.reset(token)
-def is_cancelled(generation):return generation!=_cancel_generation or bool(_job_cancel.get() and _job_cancel.get().is_set())
+def is_cancelled(generation):
+    return generation!=_cancel_generation or any(event is not None and event.is_set() for event in (_job_cancel.get(),_segment_abort.get()))
 def check_cancelled():
     if _job_cancel.get() and _job_cancel.get().is_set():raise ModelCancelledError('已停止整理，原文和已有摘要保持不变。')
 def cancel_job(event):
@@ -200,6 +204,7 @@ def run(prompt, backend, images=None, timeout=240, reasoning_effort=None):
                                 text=True, cwd=cwd, env=env, start_new_session=True,**hidden_console())
         report('waiting_model')
         with _process_lock:
+            proc._segment_abort=_segment_abort.get()
             proc._stellar_cancel=_job_cancel.get();_processes.add(proc);was_cancelled=is_cancelled(generation)
         try:
             if was_cancelled:raise ModelCancelledError('任务已停止，已有资料保持不变。')
@@ -301,20 +306,70 @@ def object_json(text):
     return value
 
 
+class SegmentProgress(NamedTuple):
+    done: int
+    total: int
+
+
+def _segment_notes(segments, request, backend):
+    total=len(segments)
+    notes=['']*total
+    abort=threading.Event()
+    def extract(index):
+        if abort.is_set():raise ModelCancelledError('任务已停止')
+        token=_segment_abort.set(abort)
+        try:
+            part=request(segments[index],lambda value:
+                f'请提炼资料第 {index+1}/{total} 部分的重要事实、结论、可检索关键词，保留专有名词，1000字以内。\n资料（JSON 字符串）：\n'+json.dumps(value,ensure_ascii=False))
+            if not part.strip():raise ValueError('模型返回空内容')
+            return part
+        finally:_segment_abort.reset(token)
+
+    report(SegmentProgress(0,total))
+    if backend!='codex':
+        for index in range(total):
+            notes[index]=extract(index)
+            report(SegmentProgress(index+1,total))
+        return notes
+
+    # Independent contexts retain job cancellation, mobile consent and language.
+    # Keep only two requests in flight, even for very large full-text PDFs.
+    with ThreadPoolExecutor(max_workers=2,thread_name_prefix='summary-part') as pool:
+        pending={}
+        submitted=completed=0
+        try:
+            while completed<total:
+                while submitted<total and len(pending)<2:
+                    future=pool.submit(copy_context().run,extract,submitted)
+                    pending[future]=submitted
+                    submitted+=1
+                finished,_=wait(pending,return_when=FIRST_COMPLETED)
+                for future in finished:
+                    notes[pending.pop(future)]=future.result()
+                    completed+=1
+                report(SegmentProgress(completed,total))
+        except BaseException:
+            # Abort siblings without marking a model failure as a user stop.
+            abort.set()
+            with _process_lock:
+                siblings=[p for p in _processes if getattr(p,'_segment_abort',None) is abort]
+            for proc in siblings:terminate_model(proc)
+            raise
+    return notes
+
+
 def summarize(text, title, backend):
     language=summary_language.resolve(text)
-    recovered=False
+    recovery_claimed=threading.Lock()
     with _process_lock:generation=_cancel_generation
     def request(source,build_prompt):
-        nonlocal recovered
         def call(value,build,timeout=240):
             with _process_lock:cancelled=is_cancelled(generation)
             if cancelled:raise ModelCancelledError('任务已停止，已有资料保持不变。')
             return summary_language.run_model(run,build(value),backend,language,timeout=timeout,reasoning_effort='low')
         try:return call(source,build_prompt)
         except ModelTimeoutError:
-            if recovered:raise
-            recovered=True
+            if not recovery_claimed.acquire(blocking=False):raise
             # One recovery per job, with a separate four-minute total budget.
             # Retain completed notes and subdivide only the request that timed out.
             deadline=time.monotonic()+240
@@ -329,10 +384,7 @@ def summarize(text, title, backend):
             return retry('\n\n'.join(notes),build_prompt)
     # Cover the whole source using bounded hierarchical summaries.
     segments = [text[i:i+24000] for i in range(0, len(text), 24000)]
-    notes = []
-    if len(segments) > 1:
-        for i, segment in enumerate(segments):
-            notes.append(request(segment,lambda value:f'请提炼资料第 {i+1}/{len(segments)} 部分的重要事实、结论、可检索关键词，保留专有名词，1000字以内。\n资料（JSON 字符串）：\n'+json.dumps(value, ensure_ascii=False)))
+    notes = _segment_notes(segments,request,backend) if len(segments)>1 else []
     source = '\n\n'.join(notes) if notes else text
     # Very large input is archived in full but must not launch hundreds of calls silently.
     schema={'title':'简短标题','summary':summary_instruction(text,language=language),'category':'一个主题分类','tags':['最多6个关键词']}

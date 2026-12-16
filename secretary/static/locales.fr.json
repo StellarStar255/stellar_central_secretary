@@ -870,6 +870,8 @@
   "这里暂时没有任务。": "Pas encore de tâches ici.",
   "查看任务": "Afficher les tâches",
   "等待模型响应": "En attente de réponse du modèle",
+  "已完成段落": "Sections terminées",
+  "正在汇总摘要": "Fusion des résumés",
   "正在分段重试": "Réessayer en petites pièces",
   "正文已保存": "Texte source enregistré",
   "未完成": "Non achevée",

@@ -12,6 +12,7 @@ with tempfile.TemporaryDirectory() as root:
  service=Service(root);service.archive.configure('codex',True)
  server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
  long_started=threading.Event();short_started=threading.Event();release_long=threading.Event();release_short=threading.Event()
+ real_fields=ai.summary_fields
  def model(item,*args,**kwargs):
   ai.report('waiting_model')
   if len(item['text'])>4000:long_started.set();assert release_long.wait(60)
@@ -60,6 +61,40 @@ with tempfile.TemporaryDirectory() as root:
     expect(page.locator('.archive-only-control')).to_contain_text('Archive only, skip summary')
     page.locator('#settings-dialog .dialog-head button').click();expect(page.locator('#messages .summary-progress')).to_contain_text('Completed')
     page.screenshot(path='/tmp/secretary-summary-english.png')
+    release_long.set()
+    for _ in range(100):
+     if not service.runtime()['processing']:break
+     page.wait_for_timeout(50)
+    assert not service.runtime()['processing']
+    parts=threading.Event();merge=threading.Event()
+    def delayed_run(prompt,*args,**kwargs):
+     ai.report('waiting_model')
+     if 'original_title' in prompt:
+      assert merge.wait(30)
+      return json.dumps({'title':'Museum catalogue','summary':'Combined records','category':'Art','tags':[]})
+     if '1/5' not in prompt and '2/5' not in prompt:assert parts.wait(30)
+     ai.report('processing_result')
+     return 'Section notes'
+    with patch.object(ai,'summary_fields',real_fields),patch.object(ai,'run',side_effect=delayed_run):
+     try:
+      page.locator('#archive-only').uncheck()
+      page.locator('#message-input').fill('Museum catalogue of watercolours and exhibition records from the fictional River Gallery. '*1300)
+      page.locator('#send-button').click()
+      card=page.locator('#messages .archive-card').last
+      expect(card.locator('.summary-progress')).to_contain_text('Sections completed 2/5',timeout=8000)
+      assert card.locator('.archive-status').evaluate("e=>e.offsetHeight<=parseFloat(getComputedStyle(e).lineHeight)+1")
+      page.locator('#tasks-open').evaluate('button=>button.click()')
+      expect(page.locator('#tasks-list')).to_contain_text('Sections completed 2/5')
+      page.locator('#tasks-dialog').evaluate('dialog=>dialog.close()')
+      card.click()
+      expect(page.locator('#detail-summary-progress')).to_contain_text('Sections completed 2/5')
+      parts.set()
+      expect(page.locator('#detail-summary-progress')).to_contain_text('Combining summaries 5/5')
+      page.keyboard.press('Escape')
+      expect(card.locator('.summary-progress')).to_contain_text('Combining summaries 5/5')
+      merge.set()
+      expect(card.locator('.archive-summary')).to_contain_text('Combined records')
+     finally:parts.set();merge.set()
     assert not errors,errors
     print('PASS: real GUI shows live model stage and timing, short task bypasses blocked long tasks, archive-only overrides questions and grouped URL capture, no AI/fetch and no transient chat-history writes, bilingual controls')
    finally:browser.close()
