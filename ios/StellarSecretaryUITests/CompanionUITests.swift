@@ -411,7 +411,11 @@ final class CompanionUITests: XCTestCase {
         XCTAssertTrue(first.isHittable)
         first.press(forDuration:0.8,thenDragTo:app.buttons["camera-thumbnail-3"])
         done.tap()
-        app.buttons["移除"].firstMatch.tap()
+        app.buttons["camera-review-2"].tap()
+        XCTAssertTrue(app.navigationBars["2 / 8"].waitForExistence(timeout:5))
+        app.swipeRight()
+        XCTAssertTrue(app.navigationBars["1 / 8"].waitForExistence(timeout:5))
+        app.buttons["camera-preview-remove"].tap()
         let resume = app.buttons["继续拍摄"]
         if !resume.isHittable {app.swipeUp()}
         resume.tap()
@@ -616,6 +620,13 @@ final class CompanionUITests: XCTestCase {
             shutter.tap()
             XCTAssertTrue(app.buttons["camera-thumbnail-\(index)"].waitForExistence(timeout:5))
         }
+        app.buttons["camera-thumbnail-1"].tap()
+        XCTAssertTrue(app.navigationBars["1 / 2"].waitForExistence(timeout:5))
+        app.swipeLeft()
+        XCTAssertTrue(app.navigationBars["2 / 2"].waitForExistence(timeout:5))
+        app.swipeRight()
+        XCTAssertTrue(app.navigationBars["1 / 2"].waitForExistence(timeout:5))
+        app.buttons["camera-preview-close"].tap()
         app.buttons["camera-done"].tap()
         app.buttons["加入草稿"].tap()
         XCTAssertTrue(app.staticTexts["Photo-2.jpg"].waitForExistence(timeout:5))

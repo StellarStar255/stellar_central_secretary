@@ -969,6 +969,7 @@ private struct CaptureCameraBatch: View {
                                     Image(uiImage:photo.thumbnail).resizable().scaledToFit().frame(width:80,height:68)
                                 }.buttonStyle(.borderless)
                                 .accessibilityLabel(Text("照片") + Text(verbatim:" \(index + 1)"))
+                                .accessibilityIdentifier("camera-review-\(index + 1)")
                                 Text(verbatim:String(index + 1))
                                 Spacer()
                                 Button("移除") { photos.removeAll { $0.id == photo.id } }
@@ -996,24 +997,42 @@ private struct CaptureCameraBatch: View {
             }
         }.task { await openCamera() }
         .fullScreenCover(item:$preview) { shot in
+            PhotoPreview(photos:photos, selected:shot.id) { id in
+                photos.removeAll { $0.id == id }
+                preview = nil
+            }
+        }
+    }
+
+    private struct PhotoPreview: View {
+        @Environment(\.dismiss) private var dismiss
+        let photos: [Shot]
+        @State var selected: Shot.ID
+        let remove: (Shot.ID) -> Void
+
+        var body: some View {
             NavigationStack {
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    if let image = UIImage(data:shot.attachment.data) {
-                        Image(uiImage:image).resizable().scaledToFit()
+                TabView(selection:$selected) {
+                    ForEach(photos) { shot in
+                        ZStack {
+                            Color.black
+                            if let image = UIImage(data:shot.attachment.data) {
+                                Image(uiImage:image).resizable().scaledToFit()
+                            }
+                        }.tag(shot.id)
                     }
                 }
-                .navigationTitle(Text(verbatim:"\((photos.firstIndex { $0.id == shot.id } ?? 0) + 1) / \(photos.count)"))
+                .tabViewStyle(.page(indexDisplayMode:.never))
+                .background(Color.black.ignoresSafeArea())
+                .navigationTitle(Text(verbatim:"\((photos.firstIndex { $0.id == selected } ?? 0) + 1) / \(photos.count)"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement:.cancellationAction) {
-                        Button("关闭") { preview = nil }.accessibilityIdentifier("camera-preview-close")
+                        Button("关闭") { dismiss() }.accessibilityIdentifier("camera-preview-close")
                     }
                     ToolbarItem(placement:.primaryAction) {
-                        Button("移除",role:.destructive) {
-                            photos.removeAll { $0.id == shot.id }
-                            preview = nil
-                        }.accessibilityIdentifier("camera-preview-remove")
+                        Button("移除",role:.destructive) { remove(selected) }
+                            .accessibilityIdentifier("camera-preview-remove")
                     }
                 }
             }.preferredColorScheme(.dark)
