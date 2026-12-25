@@ -708,11 +708,18 @@ struct ChatView: View {
                 ChatCamera { result in
                     cameraTarget = nil
                     guard case .captured(let photo) = result, target.matches(model) else { return }
-                    guard let data = photo?.jpegData(compressionQuality: 0.8) else {
-                        attachmentError = "无法读取照片。"
-                        return
+                    guard let photo else { attachmentError = "无法读取照片。"; return }
+                    let limit = ChatAttachment.maxBytes - model.chatFiles.reduce(0) { $0 + $1.data.count }
+                    loadingAttachment = true
+                    Task {
+                        defer { loadingAttachment = false }
+                        let data = await Task.detached(priority:.userInitiated) {
+                            CameraJPEG.encode(photo,limit:limit)
+                        }.value
+                        guard target.matches(model) else { return }
+                        guard let data else { attachmentError = attachmentLimit; return }
+                        setAttachment(name:"Photo.jpg",data:data)
                     }
-                    setAttachment(name:"Photo.jpg",data:data)
                 }
                 .ignoresSafeArea()
             }
@@ -794,6 +801,65 @@ struct ChatView: View {
     }
 }
 
+// Picker images use points for size. Preserve oriented pixels even for scaled UIImages.
+private enum CameraJPEG {
+    static func encode(_ image: UIImage, limit: Int, quality: CGFloat = 0.95) -> Data? {
+        let pixels = CGSize(width:image.size.width * image.scale, height:image.size.height * image.scale)
+        guard pixels.width > 0, pixels.height > 0, limit > 0 else { return nil }
+        var edge = max(pixels.width,pixels.height)
+        let minimum = min(edge, 1920)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        while true {
+            let ratio = edge / max(pixels.width,pixels.height)
+            let size = CGSize(width:max(1,(pixels.width * ratio).rounded()),height:max(1,(pixels.height * ratio).rounded()))
+            let data: Data? = autoreleasepool {
+                let source: UIImage
+                if ratio == 1 && image.imageOrientation == .up {
+                    source = image
+                } else {
+                    source = UIGraphicsImageRenderer(size:size,format:format).image { context in
+                        context.cgContext.interpolationQuality = .high
+                        image.draw(in:CGRect(origin:.zero,size:size))
+                    }
+                }
+                for q in [quality, 0.88, 0.8] {
+                    if let data = source.jpegData(compressionQuality:q), !data.isEmpty, data.count <= limit {
+                        return data
+                    }
+                }
+                return nil
+            }
+            if let data { return data }
+            // Avoid silently turning a document into a tiny thumbnail.
+            guard edge > minimum else { return nil }
+            edge = max(minimum, floor(edge * 0.8))
+        }
+    }
+
+    // Rebalance once on confirmation. Keep smaller files byte-for-byte and
+    // always start from the captured JPEG if the user removes a shot and retries.
+    static func fit(_ shots: [ChatAttachment], limit: Int) -> [ChatAttachment]? {
+        guard shots.reduce(0, { $0 + $1.data.count }) > limit else { return shots }
+        var result = shots
+        var remaining = limit
+        let order = shots.indices.sorted { shots[$0].data.count < shots[$1].data.count }
+        for (offset,index) in order.enumerated() {
+            let budget = remaining / (shots.count - offset)
+            let shot = shots[index]
+            if shot.data.count > budget {
+                guard let data = autoreleasepool(invoking: {
+                    UIImage(data:shot.data).flatMap { encode($0,limit:budget,quality:0.92) }
+                }) else { return nil }
+                result[index] = ChatAttachment(name:shot.name,data:data,capturedAt:shot.capturedAt)
+            }
+            remaining -= result[index].data.count
+        }
+        return result
+    }
+}
+
 private struct CaptureCameraBatch: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -814,7 +880,6 @@ private struct CaptureCameraBatch: View {
     @State private var capturing = false
     @State private var frontCamera = false
 
-    private var availableBytes: Int { bytes - photos.reduce(0) { $0 + $1.attachment.data.count } }
 
     var body: some View {
         ZStack {
@@ -891,8 +956,8 @@ private struct CaptureCameraBatch: View {
                                     .overlay(Circle().stroke(.white,lineWidth:3)).frame(width:68,height:68)
                             }
                             .accessibilityLabel("拍照").accessibilityIdentifier("camera-shutter")
-                            .disabled(capturing || photos.count >= slots || availableBytes <= 0)
-                            .opacity(capturing || photos.count >= slots || availableBytes <= 0 ? 0.45 : 1)
+                            .disabled(capturing || photos.count >= slots || bytes <= 0)
+                            .opacity(capturing || photos.count >= slots || bytes <= 0 ? 0.45 : 1)
                             if !fixtureCamera && UIImagePickerController.isCameraDeviceAvailable(.front) {
                                 HStack {
                                     Spacer()
@@ -920,12 +985,21 @@ private struct CaptureCameraBatch: View {
                         }
                         if !error.isEmpty { Text(PhoneLanguage.text(error,in:locale)).foregroundStyle(.secondary) }
                         Button { Task { await openCamera() } } label: { Label("继续拍摄",systemImage:"camera") }
-                            .disabled(photos.count >= slots || availableBytes <= 0)
+                            .disabled(photos.count >= slots || bytes <= 0)
                         Button("加入草稿") {
-                            if add(photos.map(\.attachment)) { dismiss() } else { error = attachmentLimit }
+                            let originals = photos.map(\.attachment), limit = bytes
+                            capturing = true
+                            Task {
+                                defer { capturing = false }
+                                let batch = await Task.detached(priority:.userInitiated) {
+                                    CameraJPEG.fit(originals,limit:limit)
+                                }.value
+                                if let batch, add(batch) { dismiss() } else { error = attachmentLimit }
+                            }
                         }.disabled(photos.isEmpty)
-                    }.navigationTitle("拍照")
-                    .toolbar { ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } } }
+                        if capturing { ProgressView("正在读取附件…") }
+                    }.disabled(capturing).navigationTitle("拍照")
+                    .toolbar { ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() }.disabled(capturing) } }
                 }
             }
         }.task { await openCamera() }
@@ -963,13 +1037,21 @@ private struct CaptureCameraBatch: View {
     }
 
     private func takePhoto() {
-        guard !capturing, photos.count < slots, availableBytes > 0 else { return }
+        guard !capturing, photos.count < slots, bytes > 0 else { return }
         capturing = true
         shutterRequest += 1
         if fixtureCamera {
-            let image = UIGraphicsImageRenderer(size:CGSize(width:80,height:80)).image { context in
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            let size = shutterRequest == 4 ? CGSize(width:2016,height:1512) : CGSize(width:80,height:80)
+            let image = UIGraphicsImageRenderer(size:size,format:format).image { context in
                 UIColor(hue:CGFloat(shutterRequest % 16) / 16,saturation:0.9,brightness:0.95,alpha:1).setFill()
-                context.fill(CGRect(x:0,y:0,width:80,height:80))
+                context.fill(CGRect(origin:.zero,size:size))
+                if shutterRequest == 4 {
+                    for row in 1...100 {
+                        ("Garden catalogue · Row \(row)" as NSString).draw(at:CGPoint(x:20,y:row*14))
+                    }
+                }
             }
             receive(image)
         }
@@ -985,25 +1067,28 @@ private struct CaptureCameraBatch: View {
     }
 
     private func receive(_ image:UIImage?) {
-        capturing = false
-        guard let image, image.size.width > 0, image.size.height > 0 else { error = "无法读取照片。"; shooting = false; return }
-        let scale = min(1, 2560 / max(image.size.width,image.size.height))
-        let size = CGSize(width:image.size.width * scale,height:image.size.height * scale)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let data = UIGraphicsImageRenderer(size:size,format:format).jpegData(withCompressionQuality:0.82) { _ in
-            image.draw(in:CGRect(origin:.zero,size:size))
+        guard let image, image.size.width > 0, image.size.height > 0 else {
+            capturing = false; error = "无法读取照片。"; shooting = false; return
         }
-        guard !data.isEmpty, photos.count < slots, data.count <= availableBytes else { error = attachmentLimit; shooting = false; return }
-        let thumbScale = min(1,240 / max(size.width,size.height))
-        let thumbSize = CGSize(width:size.width * thumbScale,height:size.height * thumbScale)
-        let thumbnail = UIGraphicsImageRenderer(size:thumbSize,format:format).image { _ in
-            image.draw(in:CGRect(origin:.zero,size:thumbSize))
+        let limit = bytes, capturedAt = Date()
+        Task {
+            defer { capturing = false }
+            let data = await Task.detached(priority:.userInitiated) {
+                CameraJPEG.encode(image,limit:limit)
+            }.value
+            guard let data, photos.count < slots else { error = attachmentLimit; shooting = false; return }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let scale = min(image.scale,240 / max(image.size.width,image.size.height))
+            let size = CGSize(width:image.size.width * scale,height:image.size.height * scale)
+            let thumbnail = UIGraphicsImageRenderer(size:size,format:format).image { _ in
+                image.draw(in:CGRect(origin:.zero,size:size))
+            }
+            let attachment = ChatAttachment(name:"Camera-" + UUID().uuidString.prefix(8) + ".jpg",data:data,capturedAt:capturedAt)
+            photos.append(Shot(attachment:attachment,thumbnail:thumbnail))
+            error = ""
         }
-        let attachment = ChatAttachment(name:"Camera-" + UUID().uuidString.prefix(8) + ".jpg",data:data,capturedAt:Date())
-        photos.append(Shot(attachment:attachment,thumbnail:thumbnail))
-        error = ""
     }
 }
 

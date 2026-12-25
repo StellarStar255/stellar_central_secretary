@@ -187,13 +187,14 @@ if __name__=='__main__':
      from secretary import bundles
      archive=service.archive.root/'files'/item['id']
      files=bundles.metadata(archive)
-     shots=[]
+     shots=[];sizes=[]
      for file in files:
       _,data=bundles.attachment(archive,file['id'])
       with Image.open(BytesIO(data)) as image:
+       sizes.append(image.size)
        hue,_,_=rgb_to_hsv(*(c/255 for c in image.convert('RGB').getpixel((0,0))))
        shots.append(round(hue*16)%16)
-     value={'names':[file['name'] for file in files],'shots':shots}
+     value={'names':[file['name'] for file in files],'shots':shots,'sizes':sizes}
     elif self.path=='/count':value={'count':len(service.archive.list())}
     else:self.send_error(404);return
     data=json.dumps(value).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)

@@ -433,6 +433,7 @@ final class CompanionUITests: XCTestCase {
         for _ in 0..<3 where !receipt.exists {app.swipeUp()}
         XCTAssertTrue(receipt.waitForExistence(timeout:15))
         let batch = try fixture("/camera-batch-names")
+        XCTAssertEqual((batch["sizes"] as? [[Int]])?.first, [4032,3024])
         XCTAssertEqual(batch["shots"] as? [Int], [4,2,5,6,7,8,9,10])
         XCTAssertEqual(batch["names"] as? [String], (1...8).map { String(format:"Camera naming fixture-%02d.jpg",$0) })
     }
