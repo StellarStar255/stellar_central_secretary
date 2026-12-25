@@ -186,6 +186,14 @@ private func importCaptureFile(_ url: URL, into model: Companion, external: Bool
     }
 }
 
+private func nextPhotoName(_ ext: String, in files: [ChatAttachment]) -> String {
+    let names = Set(files.map { $0.name.lowercased() })
+    var name = "Photo."+ext
+    var suffix = 2
+    while names.contains(name.lowercased()) { name = "Photo-\(suffix)."+ext; suffix += 1 }
+    return name
+}
+
 private func loadPhotos(_ photos:[PhotosPickerItem],addingTo existing:[ChatAttachment]) async -> ([ChatAttachment],String) {
     var files = existing
     var error = ""
@@ -196,10 +204,7 @@ private func loadPhotos(_ photos:[PhotosPickerItem],addingTo existing:[ChatAttac
             continue
         }
         let ext = photo.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
-        let names = Set(files.map(\.name))
-        var name = "Photo."+ext
-        var suffix = 2
-        while names.contains(name) { name = "Photo-\(suffix)."+ext;suffix+=1 }
+        let name = nextPhotoName(ext, in:files)
         if !appendAttachment(ChatAttachment(name:name,data:data),to:&files) { error = attachmentLimit }
     }
     return (files,error)
@@ -705,23 +710,17 @@ struct ChatView: View {
                 }.padding()
             }.navigationTitle(model.chatSnapshot?.title ?? PhoneLanguage.text("聊天",in:interfaceLocale)).navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(item:$cameraTarget) { target in
-                ChatCamera { result in
-                    cameraTarget = nil
-                    guard case .captured(let photo) = result, target.matches(model) else { return }
-                    guard let photo else { attachmentError = "无法读取照片。"; return }
-                    let limit = ChatAttachment.maxBytes - model.chatFiles.reduce(0) { $0 + $1.data.count }
-                    loadingAttachment = true
-                    Task {
-                        defer { loadingAttachment = false }
-                        let data = await Task.detached(priority:.userInitiated) {
-                            CameraJPEG.encode(photo,limit:limit)
-                        }.value
-                        guard target.matches(model) else { return }
-                        guard let data else { attachmentError = attachmentLimit; return }
-                        setAttachment(name:"Photo.jpg",data:data)
+                CaptureCameraBatch(slots:ChatAttachment.maxCount - model.chatFiles.count,
+                                   bytes:remainingChatBytes) { batch in
+                    guard target.matches(model), ChatAttachment.fits(model.chatFiles + batch) else { return false }
+                    var files = model.chatFiles
+                    for shot in batch {
+                        files.append(ChatAttachment(name:nextPhotoName("jpg",in:files),data:shot.data))
                     }
+                    model.chatFiles = files
+                    attachmentError = ""
+                    return true
                 }
-                .ignoresSafeArea()
             }
             .photosPicker(isPresented:$pickingPhoto,selection:$pickedPhotos,maxSelectionCount:ChatAttachment.maxCount,selectionBehavior:.ordered,matching:.images,preferredItemEncoding:.current)
             .onChange(of:pickedPhotos) {_,selection in
@@ -774,25 +773,18 @@ struct ChatView: View {
             }
         }
     }
+    private var remainingChatBytes: Int {
+        ChatAttachment.maxBytes - model.chatFiles.reduce(0) { $0 + $1.data.count }
+    }
+
     private func openCamera() {
-        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-            attachmentError = "此设备无法使用相机。"
+        guard model.chatFiles.count < ChatAttachment.maxCount, remainingChatBytes > 0 else {
+            attachmentError = attachmentLimit
             return
         }
-        let target = CameraTarget(workspace:model.workspaceID,chat:model.selectedChatID)
         attachmentError = ""
         dismissKeyboard += 1
-        loadingAttachment = true
-        Task {
-            defer { loadingAttachment = false }
-            let granted = await AVCaptureDevice.requestAccess(for: .video)
-            guard target.matches(model) else { return }
-            if granted {
-                cameraTarget = target
-            } else {
-                attachmentError = "未获相机权限。请在系统设置中允许知识秘书使用相机。"
-            }
-        }
+        cameraTarget = CameraTarget(workspace:model.workspaceID,chat:model.selectedChatID)
     }
 
     private func setAttachment(name:String,data:Data) {
@@ -1131,41 +1123,6 @@ private struct ContinuousCamera: UIViewControllerRepresentable {
             onPhoto(info[.originalImage] as? UIImage)
         }
         func imagePickerControllerDidCancel(_ picker:UIImagePickerController) { onPhoto(nil) }
-    }
-}
-
-private struct ChatCamera: UIViewControllerRepresentable {
-    enum Result {
-        case cancelled
-        case captured(UIImage?)
-    }
-
-    let onFinish: (Result) -> Void
-
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.cameraCaptureMode = .photo
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
-
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let onFinish: (Result) -> Void
-
-        init(onFinish: @escaping (Result) -> Void) { self.onFinish = onFinish }
-
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            onFinish(.cancelled)
-        }
-
-        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            onFinish(.captured(info[.originalImage] as? UIImage))
-        }
     }
 }
 

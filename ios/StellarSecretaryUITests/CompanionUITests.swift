@@ -588,6 +588,53 @@ final class CompanionUITests: XCTestCase {
         XCTAssertEqual(savedShots.count,2,app.debugDescription)
     }
 
+    @MainActor func testChatCameraBatch() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("-fixture-camera")
+        app.launch()
+        clearSavedComputers(app)
+        let pair = try fixture("/pair.json")
+        app.open(URL(string:pair["url"] as! String)!)
+        XCTAssertTrue(app.staticTexts["请在 Mac 上核对数字并允许配对"].waitForExistence(timeout:20))
+        _ = try fixture("/approve")
+        let chat = app.tabBars.buttons["聊天"]
+        XCTAssertTrue(chat.waitForExistence(timeout:20))
+        chat.tap()
+        XCTAssertTrue(app.staticTexts["Desktop context fixture"].waitForExistence(timeout:15))
+        let input = app.textViews["chat-input"]
+        input.tap()
+        input.typeText("Garden notes")
+        let shutter = app.buttons["camera-shutter"]
+        func openCamera() {
+            app.buttons["chat-add-attachment"].tap()
+            app.buttons["拍照"].tap()
+            XCTAssertTrue(shutter.waitForExistence(timeout:5))
+        }
+        openCamera()
+        for index in 1...2 {
+            shutter.tap()
+            XCTAssertTrue(app.buttons["camera-thumbnail-\(index)"].waitForExistence(timeout:5))
+        }
+        app.buttons["camera-done"].tap()
+        app.buttons["加入草稿"].tap()
+        XCTAssertTrue(app.staticTexts["Photo-2.jpg"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.staticTexts["Photo.jpg"].exists)
+        openCamera()
+        shutter.tap()
+        app.buttons["camera-done"].tap()
+        app.buttons["取消"].tap()
+        XCTAssertTrue(app.staticTexts["Photo-2.jpg"].waitForExistence(timeout:5))
+        XCTAssertFalse(app.staticTexts["Photo-3.jpg"].exists)
+        XCTAssertEqual(input.value as? String,"Garden notes")
+        openCamera()
+        shutter.tap()
+        app.buttons["camera-done"].tap()
+        app.buttons["加入草稿"].tap()
+        XCTAssertTrue(app.staticTexts["Photo-3.jpg"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["chat-send"].isEnabled)
+    }
+
     @MainActor func testFirstChatCanStartFromComposer() throws {
         continueAfterFailure=false
         let app=XCUIApplication();app.launch();clearSavedComputers(app)
