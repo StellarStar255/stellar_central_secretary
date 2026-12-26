@@ -539,16 +539,11 @@ final class CompanionUITests: XCTestCase {
         choosePhotos.tap()
         let nextPhoto = photoGrid.element(boundBy:2)
         XCTAssertTrue(nextPhoto.waitForExistence(timeout:10))
-        let confirmPhotos=app.buttons["Add"].firstMatch
-        let tipClose=app.buttons["Close"].firstMatch
-        if tipClose.exists && tipClose.isHittable {tipClose.tap()}
+        // Dismissing the system privacy tip moves the grid while XCUITest is tapping.
+        // Leave it in place, just as for the first selection.
         nextPhoto.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
-        if !confirmPhotos.waitForExistence(timeout:3) {
-            // The system picker can insert its privacy tip and move the grid after presentation.
-            if tipClose.exists && tipClose.isHittable {tipClose.tap()}
-            nextPhoto.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
-        }
-        XCTAssertTrue(confirmPhotos.waitForExistence(timeout:3),app.debugDescription)
+        let confirmPhotos = app.buttons["Add"].firstMatch
+        XCTAssertTrue(confirmPhotos.wait(for: \.isHittable, toEqual:true, timeout:5))
         confirmPhotos.tap()
         XCTAssertTrue(app.staticTexts["Photo-3.png"].waitForExistence(timeout:10),app.debugDescription)
         XCTAssertTrue(app.staticTexts["Photo-2.png"].exists)
