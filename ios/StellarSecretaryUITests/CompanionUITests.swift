@@ -23,6 +23,16 @@ final class CompanionUITests: XCTestCase {
             failure = error;if let data { result = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any] ?? [:] };done.fulfill()
         }.resume();wait(for:[done],timeout:15);if let failure { throw failure };return result
     }
+    @MainActor private func chooseLanguage(_ name: String, in app: XCUIApplication) {
+        let picker = app.buttons["phone-language-picker"]
+        if !picker.isHittable { app.swipeUp() }
+        picker.tap()
+        // The menu can change sides after switching layout direction.
+        let option = app.buttons[name]
+        XCTAssertTrue(option.wait(for: \.isHittable, toEqual: true, timeout:5), name)
+        option.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
+    }
+
     @MainActor func testInterfaceLanguageSurvivesRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -37,7 +47,6 @@ final class CompanionUITests: XCTestCase {
         let tabs = app.tabBars
         XCTAssertTrue(tabs.buttons["连接"].waitForExistence(timeout:20))
         tabs.buttons["连接"].tap()
-        let picker = app.buttons["phone-language-picker"]
         for (name, title, computer) in [
             ("Deutsch", "Verbindung", "Aktueller Computer"), ("Italiano", "Connessione", "Computer attuale"),
             ("Português", "Conexão", "Computador atual"), ("Français", "Connexion", "Ordinateur actuel"),
@@ -45,17 +54,13 @@ final class CompanionUITests: XCTestCase {
             ("Русский", "Подключение", "Текущий компьютер"), ("العربية", "الاتصال", "الكمبيوتر الحالي"),
             ("繁體中文", "連線", "當前電腦")
         ] {
-            if !picker.isHittable {app.swipeUp()}
-            picker.tap()
-            app.buttons[name].tap()
+            chooseLanguage(name, in:app)
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout:8))
             // SwiftUI may insert bidi isolation marks around the interpolated computer name.
             let currentComputer = app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@ AND label CONTAINS %@", computer, "Fixture Mac"))
             XCTAssertTrue(currentComputer.firstMatch.exists, name)
         }
-        if !picker.isHittable {app.swipeUp()}
-        picker.tap()
-        app.buttons["English"].tap()
+        chooseLanguage("English", in:app)
         XCTAssertTrue(app.navigationBars["Connection"].waitForExistence(timeout:8))
         XCTAssertTrue(app.navigationBars.staticTexts["Connection"].exists)
         XCTAssertTrue(app.staticTexts["Current computer · Fixture Mac"].exists)
@@ -81,9 +86,7 @@ final class CompanionUITests: XCTestCase {
         XCTAssertTrue(tabs.buttons["Connection"].waitForExistence(timeout:15))
         tabs.buttons["Connection"].tap()
         XCTAssertTrue(app.staticTexts["Current computer · Fixture Mac"].exists)
-        if !picker.isHittable {app.swipeUp()}
-        picker.tap()
-        app.buttons["简体中文"].tap()
+        chooseLanguage("简体中文", in:app)
         XCTAssertTrue(app.navigationBars["连接"].waitForExistence(timeout:8))
         tabs.buttons["归档"].tap()
         XCTAssertTrue(app.navigationBars.staticTexts["随手归档"].waitForExistence(timeout:5))
@@ -94,21 +97,18 @@ final class CompanionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         clearSavedComputers(app)
-        let picker = app.buttons["phone-language-picker"]
         for (name, scan) in [("Deutsch", "Kopplungscode scannen"), ("Italiano", "Scansiona il codice di abbinamento"),
                              ("Português", "Escanear código de pareamento"), ("Français", "Scanner le code de jumelage"),
                              ("Español", "Escanear el código de enlace"), ("日本語", "ペアリングコードをスキャン"),
                              ("Русский", "Сканировать код сопряжения"), ("العربية", "مسح رمز الاقتران"),
                              ("繁體中文", "掃描 Mac 配對碼")] {
-            picker.tap()
-            app.buttons[name].tap()
+            chooseLanguage(name, in:app)
             XCTAssertTrue(app.buttons[scan].waitForExistence(timeout:5), name)
         }
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["掃描 Mac 配對碼"].waitForExistence(timeout:5))
-        picker.tap()
-        app.buttons["简体中文"].tap()
+        chooseLanguage("简体中文", in:app)
     }
     @MainActor func testReviewDemoWithoutPairing() {
         continueAfterFailure = false
