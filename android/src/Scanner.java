@@ -29,14 +29,16 @@ public final class Scanner extends Activity implements SurfaceHolder.Callback {
         .addFlags(
             WindowManager.LayoutParams.FLAG_SECURE
                 | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    Appearance.Theme theme = Appearance.current(this);
+    Appearance.window(this, theme);
     FrameLayout root = new FrameLayout(this);
     surface = new SurfaceView(this);
     root.addView(surface);
-    root.setBackgroundColor(0xff0e1919);
+    root.setBackgroundColor(theme.color(Appearance.Tone.PAGE));
     surface.setOnClickListener(v -> focus());
     LinearLayout controls = new LinearLayout(this);
     controls.setGravity(Gravity.CENTER_VERTICAL);
-    controls.setBackgroundColor(0xe6142d2b);
+    controls.setBackgroundColor(theme.color(Appearance.Tone.SURFACE));
     Button close = new Button(this);
     close.setText("×  关闭");
     close.setContentDescription("关闭扫码");
@@ -46,14 +48,19 @@ public final class Scanner extends Activity implements SurfaceHolder.Callback {
     zoom = new Button(this);
     zoom.setText("放大");
     zoom.setOnClickListener(v -> changeZoom());
+    for (Button action : new Button[] {close, zoom}) {
+      action.setTextColor(theme.color(Appearance.Tone.ACCENT));
+      action.setBackgroundTintList(
+          android.content.res.ColorStateList.valueOf(theme.color(Appearance.Tone.SOFT)));
+    }
     controls.addView(zoom);
     root.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
     note = new TextView(this);
     note.setText("将电脑上的完整二维码对准画面中央");
     note.setTextSize(16);
-    note.setTextColor(0xffffffff);
+    note.setTextColor(theme.color(Appearance.Tone.INK));
     note.setGravity(Gravity.CENTER);
-    note.setBackgroundColor(0xb0101217);
+    note.setBackgroundColor(theme.color(Appearance.Tone.SURFACE));
     int padding = Math.round(getResources().getDisplayMetrics().density * 20);
     root.setFitsSystemWindows(true);
     controls.setPadding(padding / 2, padding / 3, padding / 2, padding / 3);

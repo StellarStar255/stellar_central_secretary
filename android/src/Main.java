@@ -1,10 +1,12 @@
 package io.github.stellarstar255.secretary.android;
 
+import static io.github.stellarstar255.secretary.android.Appearance.Tone.*;
 import static io.github.stellarstar255.secretary.android.Link.*;
 
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
@@ -16,17 +18,15 @@ import android.util.Base64;
 import android.view.*;
 import android.widget.*;
 import com.google.zxing.RGBLuminanceSource;
+import io.github.stellarstar255.secretary.android.Appearance.Tone;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 
 public final class Main extends Activity {
-  static final int INK = 0xff142d2b,
-      MUTED = 0xff54706b,
-      GREEN = 0xff086653,
-      PALE = 0xffdef2ea,
-      WHITE = 0xffffffff;
+  Appearance.Theme theme;
+  LinearLayout root;
   static final String[] tabs = {"归档", "知识库", "对话", "连接"};
   final ExecutorService worker = Executors.newSingleThreadExecutor();
   final Handler ui = new Handler(Looper.getMainLooper());
@@ -80,9 +80,10 @@ public final class Main extends Activity {
     v.setPadding(dp(x), dp(y), dp(x), dp(y));
   }
 
-  void paint(View v, int color, int radius) {
+  void paint(View v, Tone color, int radius) {
     GradientDrawable d = new GradientDrawable();
-    d.setColor(color);
+    Appearance.Binding.of(v).fill = color;
+    d.setColor(theme.color(color));
     d.setCornerRadius(dp(radius));
     v.setBackground(d);
   }
@@ -103,16 +104,21 @@ public final class Main extends Activity {
 
   LinearLayout card(LinearLayout p) {
     LinearLayout c = group(p, false);
-    paint(c, WHITE, 18);
+    paint(c, SURFACE, 18);
     pad(c, 16, 14);
     return c;
   }
 
-  TextView text(LinearLayout p, String value, int size, int color, boolean bold) {
+  void tint(TextView view, Tone tone) {
+    Appearance.Binding.of(view).text = tone;
+    view.setTextColor(theme.color(tone));
+  }
+
+  TextView text(LinearLayout p, String value, int size, Tone color, boolean bold) {
     TextView t = new TextView(this);
     t.setText(value);
     t.setTextSize(size);
-    t.setTextColor(color);
+    tint(t, color);
     if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
     t.setLineSpacing(dp(2), 1);
     add(p, t, 4);
@@ -132,13 +138,13 @@ public final class Main extends Activity {
     b.setAllCaps(false);
     b.setText(label);
     b.setTextSize(15);
-    b.setTextColor(primary ? WHITE : GREEN);
+    tint(b, primary ? ON_ACCENT : ACCENT);
     b.setGravity(Gravity.CENTER);
     b.setMinWidth(0);
     b.setMinimumWidth(0);
     b.setMinimumHeight(dp(48));
     pad(b, 6, 9);
-    paint(b, primary ? GREEN : PALE, 13);
+    paint(b, primary ? ACCENT : SOFT, 13);
     b.setOnClickListener(v -> run.run());
     add(p, b, 8);
     return b;
@@ -149,13 +155,13 @@ public final class Main extends Activity {
     e.setHint(hint);
     e.setText(value);
     e.setTextSize(16);
-    e.setTextColor(INK);
-    e.setHintTextColor(MUTED);
+    Appearance.Binding.of(e).text = INK;
+    Appearance.Binding.of(e).apply(e, theme);
     e.setGravity(Gravity.TOP | Gravity.START);
     e.setMinLines(lines);
     e.setMaxLines(Math.max(7, lines));
     if (lines == 1) e.setSingleLine();
-    paint(e, 0xfff2f6f5, 12);
+    paint(e, FIELD, 12);
     pad(e, 12, 12);
     add(p, e, 10);
     return e;
@@ -171,15 +177,24 @@ public final class Main extends Activity {
     prefs = getSharedPreferences("selection", MODE_PRIVATE);
     cm = getSystemService(ConnectivityManager.class);
     cm.registerDefaultNetworkCallback(network);
-    LinearLayout root = layout(false);
+    theme = Appearance.current(this);
+    root = layout(false);
     root.setFitsSystemWindows(true);
     LinearLayout header = layout(false);
     pad(header, 20, 10);
     root.addView(header, -1, -2);
-    heading = text(header, "", 26, INK, true);
+    LinearLayout title = layout(true);
+    header.addView(title, -1, -2);
+    heading = text(title, "", 26, INK, true);
+    TextView picker = button(title, "主题", false, () -> Appearance.choose(this));
+    picker.setContentDescription("界面主题");
+    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
+    size.leftMargin = dp(8);
+    picker.setLayoutParams(size);
+    pad(picker, 16, 8);
     state = note(header, "");
     state.setOnClickListener(v -> go(3));
-    notice = text(header, "", 14, 0xff9a4225, false);
+    notice = text(header, "", 14, WARNING, false);
     notice.setVisibility(View.GONE);
     scroll = new ScrollView(this);
     scroll.setFillViewport(true);
@@ -188,10 +203,11 @@ public final class Main extends Activity {
     page.setGravity(Gravity.CENTER_HORIZONTAL);
     scroll.addView(page, -1, -2);
     nav = layout(true);
-    nav.setBackgroundColor(WHITE);
+
     pad(nav, 10, 9);
     root.addView(nav, -1, -2);
     setContentView(root);
+    applyAppearance();
     String key = prefs.getString("active", "");
     if (!key.isEmpty())
       try {
@@ -202,6 +218,20 @@ public final class Main extends Activity {
     tab = link == null ? 3 : 0;
     render();
     share(getIntent());
+  }
+
+  void applyAppearance() {
+    theme = Appearance.current(this);
+    Appearance.window(this, theme);
+    root.setBackgroundColor(theme.color(PAGE));
+    nav.setBackgroundColor(theme.color(SURFACE));
+    Appearance.refresh(root, theme);
+  }
+
+  @Override
+  public void onConfigurationChanged(Configuration config) {
+    super.onConfigurationChanged(config);
+    if (Appearance.current(this) != theme) applyAppearance();
   }
 
   protected void onResume() {
@@ -281,7 +311,7 @@ public final class Main extends Activity {
                 + "   ·   "
                 + link.name()
                 + (queue.list().length > 0 ? "   ·   待发送 " + queue.list().length : ""));
-    state.setTextColor(link != null && link.online ? GREEN : MUTED);
+    tint(state, link != null && link.online ? ACCENT : MUTED);
   }
 
   void warn(String message) {
@@ -301,7 +331,7 @@ public final class Main extends Activity {
     for (int i = 0; i < 4; i++) {
       int n = i;
       TextView b = button(nav, tabs[i], i == tab, () -> go(n));
-      if (i != tab) paint(b, WHITE, 12);
+      if (i != tab) paint(b, SURFACE, 12);
     }
     LinearLayout main = layout(false);
     pad(main, 16, 4);
@@ -471,7 +501,7 @@ public final class Main extends Activity {
                 say("请先发送或移除附件");
                 return;
               }
-              new AlertDialog.Builder(this)
+              Appearance.dialog(this, theme)
                   .setTitle("移除此电脑？")
                   .setMessage("只移除手机上的配对，电脑授权需在电脑端撤销。草稿和待发送内容保留。")
                   .setNegativeButton("取消", null)
@@ -502,7 +532,7 @@ public final class Main extends Activity {
             read(form, p.optString("destination") + "  " + p.optString("model"));
             note(form, "授权后，电脑可将问题、相关资料或待整理内容发送到上述模型服务。更换服务后需重新授权。");
             AlertDialog dialog =
-                new AlertDialog.Builder(this)
+                Appearance.dialog(this, theme)
                     .setTitle("隐私与 AI")
                     .setView(form)
                     .setNegativeButton("关闭", null)
@@ -588,7 +618,7 @@ public final class Main extends Activity {
     }
     cancelPair = false;
     AlertDialog dialog =
-        new AlertDialog.Builder(this)
+        Appearance.dialog(this, theme)
             .setTitle("正在验证电脑身份")
             .setMessage("正在连接…")
             .setCancelable(false)
@@ -919,7 +949,7 @@ public final class Main extends Activity {
                 + android.text.format.DateFormat.format("MM-dd HH:mm:ss", file.lastModified()),
             false,
             () -> {
-              new AlertDialog.Builder(this)
+              Appearance.dialog(this, theme)
                   .setTitle("取消这条待发送内容？")
                   .setMessage("将删除手机上的待发送副本，无法撤回电脑已收到的内容。")
                   .setNegativeButton("保留", null)
@@ -1075,7 +1105,7 @@ public final class Main extends Activity {
     EditText title = input(form, "标题", record.optString("title"), 1);
     EditText labels = input(form, "标签，用逗号分隔", tags, 1);
     AlertDialog dialog =
-        new AlertDialog.Builder(this)
+        Appearance.dialog(this, theme)
             .setTitle("编辑资料")
             .setView(form)
             .setNegativeButton("取消", null)
@@ -1188,8 +1218,8 @@ public final class Main extends Activity {
                   row.optBoolean("pending") || "running".equals(row.optString("requestState"));
               running |= pending;
               LinearLayout box = card(messages);
-              if (user) paint(box, PALE, 16);
-              text(box, user ? "我" : "知识秘书", 14, GREEN, true);
+              if (user) paint(box, SOFT, 16);
+              text(box, user ? "我" : "知识秘书", 14, ACCENT, true);
               read(box, row.optString("text"));
               if (pending) {
                 JSONObject progress = d.optJSONObject("progress");

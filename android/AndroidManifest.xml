@@ -7,7 +7,7 @@
     <application android:theme="@style/Secretary" android:label="知识秘书"
         android:allowBackup="false" android:usesCleartextTraffic="false" android:icon="@drawable/stellar">
         <activity android:name=".Main" android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
             android:exported="true" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

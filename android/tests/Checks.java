@@ -1,9 +1,14 @@
 package io.github.stellarstar255.secretary.android;
 
+import static io.github.stellarstar255.secretary.android.Appearance.Tone.*;
 import static io.github.stellarstar255.secretary.android.Link.*;
 
 import android.app.*;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.os.Bundle;
+import io.github.stellarstar255.secretary.android.Appearance.Theme;
+import io.github.stellarstar255.secretary.android.Appearance.Tone;
 import java.io.*;
 import org.json.*;
 
@@ -17,9 +22,41 @@ public final class Checks extends Instrumentation {
     if (!ok) throw new AssertionError();
   }
 
+  static void checkThemes() {
+    Configuration config = new Configuration();
+    config.uiMode = Configuration.UI_MODE_NIGHT_YES;
+    require(Theme.SYSTEM.resolve(config) == Theme.NIGHT);
+    for (Theme theme : Theme.values()) {
+      if (theme == Theme.SYSTEM) continue;
+      require(theme.resolve(config) == theme);
+      for (Tone[] pair :
+          new Tone[][] {
+            {INK, PAGE},
+            {INK, SURFACE},
+            {INK, FIELD},
+            {INK, SOFT},
+            {MUTED, PAGE},
+            {MUTED, SURFACE},
+            {MUTED, FIELD},
+            {ACCENT, PAGE},
+            {ACCENT, SURFACE},
+            {ACCENT, SOFT},
+            {ON_ACCENT, ACCENT},
+            {WARNING, PAGE}
+          }) {
+        double a = Color.luminance(theme.color(pair[0])) + 0.05;
+        double b = Color.luminance(theme.color(pair[1])) + 0.05;
+        require(Math.max(a, b) / Math.min(a, b) >= 4.5);
+      }
+    }
+    config.uiMode = Configuration.UI_MODE_NIGHT_NO;
+    require(Theme.SYSTEM.resolve(config) == Theme.MINT);
+  }
+
   public void onStart() {
     Bundle result = new Bundle();
     try {
+      checkThemes();
       String base = "https://192.168.1.21:8769";
       String a = "https://100.64.10.1:8769", b = "https://[fd7a:115c:a1e0::9]:8769";
       for (String host : new String[] {a, b, "https://100.127.255.254:8769"})
