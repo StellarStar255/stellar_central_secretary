@@ -198,6 +198,19 @@ extension WiFiRelayTests {
         XCTAssertEqual(promoted,direct)
         let wrongPin=await PairingTLSProbe.firstVerifiedDirect([direct],fingerprint:String(repeating:"0",count:64),timeout:2)
         XCTAssertNil(wrongPin)
+        do {
+            _ = try await PairingTLSProbe.verifiedRoute(["https://127.0.0.1:1",direct],fingerprint:String(repeating:"0",count:64),timeout:2)
+            XCTFail("Unexpected identity")
+        } catch { XCTAssertFalse(PairingTLSProbe.isOffline(error)) }
+        do {
+            _ = try await PairingTLSProbe.verifiedRoute(["https://127.0.0.1:1"],fingerprint:pin,timeout:2)
+            XCTFail("Unexpected endpoint")
+        } catch { XCTAssertTrue(PairingTLSProbe.isOffline(error)) }
+        let access=GroupAuthorization()
+        await access.reject("Luna")
+        let revoked=await access.revision("Luna"), other=await access.revision("Atlas")
+        XCTAssertEqual(revoked,1)
+        XCTAssertEqual(other,0)
         let verified=try await PairingTLSProbe.verified(endpoint,fingerprint:pin)
         XCTAssertEqual(verified,endpoint,"A pinned 403 response must allow an unpaired phone to select the carrier")
         do {

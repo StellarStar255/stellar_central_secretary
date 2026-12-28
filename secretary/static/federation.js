@@ -21,6 +21,7 @@ globalThis.StellarFederation = {
     const call = (action, data = {}) => api('/api/federation/' + action, data);
     let state,
       version = 0,
+      session = 0,
       timer;
     function add(parent, tag, value = '') {
       const node = document.createElement(tag);
@@ -47,18 +48,26 @@ globalThis.StellarFederation = {
       version++;
       out.replaceChildren();
       ai.hidden = true;
+      ai.querySelector('form').onsubmit = null;
+      ai.querySelector('button').disabled = false;
       ai.lastChild.replaceChildren();
       ai.querySelector('input').value = '';
     }
     function render(s) {
       if (!dialog.open) return;
       if (state?.group !== s.group) {
+        session++;
         form.reset();
         el('#group-join').reset();
         verify.replaceChildren();
       }
+      // Incoming reader approvals do not change our outgoing search scope.
+      if (
+        state?.group !== s.group ||
+        JSON.stringify(state?.peers) !== JSON.stringify(s.peers)
+      )
+        clear();
       state = s;
-      clear();
       members.replaceChildren();
       secret.replaceChildren();
       el('details').open = !s.group || !s.peers.length;
@@ -144,10 +153,12 @@ globalThis.StellarFederation = {
     }
     el('#group-join').onsubmit = async (e) => {
       e.preventDefault();
-      const input = e.target.querySelector('input');
+      const input = e.target.querySelector('input'),
+        opening = session;
       e.submitter.disabled = true;
       try {
         const data = await call('start', { code: input.value.trim() });
+        if (session !== opening || !dialog.open) return;
         input.value = '';
         verify.replaceChildren();
         add(
@@ -165,7 +176,7 @@ globalThis.StellarFederation = {
           render(s);
         });
       } catch (e) {
-        alert(e.message);
+        if (session === opening && dialog.open) alert(e.message);
       } finally {
         el('#group-join button').disabled = false;
       }
@@ -236,7 +247,7 @@ globalThis.StellarFederation = {
         } catch (e) {
           if (v === version) box.textContent = e.message;
         } finally {
-          submit.disabled = false;
+          if (version === v) submit.disabled = false;
         }
       };
       for (const peer of [
@@ -317,6 +328,7 @@ globalThis.StellarFederation = {
     };
     dialog.onclose = () => {
       clearInterval(timer);
+      session++;
       state = null;
       form.reset();
       clear();

@@ -58,10 +58,28 @@ public final class Checks extends Instrumentation {
             }
           });
     }
+    Link revoked = null, other = null;
+    for (Link link : view.links) {
+      if (link.key().equals(peers[1].key())) revoked = link;
+      if (link.key().equals(peers[0].key())) other = link;
+    }
+    require(view.cached(revoked, "Celestial") != null);
+    String id =
+        view.cached(revoked, "Celestial").getJSONArray("items").getJSONObject(0).getString("id");
+    try {
+      revoked.call("/items/" + id, null);
+      throw new AssertionError("revocation ignored");
+    } catch (Link.Rejected expected) {
+    }
+    require(view.cached(revoked, "Celestial") == null && view.cached(other, "Celestial") != null);
     boolean[] success = {false};
     runOnMainSync(
         () -> {
           success[0] = count[0] == 2 && view.results.getChildCount() == 2 && host.link == peers[0];
+          for (Link peer : peers) GroupSearch.forget(host, peer.key());
+          view.draw();
+          view.search("Celestial");
+          success[0] &= view.results.getChildCount() == 0;
           view.dialog.dismiss();
           host.select(null);
           host.finish();

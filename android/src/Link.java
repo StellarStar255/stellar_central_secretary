@@ -20,6 +20,20 @@ final class Link {
   final OkHttpClient client;
   volatile String base;
   volatile boolean online;
+  // Group snapshots must never survive a known revocation or failed identity check.
+  volatile Object authorization = new Object();
+
+  Rejected identityFailure() {
+    authorization = new Object();
+    return new Rejected("电脑身份不匹配，请检查配对");
+  }
+
+  static boolean identityFailure(Throwable error) {
+    for (Throwable cause = error; cause != null; cause = cause.getCause())
+      if (cause instanceof CertificateException || cause instanceof SSLPeerUnverifiedException)
+        return true;
+    return false;
+  }
 
   static JSONObject obj(Object... kv) {
     JSONObject result = new JSONObject();
@@ -174,6 +188,7 @@ final class Link {
               }
             });
       }
+      boolean mismatch = false;
       for (int n = urls.size(); n > 0; n--)
         try {
           String winner = race.take().get();
@@ -181,8 +196,10 @@ final class Link {
             base = winner;
             return;
           }
-        } catch (ExecutionException ignored) {
+        } catch (ExecutionException error) {
+          mismatch |= identityFailure(error);
         }
+      if (mismatch) throw identityFailure();
       throw new IOException(OFFLINE);
     } finally {
       for (Call c : calls) c.cancel();
@@ -191,7 +208,7 @@ final class Link {
   }
 
   void verify(JSONObject value) throws Exception {
-    if (!id.equals(value.getString("server_id"))) throw new IOException("电脑身份不匹配");
+    if (!id.equals(value.getString("server_id"))) throw identityFailure();
   }
 
   void refresh(boolean changed) throws Exception {
@@ -234,9 +251,12 @@ final class Link {
               : client;
       Call c = transport.newCall(b.build());
       if (path.equals("/status")) c.timeout().timeout(5, TimeUnit.SECONDS);
-      return c.execute();
+      Response response = c.execute();
+      if (response.code() == 401 || response.code() == 403) authorization = new Object();
+      return response;
     } catch (IOException e) {
       online = false;
+      if (identityFailure(e)) throw identityFailure();
       throw new IOException(OFFLINE, e);
     }
   }

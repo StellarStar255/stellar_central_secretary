@@ -1643,7 +1643,7 @@ def handler(service):
                             self.end_headers()
                             try:shutil.copyfileobj(stream,self.wfile,65536)
                             except OSError:self.close_connection=True
-                        return federation.remote(peer,body['path'],output=download)
+                        return group.fetch(body,peer,body['path'],output=download)
                     except PermissionError as exc:
                         raise ValueError('无法验证电脑身份，请重新配对' if '身份' in str(exc) else '配对未获批准或已撤销') from None
                     except (OSError,federation.http.client.HTTPException):

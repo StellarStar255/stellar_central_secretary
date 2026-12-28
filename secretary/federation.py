@@ -243,6 +243,7 @@ class Federation:
         self.pending = {}
         self.joining = {}
         self.cache = OrderedDict()
+        self.sequence = 0
         self.busy = threading.BoundedSemaphore(3)
 
     @property
@@ -257,7 +258,15 @@ class Federation:
         except Exception:
             self.mobile.state["federation"] = old
             raise
-        self.cache.clear()
+        # Inbound approvals are independent of this computer's outbound access.
+        for entry in list(self.cache):
+            group_id, source, _ = entry
+            if (
+                group_id != group.get("id")
+                or source not in group.get("peers", {})
+                or old.get("peers", {}).get(source) is not group["peers"][source]
+            ):
+                del self.cache[entry]
 
     def reset(self):
         self.pending.clear()
@@ -461,34 +470,68 @@ class Federation:
         check(key in g["peers"], "此电脑不在当前组")
         return g["peers"][key]
 
+    def fetch(self, body, peer, path, payload=None, output=None):
+        # Peer identity is the admission ticket. Never hold the state lock during I/O.
+        def verify():
+            with self.lock:
+                check(self.member(body) is peer, "授权已变化，请重新检索")
+
+        def stream(response, size):
+            verify()
+            return output(response, size)
+
+        verify()
+        try:
+            if output is not None:
+                return remote(peer, path, output=stream)
+            result = remote(peer, path, payload)
+        except PermissionError:
+            with self.lock:
+                key = body["source"]
+                peers = self.group.get("peers", {})
+                if peers.get(key) is peer:
+                    # Invalidate already running requests without changing saved pairing.
+                    peers[key] = peer.copy()
+                    for entry in list(self.cache):
+                        if entry[1] == key:
+                            del self.cache[entry]
+            raise
+        verify()
+        return result
+
     def query(self, body):
         key = body["source"]
         with self.lock:
             peer = self.member(body)
-        query = body["query"]
+            self.sequence += 1
+            sequence = self.sequence
+        query = body.get("query")
+        check(
+            isinstance(query, str) and 0 < len(query.strip()) <= 200,
+            "请输入 1 至 200 字的检索词",
+        )
+        query = query.strip()
         cache_key = (body["group"], key, query)
         if not peer:
             return search(self.mobile, query)
         try:
-            data = remote(peer, "/federation/search", {"query": query})
-        except (
-            ConnectionError,
-            TimeoutError,
-            OSError,
-            http.client.HTTPException,
-        ) as exc:
+            data = self.fetch(body, peer, "/federation/search", {"query": query})
+        except PermissionError:
+            raise
+        except (OSError, http.client.HTTPException):
             with self.lock:
-                if isinstance(exc, PermissionError):
-                    self.cache.clear()
-                    raise
                 check(self.member(body) is peer)
                 cached = self.cache.get(cache_key)
                 if cached:
-                    return dict(cached, cached=True)
+                    return dict(cached[1], cached=True)
             raise ValueError("电脑离线或无法验证连接") from None
         with self.lock:
             check(self.member(body) is peer)
-            self.cache[cache_key] = data
+            previous = self.cache.get(cache_key)
+            if previous and previous[0] > sequence:
+                return previous[1]
+            self.cache[cache_key] = (sequence, data)
+            self.cache.move_to_end(cache_key)
             while len(self.cache) > 20:
                 self.cache.popitem(last=False)
         return data
@@ -514,7 +557,7 @@ class Federation:
             key = body["id"]
             check(re.fullmatch(ID, key))
             return (
-                remote(peer, "/items/" + key)
+                self.fetch(body, peer, "/items/" + key)
                 if peer
                 else {
                     "item": self.mobile.public_item(
@@ -536,7 +579,12 @@ class Federation:
                     p = self.member(member)
                 participants.append((member, p))
                 value = (
-                    remote(p, "/federation/evidence", dict(id=key, query=body["query"]))
+                    self.fetch(
+                        member,
+                        p,
+                        "/federation/evidence",
+                        dict(id=key, query=body["query"]),
+                    )
                     if p
                     else evidence(self.mobile, key, body["query"])
                 )

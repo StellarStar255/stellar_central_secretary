@@ -31,7 +31,10 @@ with ExitStack() as stack:
 
     def record(mobile, query):
         seen.append(mobile.state["server_id"])
-        return original(mobile, query)
+        result = original(mobile, query)
+        if mobile.state["server_id"] == peers[1]["server_id"]:
+            mobile.revoke("test")
+        return result
 
     stack.enter_context(patch("secretary.federation.search", record))
     for name in ("Atlas", "Luna", "Orion"):

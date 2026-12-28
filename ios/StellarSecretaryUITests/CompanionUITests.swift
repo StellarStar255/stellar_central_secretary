@@ -33,6 +33,44 @@ final class CompanionUITests: XCTestCase {
         option.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
     }
 
+    @MainActor func testGroupLibrary() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]
+        app.launch()
+        clearSavedComputers(app)
+        for prefix in ["","/second"] {
+            let code = try fixture(prefix+"/pair.json")
+            app.open(URL(string:code["url"] as! String)!)
+            XCTAssertTrue(app.staticTexts["请在 Mac 上核对数字并允许配对"].waitForExistence(timeout:20))
+            _ = try fixture(prefix+"/approve")
+            XCTAssertTrue(app.tabBars.buttons["检索"].waitForExistence(timeout:20))
+            XCTAssertTrue(app.staticTexts["请在 Mac 上核对数字并允许配对"].waitForNonExistence(timeout:20))
+        }
+        app.tabBars.buttons["检索"].tap()
+        app.buttons["联合检索"].tap()
+        XCTAssertFalse(app.textFields["关键词"].exists)
+        for name in ["Home Mac","Fixture Mac"] {
+            let row=app.buttons.matching(NSPredicate(format:"label CONTAINS %@",name)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout:5),app.debugDescription)
+            row.tap()
+            let alert=app.alerts.firstMatch
+            let field=alert.textFields.firstMatch
+            field.tap();field.typeText("Atlas")
+            alert.buttons["保存"].tap()
+        }
+        let input=app.textFields["关键词"]
+        XCTAssertTrue(input.waitForExistence(timeout:5),app.debugDescription)
+        input.tap();input.typeText("reference")
+        app.buttons["搜索 · Atlas"].tap()
+        for title in ["Reference fixture","Home-only reference"] {
+            let row=app.buttons[title]
+            XCTAssertTrue(row.waitForExistence(timeout:12),app.debugDescription)
+        }
+        app.buttons["Reference fixture"].tap()
+        XCTAssertTrue(app.staticTexts["Reference fixture body"].waitForExistence(timeout:10))
+    }
+
     @MainActor func testInterfaceLanguageSurvivesRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

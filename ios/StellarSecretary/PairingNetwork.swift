@@ -146,14 +146,33 @@ final class PairingTLSProbe: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         throw failure
     }
     static func firstVerifiedDirect(_ urls: [String], fingerprint: String, timeout: TimeInterval) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
+        try? await verifiedRoute(urls, fingerprint:fingerprint, timeout:timeout)
+    }
+
+    static func isOffline(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.cannotConnectToHost,.timedOut,.networkConnectionLost,.notConnectedToInternet,
+                .cannotFindHost,.dnsLookupFailed].contains(code)
+    }
+
+    // Preserve the difference between unreachable hosts and rejected TLS identities.
+    static func verifiedRoute(_ urls: [String], fingerprint: String, timeout: TimeInterval) async throws -> String {
+        try await withThrowingTaskGroup(of: Result<String,Error>.self) { group in
             for url in urls.prefix(9) {
-                group.addTask { try? await verified(url, fingerprint: fingerprint, timeout: timeout) }
+                group.addTask {
+                    do { return .success(try await verified(url,fingerprint:fingerprint,timeout:timeout)) }
+                    catch { return .failure(error) }
+                }
             }
-            for await endpoint in group {
-                if let endpoint { group.cancelAll(); return endpoint }
+            var rejected = false
+            for try await result in group {
+                switch result {
+                case .success(let endpoint): group.cancelAll();return endpoint
+                case .failure(let error): if !isOffline(error) { rejected = true }
+                }
             }
-            return nil
+            try Task.checkCancellation()
+            throw URLError(rejected ? .serverCertificateUntrusted : .cannotConnectToHost)
         }
     }
     static func verified(_ endpoint: String, fingerprint: String, timeout: TimeInterval = 8) async throws -> String {
@@ -206,3 +225,10 @@ func wifiSubnetMatch(_ host: String) -> String {
     return "no-wifi-ipv4"
 }
 #endif
+
+// Shared by a group screen, its detail sheets and model requests.
+actor GroupAuthorization {
+    private var revisions: [String:Int] = [:]
+    func revision(_ id:String) -> Int { revisions[id, default:0] }
+    func reject(_ id:String) { revisions[id, default:0] += 1 }
+}

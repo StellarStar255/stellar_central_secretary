@@ -178,3 +178,138 @@ class FederationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.b.start(code)
         self.assertFalse(self.a.status()["pending"])
+
+    def test_detail_revocation_invalidates_all_queries_before_disconnect(self):
+        self.pair()
+        for q in ("Orchid", "atlas"):
+            self.b.query(dict(self.ref, query=q))
+        self.a.manage("revoke", dict(self.ref, id=self.a.status()["readers"][0]["id"]))
+        with self.assertRaises(PermissionError):
+            self.b.local("detail", dict(self.ref, id=self.key))
+        self.a.mobile.stop()
+        with self.assertRaises(ValueError):
+            self.b.query(self.ref)
+        self.assertFalse(self.b.cache)
+
+    def test_removed_source_does_not_return_late_detail(self):
+        self.pair()
+
+        def remove(*args):
+            self.b.manage("remove", dict(self.ref, id=self.ref["source"]))
+            return {"item": {"text": "late"}}
+
+        with patch("secretary.federation.remote", side_effect=remove):
+            with self.assertRaises(ValueError):
+                self.b.local("detail", dict(self.ref, id=self.key))
+
+    def test_late_response_cannot_replace_new_snapshot(self):
+        self.pair()
+
+        def first(*args):
+            with patch(
+                "secretary.federation.remote", return_value={"items": [], "time": 2}
+            ):
+                self.b.query(self.ref)
+            return {"items": [], "time": 1}
+
+        with patch("secretary.federation.remote", side_effect=first):
+            self.b.query(self.ref)
+        self.a.mobile.stop()
+        self.assertEqual(self.b.query(self.ref)["time"], 2)
+
+    def test_query_started_before_rejection_cannot_refill_snapshot(self):
+        self.pair()
+
+        def first(*args):
+            with patch("secretary.federation.remote", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    self.b.query(self.ref)
+            return {"items": [], "time": 1}
+
+        with patch("secretary.federation.remote", side_effect=first):
+            with self.assertRaises(ValueError):
+                self.b.query(self.ref)
+        self.assertFalse(self.b.cache)
+
+    def test_bidirectional_pairing_has_independent_revocation(self):
+        self.pair()
+        self.b.mobile.enable(advertise=False, bind="127.0.0.1")
+        with patch("secretary.mobile.addresses", return_value=["127.0.0.1"]):
+            request = self.a.start(self.b.invite_code()["code"])
+        reader = self.b.status()["pending"][0]["id"]
+        self.b.manage("decide", dict(self.ref, id=reader, approve=True))
+        self.a.finish(request["id"])
+        reverse = dict(self.ref, source=self.b.mobile.state["server_id"])
+        self.assertEqual(self.a.query(reverse)["items"], [])
+        self.b.query(self.ref)
+        self.b.manage("revoke", dict(self.ref, id=reader))
+        with self.assertRaises(PermissionError):
+            self.a.query(reverse)
+        self.a.mobile.stop()
+        self.assertTrue(self.b.query(self.ref)["cached"])
+
+    def test_resume_and_query_cache_bound(self):
+        self.pair()
+        for i in range(22):
+            self.b.query(dict(self.ref, query="Moon " + str(i)))
+        self.assertEqual(len(self.b.cache), 20)
+        self.a.mobile.stop()
+        with self.assertRaises(ValueError):
+            self.b.query(dict(self.ref, query="Moon 0"))
+        self.assertTrue(self.b.query(dict(self.ref, query="Moon 21"))["cached"])
+        self.a.mobile.enable(advertise=False, bind="127.0.0.1")
+        self.assertEqual(self.b.query(self.ref)["items"][0]["id"], self.key)
+
+    def test_revoked_file_cannot_start_stream_or_leave_snapshot(self):
+        peer = self.pair()
+        self.b.query(self.ref)
+        key = self.a.mobile.service.archive.add(
+            "Atlas.txt", filename="Atlas.txt", data=b"alpha"
+        )[0]
+        self.a.manage("revoke", dict(self.ref, id=self.a.status()["readers"][0]["id"]))
+        with self.assertRaises(PermissionError):
+            self.b.fetch(
+                self.ref,
+                peer,
+                "/items/" + key + "/files/base/original",
+                output=lambda *_: self.fail("download"),
+            )
+        self.assertFalse(self.b.cache)
+
+    def test_removed_source_stops_answer(self):
+        self.pair()
+        body = dict(
+            self.ref,
+            source="local",
+            items=[dict(source=self.ref["source"], id=self.key)],
+            question="Which?",
+            confirmed=True,
+        )
+        body["fingerprint"] = self.b.local("model", body)["fingerprint"]
+
+        def remove(*args):
+            self.b.manage("leave", dict(self.ref, confirmed=True))
+            return dict(item_id=self.key, title="Atlas", excerpt="Orchid")
+
+        with patch("secretary.federation.remote", side_effect=remove), patch(
+            "secretary.ai.run"
+        ) as model:
+            with self.assertRaises(ValueError):
+                self.b.local("ask", body)
+            model.assert_not_called()
+
+    def test_isolation_under_concurrent_requests(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.pair()
+        other = self.a.mobile.service.archive.add("Ocean", "Coral reef")[0]
+        queries = [("Orchid", self.key), ("Coral", other)] * 8
+
+        def run(pair):
+            q, key = pair
+            self.assertEqual(
+                [x["id"] for x in self.b.query(dict(self.ref, query=q))["items"]], [key]
+            )
+
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(run, queries))

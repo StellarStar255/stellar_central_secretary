@@ -67,14 +67,32 @@ with tempfile.TemporaryDirectory() as root, patch(
         expect(b.locator("#group-output article>div").last).to_contain_text(
             "Celestial chart for North"
         )
+        # An incoming approval request must not erase a draft or results.
+        b.locator("#group-ai input").fill("Compare the charts")
         b.locator("#group-output input").first.check()
+        source = servers[1][1].mobile.federation
+        with tempfile.TemporaryDirectory() as extra:
+            visitor = Service(extra)
+            try:
+                visitor.mobile.federation.start(source.invite_code()["code"])
+                expect(b.locator("#group-inbound")).to_contain_text("请求读取")
+                expect(b.locator("#group-ai input")).to_have_value(
+                    "Compare the charts", timeout=1000
+                )
+                b.get_by_text("拒绝", exact=True).click()
+                expect(b.locator("#group-output input").first).to_be_checked()
+            finally:
+                visitor.close()
         b.locator("#group-output input").last.check()
         with patch("secretary.ai.run", return_value="Celestial [1] [2]") as model:
             b.locator("#group-ai input").fill("Which chart?")
             b.locator("#group-ai form button").click()
             expect(b.locator("#group-ai")).to_contain_text("Celestial [1]")
             prompt = model.call_args.args[0]
-            assert "Celestial chart for North" in prompt and "Celestial chart for South" in prompt
+            assert (
+                "Celestial chart for North" in prompt
+                and "Celestial chart for South" in prompt
+            )
         b.locator("#group-query input").fill("Moon")
         b.locator("#group-query button").click()
         b.get_by_text("Moon.txt", exact=True).click()
@@ -85,8 +103,8 @@ with tempfile.TemporaryDirectory() as root, patch(
         b.locator("#group-query button").click()
         expect(b.locator("#group-output")).to_contain_text("离线快照")
         expect(b.locator("#group-output input")).to_have_count(0)
-        b.set_viewport_size({"width":390,"height":844})
-        locator=b.locator("#group-search")
+        b.set_viewport_size({"width": 390, "height": 844})
+        locator = b.locator("#group-search")
         assert locator.evaluate("d => d.scrollWidth <= d.clientWidth")
         b.keyboard.press("Escape")
         expect(locator).not_to_be_visible()

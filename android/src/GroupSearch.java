@@ -16,12 +16,28 @@ final class GroupSearch {
   final SharedPreferences groups;
   final List<Link> links = new ArrayList<>();
   final ExecutorService pool = Executors.newFixedThreadPool(3);
-  final Map<String, JSONObject> snapshots = new LinkedHashMap<>();
+
+  static final class Snapshot {
+    final Object authorization;
+    final JSONObject data;
+
+    Snapshot(Object authorization, JSONObject data) {
+      this.authorization = authorization;
+      this.data = data;
+    }
+  }
+
+  JSONObject cached(Link l, String query) {
+    Snapshot old = snapshots.get(snapshotKey(l, query));
+    return old != null && old.authorization == l.authorization ? old.data : null;
+  }
+
+  final Map<String, Snapshot> snapshots = new LinkedHashMap<>();
   final LinkedHashMap<CheckBox, Hit> selected = new LinkedHashMap<>();
   final Link current;
   final LinearLayout root, results, answers;
   final AlertDialog dialog;
-  int generation;
+  volatile int generation;
   String query;
 
   static SharedPreferences prefs(Context h) {
@@ -127,6 +143,7 @@ final class GroupSearch {
     int v = generation;
     pool.execute(
         () -> {
+          if (v != generation) return;
           Runnable result;
           try {
             result = job.run();
@@ -141,7 +158,12 @@ final class GroupSearch {
         });
   }
 
+  String snapshotKey(Link l, String q) {
+    return l.key() + "|" + q;
+  }
+
   void search(String q) {
+    if (group(current).isEmpty() || current != h.link) return;
     if (q.isEmpty() || q.length() > 200) {
       h.say("请输入 1 至 200 字的检索词");
       return;
@@ -156,27 +178,33 @@ final class GroupSearch {
         LinearLayout box = h.card(results);
         h.read(box, l.name());
         TextView state = h.note(box, "正在检索…");
-        String key = l.key() + "|" + q;
+        String key = snapshotKey(l, q);
+        Object authorization = l.authorization;
         task(
             state,
             () -> {
               try {
                 l.refresh(true);
+                if (authorization != l.authorization) throw new Link.Rejected("授权已变化，请重新搜索");
                 JSONObject data = l.call("/federation/search", obj("query", q));
                 data.getJSONArray("items");
                 return () -> {
-                  snapshots.put(key, data);
+                  if (authorization != l.authorization) {
+                    state.setText("授权已变化，请重新搜索");
+                    return;
+                  }
+                  snapshots.put(key, new Snapshot(authorization, data));
                   if (snapshots.size() > 20) snapshots.remove(snapshots.keySet().iterator().next());
                   display(l, box, state, data, false);
                 };
               } catch (Link.Rejected e) {
                 return () -> {
-                  snapshots.clear();
+                  snapshots.keySet().removeIf(k -> k.startsWith(l.key() + "|"));
                   state.setText(e.getMessage());
                 };
               } catch (IOException e) {
                 return () -> {
-                  JSONObject old = snapshots.get(key);
+                  JSONObject old = cached(l, q);
                   if (old == null) state.setText(OFFLINE);
                   else display(l, box, state, old, true);
                 };

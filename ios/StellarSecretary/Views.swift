@@ -2002,6 +2002,7 @@ private final class GroupPin: PinnedSession, URLSessionTaskDelegate, @unchecked 
 }
 
 private struct GroupSource {
+    let access: GroupAuthorization
     let pair: PairedMac
     typealias JSON = [String:Any]
     struct Failure: LocalizedError {
@@ -2010,9 +2011,15 @@ private struct GroupSource {
     }
 
     func request(_ path: String, _ body: JSON? = nil) async throws -> (URLSession,URLRequest) {
-        guard let base = await PairingTLSProbe.firstVerifiedDirect(pair.info.connectionURLs,
-            fingerprint: pair.info.fingerprint, timeout: 5), let url = URL(string: base+path)
-        else { throw URLError(.cannotConnectToHost) }
+        let base: String
+        do {
+            base = try await PairingTLSProbe.verifiedRoute(pair.info.connectionURLs,
+                fingerprint: pair.info.fingerprint, timeout: 5)
+        } catch {
+            if !Task.isCancelled && !PairingTLSProbe.isOffline(error) { await access.reject(pair.id) }
+            throw error
+        }
+        guard let url = URL(string:base+path) else { throw URLError(.badURL) }
         try Task.checkCancellation()
         var request = URLRequest(url: url)
         request.timeoutInterval = path == "/federation/answer" ? 150 : 20
@@ -2032,6 +2039,9 @@ private struct GroupSource {
         let (session,request) = try await request(path,body)
         defer { session.invalidateAndCancel() }
         let (data,response) = try await session.data(for: request)
+        if let code=(response as? HTTPURLResponse)?.statusCode, [401,403].contains(code) {
+            await access.reject(pair.id)
+        }
         let value = try JSONSerialization.jsonObject(with:data) as? JSON
         guard (response as? HTTPURLResponse)?.statusCode == 200, let value else {
             throw Failure(message:value?["error"] as? String ?? "请检查电脑配对和版本")
@@ -2041,11 +2051,12 @@ private struct GroupSource {
 }
 
 private struct GroupHit: Identifiable {
+    let access: GroupAuthorization
     let pair: PairedMac
     let record: Record
     var id: String { pair.id+record.id }
     var label: String { pair.displayName+" · "+record.title }
-    var source: GroupSource { GroupSource(pair:pair) }
+    var source: GroupSource { GroupSource(access:access,pair:pair) }
 }
 
 private struct GroupReading: View {
@@ -2087,6 +2098,10 @@ private struct GroupReading: View {
             let (session,request) = try await hit.source.request(file.path)
             defer { session.invalidateAndCancel() }
             let (temp,response) = try await session.download(for:request)
+            if let code=(response as? HTTPURLResponse)?.statusCode, [401,403].contains(code) {
+                await hit.access.reject(hit.pair.id)
+            }
+            try Task.checkCancellation()
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             let dir = folder.appendingPathComponent(UUID().uuidString)
             let name = (file.name as NSString).lastPathComponent
@@ -2116,6 +2131,7 @@ private struct GroupLibraryView: View {
     @State private var citations: [GroupHit] = []
     @State private var running = false
     @State private var job: Task<Void,Never>?
+    @State private var access = GroupAuthorization()
     var members: [PairedMac] { model.computers.searchMembers }
 
     func reset() {
@@ -2153,7 +2169,7 @@ private struct GroupLibraryView: View {
             if !message.isEmpty { Text(message).foregroundStyle(.orange) }
             if !query.isEmpty {
                 ForEach(members) { pair in
-                    GroupResults(pair:pair,query:query,generation:generation,selected:$selected)
+                    GroupResults(access:access,pair:pair,query:query,generation:generation,selected:$selected)
                         .id(pair.id+(pair.searchGroup ?? ""))
                 }
                 Section("联合问答") {
@@ -2191,7 +2207,7 @@ private struct GroupLibraryView: View {
     func ask(_ confirmed:Bool) async {
         guard let target = model.computers.selected, members.contains(where:{$0.id==target.id}),
               selected.allSatisfy({ hit in members.contains(where:{$0.id==hit.pair.id}) }) else {return}
-        let source = GroupSource(pair:target), refs = selected, text = question, current = generation
+        let source = GroupSource(access:access,pair:target), refs = selected, text = question, current = generation
         running = true; message = ""
         defer { if generation == current { running = false } }
         do {
@@ -2220,6 +2236,7 @@ private struct GroupLibraryView: View {
 }
 
 private struct GroupResults: View {
+    let access: GroupAuthorization
     let pair: PairedMac
     let query: String
     let generation: UUID
@@ -2227,7 +2244,7 @@ private struct GroupResults: View {
     @State private var hits: [GroupHit] = []
     @State private var status = ""
     @State private var cached = false
-    @State private var snapshot: (String,[GroupHit],Date)?
+    @State private var snapshot: (String,[GroupHit],Date,Int)?
     var body: some View {
         Section(pair.displayName) {
             Text(status).font(.caption)
@@ -2247,23 +2264,26 @@ private struct GroupResults: View {
             }
         }.task(id:generation) {
             hits = []; status = "正在检索…"; cached = false
+            let revision = await access.revision(pair.id)
             do {
-                let data = try await GroupSource(pair:pair).call("/federation/search",["query":query])
+                let data = try await GroupSource(access:access,pair:pair).call("/federation/search",["query":query])
                 try Task.checkCancellation()
+                guard await access.revision(pair.id) == revision else { status="授权已变化，请重新搜索";return }
                 let list = data["items"] as? [GroupSource.JSON] ?? []
                 hits = list.compactMap { value in
                     var record = Record(value)
                     guard record.id.range(of:"^[a-f0-9]{32}$",options:.regularExpression) != nil else { return nil }
                     if let snippet=value["snippet"] as? String,!snippet.isEmpty {record.summary=snippet}
-                    return GroupHit(pair:pair,record:record)
+                    return GroupHit(access:access,pair:pair,record:record)
                 }
-                snapshot = (query,hits,Date())
+                snapshot = (query,hits,Date(),revision)
                 status = String(hits.count)+" 条"
             } catch {
                 guard !Task.isCancelled else {return}
-                if error is URLError, let old=snapshot,old.0==query {
+                if PairingTLSProbe.isOffline(error), let old=snapshot,old.0==query,await access.revision(pair.id)==old.3 {
                     hits=old.1;cached=true;status="离线快照 · "+old.2.formatted()
                 } else {
+                    selected.removeAll { $0.pair.id == pair.id }
                     snapshot=nil;status=error.localizedDescription
                 }
             }
