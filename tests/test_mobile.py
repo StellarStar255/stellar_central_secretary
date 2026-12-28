@@ -170,6 +170,26 @@ class MobileTest(unittest.TestCase):
   self.assertEqual(status,200);self.assertEqual(value['answer'],'Synthetic answer');self.assertNotIn('private',value);ask.assert_called_once_with('Find fixture')
   self.assertEqual(self.s.runtime()['answering'],0)
 
+ def test_remote_routes_survive_many_interfaces_and_reach_paired_phone(self):
+  from types import SimpleNamespace
+  from secretary.mobile import addresses,endpoint
+  self.approve()
+  remote=['100.65.0.9','fd7a:115c:a1e0::9']
+  ips=[f'192.168.1.{i}' for i in range(1,14)]+[remote[0],(remote[1],0,0),('fd00::1',0,0)]
+  adapter=SimpleNamespace(name='utun9',ips=[SimpleNamespace(ip=ip) for ip in ips])
+  with patch('ifaddr.get_adapters',return_value=[adapter]),patch('socket.has_dualstack_ipv6',return_value=True):
+   self.assertFalse(set(remote).intersection(addresses()))
+   self.assertEqual(self.m.status()['tailscale_candidates'],remote)
+   with patch('qrcode.make') as make:
+    self.m.invitation()
+    urls=json.loads(make.call_args.args[0])['urls']
+   self.assertEqual(len(urls),8)
+   self.assertEqual(urls[-2:],[endpoint(ip,self.m.server.server_port) for ip in remote])
+   self.assertEqual(self.request('/status',credential=self.credential)[1]['urls'],urls)
+   self.assertEqual(self.request('/status')[0],401)
+   with patch('socket.has_dualstack_ipv6',return_value=False):
+    self.assertEqual(self.m.status()['tailscale_candidates'],remote[:1])
+
  def test_alternate_addresses_exclude_public_ips_and_keep_lan_default(self):
   from types import SimpleNamespace
   from secretary.mobile import addresses

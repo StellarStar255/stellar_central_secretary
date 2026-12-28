@@ -3,6 +3,20 @@ import XCTest
 final class PairingCodeTests: XCTestCase {
     func value() -> [String: Any] { ["v":1,"server_id":String(repeating:"a",count:32),"name":"Fixture Mac","url":"https://192.0.2.20:8769","fingerprint":String(repeating:"b",count:64),"secret":String(repeating:"c",count:43)] }
     func json(_ object: [String: Any]) throws -> String { String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)! }
+    func testRemoteAddressesSurviveBonjourFlood() throws {
+        var code = value()
+        let v4 = "https://100.64.0.1:8769", v6 = "https://[fd7a:115c:a1e0::9]:8769"
+        code["urls"] = [v4,v6]
+        let pair = try PairInfo.pairingCode(json(code))
+        let hints = (1...16).map { "https://192.168.1.\($0):8769" }
+        let probes = pair.probeURLs(discovered:hints+[v4])
+        XCTAssertEqual(Array(probes.prefix(3)),[pair.url,v4,v6])
+        XCTAssertEqual(probes.filter { $0==v4 }.count,1)
+        for host in ["100.63.255.255","100.128.0.1","[fd7a:115c:a1e1::1]","[fe80::1]","100.64.0.1.invalid"] {
+            XCTAssertFalse(PairInfo.isTailscale("https://"+host+":8769"))
+        }
+    }
+
     func testAcceptsDesktopJSONAndKeepsInvitation() throws {
         let code = try PairInfo.pairingCode("\n " + json(value()) + "\n")
         XCTAssertEqual(code.name,"Fixture Mac");XCTAssertEqual(code.secret,String(repeating:"c",count:43))

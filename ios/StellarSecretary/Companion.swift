@@ -1,4 +1,5 @@
 import SwiftUI
+import Network
 import Security
 import CryptoKit
 import PhotosUI
@@ -215,7 +216,19 @@ struct RecordAppend {
     private var connectionTask: Task<Void, Never>?
     private var connectionGeneration = UUID()
     private var resumePolicy = ConnectionResumePolicy()
+    private let pathMonitor = NWPathMonitor()
+    private var receivedInitialPath = false
+    private var routeRefreshPending = false
     private var inBackground = false
+
+    deinit { pathMonitor.cancel() }
+
+    private func networkChanged() async {
+        guard receivedInitialPath else { receivedInitialPath=true;return }
+        guard let pair=paired, pair.info.connectionURLs.contains(where:PairInfo.isTailscale) else { return }
+        routeRefreshPending=true
+        await connect()
+    }
     private var mayRetryConnection = false
     private var discoveredURLs: [String] = []
     private var keepUploadWiFiUntil = Date.distantPast
@@ -248,6 +261,11 @@ struct RecordAppend {
             try? persist(drafts)
             migrateCaches(pair)
         }
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in await self?.networkChanged() }
+        }
+        pathMonitor.start(queue:DispatchQueue(label:"StellarSecretary.network"))
         browser.delegate = self
         if let pair = paired { configure(pair);status = "正在连接 \(pair.displayName)…";discover() }
         #if DEBUG
@@ -298,6 +316,7 @@ struct RecordAppend {
         }
     }
     private func activateComputer(_ pair:PairedMac?) {
+        routeRefreshPending=false
         saveInputs();deviceGeneration=UUID();paired=pair
         binaryUploads = false
         privacySupported = false
@@ -638,11 +657,13 @@ struct RecordAppend {
         guard connectionGeneration==generation,!Task.isCancelled,!waiting,!pairingInFlight,!connecting,var pair=paired else {return}
         connecting = true;mayRetryConnection=false;defer {if connectionGeneration==generation {connecting=false}}
         do {
-            let urls = Array(NSOrderedSet(array: [pair.info.url] + discoveredURLs + pair.info.connectionURLs)) as? [String] ?? [pair.info.url]
-            var endpoint = online && session != nil ? sessionEndpoint : try await transport(pair.info,urls:urls,preferred:pair.transport)
+            let urls = pair.info.probeURLs(discovered:discoveredURLs)
+            let refresh = routeRefreshPending && !busy && !flushing && !chatSubmitting && activeWrites == 0
+            if refresh { routeRefreshPending=false }
+            var endpoint = online && session != nil && !refresh ? sessionEndpoint : try await transport(pair.info,urls:urls,preferred:pair.transport)
             guard connectionGeneration==generation,!Task.isCancelled else {return}
             let usingRelay = online && (pair.transport == "bluetooth" || pair.transport == "wifi")
-            var allowDirectProbe = usingRelay && Date() >= nextDirectProbe && !busy && !flushing && !chatSubmitting && activeWrites==0
+            var allowDirectProbe = !refresh && usingRelay && Date() >= nextDirectProbe && !busy && !flushing && !chatSubmitting && activeWrites==0
             #if DEBUG
             if ["--nearby-only","--bluetooth-only","--wifi-only"].contains(where:ProcessInfo.processInfo.arguments.contains) {
                 allowDirectProbe=false
@@ -661,9 +682,10 @@ struct RecordAppend {
             guard connectionGeneration==generation,!Task.isCancelled else {return}
             if session == nil {configure(pair,endpoint:endpoint)}
             let value:[String:Any]
-            var refreshed=false
+            // Even a stable Tailscale IP can have a stale pooled socket after roaming.
+            var refreshed=refresh
             do {
-                value=try await request("/status",using:pair,timeout:quickResume ? 3:nil,endpoint:endpoint==sessionEndpoint ? nil:endpoint)
+                value=try await request("/status",using:pair,timeout:quickResume ? 3:nil,endpoint:!refresh && endpoint==sessionEndpoint ? nil:endpoint)
             } catch {
                 guard connectionGeneration==generation,!Task.isCancelled,canRefreshSession(after:error) else {throw error}
                 if online {
@@ -1084,7 +1106,7 @@ struct RecordAppend {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--bluetooth-only") { return nil }
         #endif
-        let direct = Array(NSOrderedSet(array:[pair.info.url] + discoveredURLs + pair.info.connectionURLs)) as? [String] ?? []
+        let direct = pair.info.probeURLs(discovered:discoveredURLs)
         let wifi = wifiRelay
         return try? await withThrowingTaskGroup(of:String?.self) { group in
             group.addTask { try await Task.sleep(for:.seconds(timeout));throw PairingTransportFailure.timedOut }
@@ -1116,6 +1138,7 @@ struct RecordAppend {
             let wireless = await wifiRelay?.ownsEndpoint(endpoint) ?? false
             transport = wireless ? "wifi" : "direct"
         }
+        if transport == "direct", PairInfo.isTailscale(endpoint ?? sessionEndpoint) { transport="tailscale" }
         // Bluetooth takes longer to transfer the same bytes than a direct connection.
         let timeout = transport == "bluetooth" ? max(120,TimeInterval(size)/12_288) : 120
         return (endpoint,timeout,transport)

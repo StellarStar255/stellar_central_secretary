@@ -4,7 +4,7 @@ Native SwiftUI companion for iOS 17 or later. The Mac keeps the library and perf
 
 ## Try on an iPhone
 
-1. Start the updated desktop source with your existing library. In **Models & settings → Phone connection**, enable the connection. Keep the Mac awake on the same LAN as the phone.
+1. Start the updated desktop source with your existing library. In **Models & settings → Phone connection**, enable the connection. Keep the Mac awake. To roam, enable Tailscale on both devices in the same tailnet and allow access to the companion port. Connect once on the LAN to learn the remote addresses before leaving.
 2. Open `StellarSecretary.xcodeproj` in Xcode. Select your own development team in the **StellarSecretary → Signing & Capabilities** settings. Connect the iPhone to the Mac, trust the computer, and enable Developer Mode when requested by iOS.
 3. Select the phone as the run destination and run **StellarSecretary**. This is a development installation, not an App Store or TestFlight release.
 4. Allow local network, Bluetooth (if requested) and camera access. Scan the Mac QR using the app, compare the six digits, and approve the request on the Mac.
@@ -52,7 +52,7 @@ In the iPhone app, open **Connection → Display Language** (「连接 → 显�
 
 Each desktop can approve up to ten phones independently. The phone's **连接 → 添加电脑** saves up to ten computers without replacing an existing pairing. Approve each computer once, optionally give it a local name such as 公司电脑 or 家里电脑, then use **使用这台电脑** to switch. The current computer appears on capture, chat and library screens. Reopening the app reconnects to the last selected computer; it never silently switches to another reachable computer.
 
-Each computer keeps its own library and chats. Phone list/chat caches, attachment identities and offline queues are separated by computer ID and pinned certificate. Switching computers preserves queued content for its original destination and the in-memory editor contents. Submissions and downloads must finish or be cancelled before switching; an answer already accepted by a desktop continues there. Removing a computer affects only its phone credential and does not automatically select another computer. Its queued content and caches remain on the phone and become available after pairing the same computer and certificate again; revoke phone access separately on that desktop. This feature does not synchronize desktop libraries or add internet remote access. Existing single-computer credentials and caches migrate automatically when upgrading the phone app in place.
+Each computer keeps its own library and chats. Phone list/chat caches, attachment identities and offline queues are separated by computer ID and pinned certificate. Switching computers preserves queued content for its original destination and the in-memory editor contents. Submissions and downloads must finish or be cancelled before switching; an answer already accepted by a desktop continues there. Removing a computer affects only its phone credential and does not automatically select another computer. Its queued content and caches remain on the phone and become available after pairing the same computer and certificate again; revoke phone access separately on that desktop. This feature does not synchronize desktop libraries. Existing single-computer credentials and caches migrate automatically when upgrading the phone app in place.
 
 ## Reconnection and offline behavior
 
@@ -62,7 +62,7 @@ Each computer keeps its own library and chats. Phone list/chat caches, attachmen
 - A short app switch reuses a working pinned TLS session. After at least 20 seconds in the background (the gateway HTTP idle deadline), the app rebuilds its TLS session, radio relays and service discovery using the saved pairing. It cancels the previous connection attempt and ignores late results from that attempt. A live upload or question is allowed to finish before the pending rebuild; queued captures remain on the phone.
 - Reopening the app starts discovery and reconnects with the saved credentials. A working transport remains selected during uploads and questions. The mobile gateway reuses its port on restart when available, and refreshes discovery when interfaces change.
 - Pending captures are stored on the phone with data protection, excluded from backup, scoped to the paired server ID and retried on connection. Stable request IDs prevent replayed requests from creating duplicates.
-- Keep the Mac awake and the desktop service running. The first trial does not provide cloud sync, remote access, full offline search, background delivery while the app is closed, or reminder notifications.
+- Keep the Mac awake and the desktop service running. The first trial does not provide cloud sync, full offline search, background delivery while the app is closed, or reminder notifications.
 - A locally saved file is not guaranteed to survive deleting the app. Do not uninstall with unsent captures.
 - Removing a phone on the desktop immediately revokes new requests. Turning off phone connection stops discovery and new connections; already running requests may finish.
 
@@ -74,7 +74,7 @@ The phone keeps the last successful list results (titles and summaries) for up t
 
 The **聊天** tab opens the desktop's existing conversations. Choose a thread from **会话**, continue it on either device, or create a new one. Use **+** in the composer to attach one screenshot, photo, or file up to 10 MB. The desktop saves the original and answers about the attachment and accompanying message using the chat model authorization. **问知识库** in Search opens the same shared chat. Retrieval, model requests, retained context and final transcript storage stay on the Mac. Source citations open the existing record details. The phone displays partial text answers and can stop an active answer; closing the phone app leaves accepted questions running on the Mac.
 
-Cached transcripts appear immediately, including offline. The phone protects and excludes from backup the latest 100 messages in up to five cached threads, scoped to the paired Mac and certificate. Older messages load on demand. Offline messages for an existing thread are durably queued and retried on reconnect with a stable request ID, so a lost acknowledgement does not run the question twice. New conversations require a connection. Keep the Mac awake and its service running; this does not provide internet remote access.
+Cached transcripts appear immediately, including offline. The phone protects and excludes from backup the latest 100 messages in up to five cached threads, scoped to the paired Mac and certificate. Older messages load on demand. Offline messages for an existing thread are durably queued and retried on reconnect with a stable request ID, so a lost acknowledgement does not run the question twice. New conversations require a connection. Keep the Mac awake and its service running..
 
 ## Validation
 

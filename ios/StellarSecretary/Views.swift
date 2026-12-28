@@ -388,7 +388,7 @@ struct CaptureView: View {
                                 Text(draft.attachmentBatch?.map(\.name).joined(separator:", ") ?? draft.filename ?? draft.text).lineLimit(2)
                                     .accessibilityIdentifier("capture-outbox-"+draft.id)
                                 if model.sendingDraftID==draft.id, let route=model.captureUploadTransport {
-                                    Text(LocalizedStringKey(route=="direct" ? "网络直连" : route=="bluetooth" ? "蓝牙中继" : "附近 Wi-Fi 中继"))
+                                    Text(LocalizedStringKey(route=="tailscale" ? "Tailscale" : route=="direct" ? "网络直连" : route=="bluetooth" ? "蓝牙中继" : "附近 Wi-Fi 中继"))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 if let progress=model.uploadProgress[draft.id] {
@@ -1725,7 +1725,7 @@ struct DeviceView: View {
                         ConnectionBanner()
                         if let route=model.paired?.transport, ["direct","bluetooth","wifi"].contains(route) {
                             LabeledContent {
-                                Text(LocalizedStringKey(route=="direct" ? "网络直连" : route=="bluetooth" ? "蓝牙中继" : "附近 Wi-Fi 中继"))
+                                Text(LocalizedStringKey(route=="direct" ? (PairInfo.isTailscale(model.paired?.info.url ?? "") ? "Tailscale" : "网络直连") : route=="bluetooth" ? "蓝牙中继" : "附近 Wi-Fi 中继"))
                             } label: {
                                 Text(LocalizedStringKey(model.online ? "连接方式" : "上次连接方式"))
                             }

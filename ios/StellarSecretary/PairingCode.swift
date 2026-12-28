@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 struct PairInfo: Codable {
     var v: Int
@@ -8,6 +9,23 @@ struct PairInfo: Codable {
     var fingerprint: String
     var secret: String?
     var urls: [String]?
+    static func isTailscale(_ endpoint: String) -> Bool {
+        guard let host = URLComponents(string:endpoint)?.host?.trimmingCharacters(in:CharacterSet(charactersIn:"[]")) else { return false }
+        if let ip = IPv4Address(host) {
+            let bytes = Array(ip.rawValue)
+            return bytes[0] == 100 && (64...127).contains(bytes[1])
+        }
+        return IPv6Address(host)?.rawValue.starts(with:[0xfd,0x7a,0x11,0x5c,0xa1,0xe0]) == true
+    }
+
+    func probeURLs(discovered: [String]) -> [String] {
+        // Keep the authenticated desktop's remote routes ahead of untrusted Bonjour hints.
+        let saved = connectionURLs
+        let candidates = [url] + saved.filter(Self.isTailscale) + discovered + saved
+        var seen = Set<String>()
+        return candidates.filter { seen.insert($0).inserted }
+    }
+
     var connectionURLs: [String] {
         let candidates = Array(NSOrderedSet(array: [url] + (urls ?? []))) as? [String] ?? [url]
         return candidates.map { value in

@@ -31,6 +31,12 @@ def decode_binary_upload(raw):
     if offset!=len(raw):raise ValueError('附件长度无效')
     return body
 
+TAIL_V4=ipaddress.ip_network('100.64.0.0/10')
+TAIL_V6=ipaddress.ip_network('fd7a:115c:a1e0::/48')
+
+def tailscale_candidate(ip):
+    return ip in TAIL_V4 or ip in TAIL_V6
+
 def addresses(include_alternates=False):
     import ifaddr
     found=[]
@@ -43,11 +49,18 @@ def addresses(include_alternates=False):
             elif include_alternates and isinstance(item.ip,tuple):
                 ip=ipaddress.ip_address(item.ip[0].split('%')[0])
                 # Only local IPv6, never public Internet addresses. The client supplies its own interface scope.
-                if ip.version==6 and ip.is_link_local and str(adapter.name).startswith(('en','wl','Wi-Fi','Ethernet')):found.append(str(ip))
+                if ip in TAIL_V6 and socket.has_dualstack_ipv6():found.append(str(ip))
+                elif ip.version==6 and ip.is_link_local and str(adapter.name).startswith(('en','wl','Wi-Fi','Ethernet')):found.append(str(ip))
     def rank(value):
         ip=ipaddress.ip_address(value)
-        return (1 if ip.version==6 else 3 if ip.is_link_local else 2 if ip in ipaddress.ip_network('100.64.0.0/10') else 0,value)
-    return sorted(set(found),key=rank)[:8]
+        return (2 if ip in TAIL_V4 else 3 if ip in TAIL_V6 else 1 if ip.version==6 else 4 if ip.is_link_local else 0,value)
+    # Reserve a slot per family before applying the QR protocol's eight-address cap.
+    ordered=sorted(set(found),key=rank)
+    reserved=[]
+    for network in (TAIL_V4,TAIL_V6):
+        match=next((ip for ip in ordered if ipaddress.ip_address(ip) in network),None)
+        if match:reserved.append(match)
+    return sorted(reserved+[ip for ip in ordered if ip not in reserved][:8-len(reserved)],key=rank)
 
 def endpoint(ip,port):
     return f'https://[{ip}]:{port}' if ':' in ip else f'https://{ip}:{port}'
@@ -175,14 +188,15 @@ class Mobile:
     def status(self):
         with self.lock:
             now=time.time();self.pending={key:value for key,value in self.pending.items() if value['expires']>now}
-            return {'nearby_active':self.peer_bridge is not None and self.peer_bridge.poll() is None,'enabled':self.server is not None,'server_id':self.state['server_id'],'name':socket.gethostname(),'port':self.server.server_port if self.server else None,'addresses':addresses(include_alternates=True) if self.server else [],'error':self.error,
+            ips=addresses(include_alternates=True) if self.server else []
+            return {'nearby_active':self.peer_bridge is not None and self.peer_bridge.poll() is None,'enabled':self.server is not None,'server_id':self.state['server_id'],'name':socket.gethostname(),'port':self.server.server_port if self.server else None,'addresses':ips,'tailscale_candidates':[ip for ip in ips if tailscale_candidate(ipaddress.ip_address(ip))],'error':self.error,
                 'pending':[{'id':key,'name':value['name'],'code':value['code']} for key,value in self.pending.items()],
                 'devices':[{'id':key,'name':value['name'],'created':value['created'],'nickname':value.get('nickname','')} for key,value in self.state['devices'].items()]}
     def invitation(self):
         with self.lock:
             if not self.server:raise ValueError('请先开启手机连接')
             ips=addresses(include_alternates=True)
-            if not ips:raise ValueError('未找到局域网地址，请先连接 Wi-Fi')
+            if not ips:raise ValueError('未找到可用地址，请连接局域网或开启 Tailscale')
             self.invite={'secret':secrets.token_urlsafe(32),'expires':time.time()+300};self.pending.clear()
             payload={'v':1,'server_id':self.state['server_id'],'name':socket.gethostname(),'url':endpoint(ips[0],self.server.server_port),'fingerprint':self.fingerprint,'secret':self.invite['secret'],'urls':[endpoint(ip,self.server.server_port) for ip in ips]}
             import qrcode
