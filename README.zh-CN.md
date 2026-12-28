@@ -2,9 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-版本 **v0.1.190** · [MIT License](LICENSE) · [发布说明](docs/releases/v0.1.190.md)
+版本 **v0.1.191** · [MIT License](LICENSE) · [发布说明](docs/releases/v0.1.191.md)
 
-**macOS 安装包已使用 Developer ID 签名，并通过 Apple 公证。** [下载 Mac 版](https://github.com/StellarStar255/stellar_central_secretary/releases/tag/v0.1.190)
+**macOS 安装包已使用 Developer ID 签名，并通过 Apple 公证。** [下载 Mac 版](https://github.com/StellarStar255/stellar_central_secretary/releases/tag/v0.1.191)
 
 HEIC/HEIF 照片支持本地缩略图、应用内查看和视觉总结（需支持图片输入的模型）。原件完整保留，预览和分析使用本地生成的兼容 JPEG；已入库附件无需重新上传，旧摘要可通过“重新总结”更新图片内容。
 
@@ -25,6 +25,8 @@ HEIC/HEIF 照片支持本地缩略图、应用内查看和视觉总结（需支�
 设置中的「手机连接」可开启独立 HTTPS 手机入口。安装 [Android 8+ 配套版](android/README.md) 或 `ios/` 下的 iPhone 配套版后，在 App 内扫码、核对六位数字并在电脑批准，即可共用知识库进行文字／链接／截图／文件归档、检索和问答。配对后在 App 打开时自动重连电脑（iPhone 另支持 Bonjour 发现），未发送内容在手机暂存并重试；电脑需保持开机、联网。不提供云同步或关闭 App 后的后台投递。
 
 **外出用 Tailscale**　电脑和手机加入同一 Tailscale 网络，允许手机访问「手机连接」显示的 TCP 端口。出门前打开两端 Tailscale，在局域网内配对或让已配对手机成功连接一次，自动保存远程地址。电脑保持唤醒并运行知识秘书。关闭手机 Wi-Fi 后，在「连接」查看连接方式是否为 Tailscale。地址标签按网段识别，不能证明两端互通。无需开放公网端口，桌面管理页面仍仅供本机访问。
+
+**联合检索**　在「知识库 → 联合检索」中设置分组，搜索多台电脑、打开原件，或勾选资料后提问。手机可以分别连接各台电脑，无需电脑互相授权。[查看分组和授权步骤](docs/group-search.md)
 
 <img src="docs/demo-iphone.gif" width="340" alt="已配对的 iPhone 客户端深色界面：保存笔记、检索知识库、提问并打开引用资料">
 

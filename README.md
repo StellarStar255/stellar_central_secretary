@@ -2,9 +2,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Version **v0.1.190** · [MIT License](LICENSE) · [Release notes](docs/releases/v0.1.190.md)
+Version **v0.1.191** · [MIT License](LICENSE) · [Release notes](docs/releases/v0.1.191.md)
 
-**The macOS installer is signed with Developer ID and notarized by Apple.** [Download for Mac](https://github.com/StellarStar255/stellar_central_secretary/releases/tag/v0.1.190)
+**The macOS installer is signed with Developer ID and notarized by Apple.** [Download for Mac](https://github.com/StellarStar255/stellar_central_secretary/releases/tag/v0.1.191)
 
 HEIC/HEIF photos support local thumbnails, the in-app image viewer and visual summarization with an image-capable model. Originals stay intact; compatible JPEG images are generated locally for preview and analysis. Existing HEIC attachments work without re-uploading; use **Summarize again** to replace an earlier summary that did not read the image.
 
@@ -23,6 +23,8 @@ The [Android app](android/README.md) supports Android 8+, with a Simplified Chin
 The optional **Phone connection** setting enables a separate authenticated HTTPS companion listener. Install the native app in `android/` or `ios/`, scan the Mac QR from the app, compare the six digits, and approve on the computer. The companion supports note/link/image/file capture, library search, cited text and questions. Both apps reconnect while open, with additional Bonjour discovery on iPhone; pending captures survive offline periods and are retried without duplication. Cloud sync and delivery with the app closed are unavailable.
 
 **Away from home with Tailscale** — Join both devices to the same tailnet and allow the phone to reach the TCP port shown in Phone connection. With Tailscale on, pair or reconnect once on the LAN to save remote addresses. Keep the desktop awake and the app running. Turn off phone Wi-Fi and check the connection type in the app. Address labels identify candidate ranges only. No public port forwarding is needed.
+
+**Group search** lets you search several computers, open originals and ask questions about selected results. On a phone, pair with each computer directly. Computers do not need access to each other. [Setup and permissions (Chinese)](docs/group-search.md)
 
 <img src="docs/demo-iphone-en.gif" width="340" alt="English iPhone companion in dark mode: save a note, search the library, ask a question, and open the cited record">
 

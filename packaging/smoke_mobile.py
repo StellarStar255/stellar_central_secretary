@@ -40,6 +40,17 @@ with tempfile.TemporaryDirectory(prefix='stellar-mobile-frozen-') as folder:
   assert companion(file['path'],binary=True)==original
   edited=companion('/items/'+ident+'/metadata',{'title':'Frozen phone edit','tags':['Fixture'],'expected_updated':item['updated']})['item']
   assert edited['title']=='Frozen phone edit' and edited['tags']==['Fixture']
+  # Exercise the frozen desktop and phone entry points against the same temporary library.
+  with http.open(f'http://127.0.0.1:{port}/federation.js',timeout=10) as response:
+   assert b'StellarFederation' in response.read()
+  group=request('/api/federation/create',{'name':'Observatory'})['group']
+  ref={'group':group,'source':'local','query':'Frozen phone edit'}
+  for result in (request('/api/federation/search',ref),companion('/federation/search',{'query':ref['query']})):
+   assert [row['id'] for row in result['items']]==[ident]
+  detail=request('/api/federation/detail',dict(ref,id=ident))['item']
+  assert detail['attachments'][0]['path']==file['path']
+  assert not request('/api/federation/leave',{'group':group,'confirmed':True})['group']
+  print('PASS: frozen group search, phone and desktop results, attachment origin and group exit')
   assert request('/api/mobile/disable',{})['enabled'] is False
   request('/api/shutdown',{});process.wait(timeout=10)
   print('PASS: frozen mobile UI, certificate generation, TLS listener, QR PNG, discovery registration, unpaired rejection, scoped original download, bounded image derivative, metadata edit and clean shutdown')
