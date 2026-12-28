@@ -15,10 +15,7 @@ import android.text.*;
 import android.util.Base64;
 import android.view.*;
 import android.widget.*;
-import com.google.zxing.BinaryBitmap;
 import com.google.zxing.RGBLuminanceSource;
-import com.google.zxing.common.HybridBinarizer;
-import com.google.zxing.qrcode.QRCodeReader;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -419,6 +416,8 @@ public final class Main extends Activity {
     note(c, "电脑端打开「设置 → 手机连接」，开启后扫描二维码，在电脑上核对六位数字并批准。");
     button(c, link == null ? "扫描二维码" : "扫码添加电脑", true, this::scan);
     button(c, "从图片识别配对码", false, () -> pick(12, "image/*"));
+    if (Build.VERSION.SDK_INT >= 30 && usbFile() != null && usbFile().isFile())
+      button(c, "从 USB 导入配对码", false, this::importUsb);
     note(c, "外出访问请在两端开启 Tailscale，并先连接一次。电脑需保持唤醒，配对码请勿转发。");
     if (link != null) {
       LinearLayout r = group(c, true);
@@ -541,6 +540,34 @@ public final class Main extends Activity {
         });
   }
 
+  private File usbFile() {
+    File folder = getExternalFilesDir(null);
+    return folder == null ? null : new File(folder, "pair-once.png");
+  }
+
+  private void importUsb() {
+    File file = usbFile();
+    if (file == null || !file.isFile()) return;
+    task(
+        true,
+        () -> {
+          try {
+            if (file.length() > 1024 * 1024
+                || System.currentTimeMillis() - file.lastModified() > 300000)
+              throw new IOException("配对码已失效，请重新导入");
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getPath(), bounds);
+            if (bounds.outWidth < 1
+                || bounds.outWidth > 2048
+                || bounds.outWidth != bounds.outHeight) throw new IOException("配对图片格式错误");
+            return decodeImage(BitmapFactory.decodeFile(file.getPath()));
+          } finally {
+            file.delete();
+          }
+        });
+  }
+
   void scan() {
     if (blocked()) return;
     if (checkSelfPermission(android.Manifest.permission.CAMERA)
@@ -573,7 +600,9 @@ public final class Main extends Activity {
         () -> {
           try {
             Link l = Link.invitation(code);
+            android.util.Log.i("SecretaryQR", "Invitation parsed");
             l.discover();
+            android.util.Log.i("SecretaryQR", "TLS verified");
             if (Arrays.asList(vault.pins()).contains(l.key())) {
               Link saved = new Link(new JSONObject(vault.read(l.key())));
               saved.base = l.base;
@@ -603,6 +632,7 @@ public final class Main extends Activity {
                         "secret",
                         l.info.remove("secret")));
             l.verify(invite);
+            android.util.Log.i("SecretaryQR", "Awaiting approval");
             String digits = invite.getString("code");
             ui.post(
                 () -> {
@@ -643,6 +673,21 @@ public final class Main extends Activity {
     startActivityForResult(i, code);
   }
 
+  private Runnable decodeImage(Bitmap image) throws IOException {
+    if (image == null) throw new IOException("无法读取图片");
+    int w = image.getWidth(), h = image.getHeight();
+    int[] pixels = new int[w * h];
+    image.getPixels(pixels, 0, w, 0, 0, w, h);
+    RGBLuminanceSource source = new RGBLuminanceSource(w, h, pixels);
+    for (int pass = 0; pass < 4; pass++) {
+      String raw = PairingQr.decode(source, pass);
+      if (raw != null) return () -> pair(raw);
+    }
+    String fallback = new NativeQr().decode(source);
+    if (fallback != null) return () -> pair(fallback);
+    throw new IOException("未识别到二维码，请选择包含完整配对码的清晰图片");
+  }
+
   protected void onActivityResult(int code, int result, Intent data) {
     super.onActivityResult(code, result, data);
     if (result != RESULT_OK || data == null) return;
@@ -664,16 +709,7 @@ public final class Main extends Activity {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
               image = BitmapFactory.decodeStream(in, null, o);
             }
-            if (image == null) throw new IOException("无法读取图片");
-            int w = image.getWidth(), h = image.getHeight();
-            int[] pixels = new int[w * h];
-            image.getPixels(pixels, 0, w, 0, 0, w, h);
-            String raw =
-                new QRCodeReader()
-                    .decode(
-                        new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(w, h, pixels))))
-                    .getText();
-            return () -> pair(raw);
+            return decodeImage(image);
           });
     else if (code == 15 && uri != null) {
       Link l = link;

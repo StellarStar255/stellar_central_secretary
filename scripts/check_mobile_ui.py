@@ -16,6 +16,12 @@ with tempfile.TemporaryDirectory() as root:
    page=browser.new_page(viewport={'width':1280,'height':900});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
    page.goto(f'http://127.0.0.1:{server.server_port}');page.locator('#settings-open').click();page.locator('#mobile-open').click();expect(page.locator('#mobile-state')).to_have_text('手机连接已关闭')
    page.locator('#mobile-enable').click();expect(page.locator('#mobile-qr')).to_be_visible();expect(page.locator('#mobile-state')).to_have_text('手机连接已开启')
+   qr=page.locator('#mobile-qr').bounding_box()
+   assert qr['width']>=360 and abs(qr['width']-qr['height'])<1,qr
+   page.set_viewport_size({'width':390,'height':844})
+   qr=page.locator('#mobile-qr').bounding_box()
+   assert 0<=qr['x'] and qr['x']+qr['width']<=390 and abs(qr['width']-qr['height'])<1,qr
+   page.set_viewport_size({'width':1280,'height':900})
    expect(page.locator('#mobile-address')).to_contain_text('Tailscale · https://100.65.0.9:')
    expect(page.locator('#mobile-address')).to_contain_text('Tailscale · https://[fd7a:115c:a1e0::9]:')
    manager=service.mobile;credential=secrets.token_urlsafe(48);context=ssl.create_default_context(cafile=str(manager.root/'certificate.pem'));context.check_hostname=False

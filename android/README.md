@@ -9,6 +9,13 @@
 - **对话**　先在「连接 → 隐私与 AI」核对电脑使用的模型服务并决定是否授权。可新建或继续共享对话，显示最近 20 条消息、回答进度和引用。自动摘要单独授权。
 - 目前未提供 iPhone 的附近 Wi-Fi 与蓝牙中继、Bonjour 发现、历史离线阅读和应用内拍照。可以从系统相机或相册分享照片。
 
+## 扫码和连接排查
+
+- 取景时让完整二维码占画面一半以上，点击画面对焦。支持变焦的手机可点右上角「放大」。左上角「关闭」和系统返回均可退出。
+- 如果扫码后显示「无法连接电脑」，先检查 Android 的 Tailscale → Settings → App split tunneling。若显示 Included apps，在列表里勾选「知识秘书」并返回。若使用排除模式，确认知识秘书没有被排除。已有其他应用可以连接，并不代表新安装的应用能走同一条线路。
+- 电脑收到请求后，先核对两端六位数，再允许配对。此时不要刷新二维码，刷新会清除待审批请求。
+- 开发调试时，Android 11 及以上可通过已授权的 USB 调试连接，将电脑当前的配对二维码 PNG 写入应用专属外部目录 `Android/data/io.github.stellarstar255.secretary.android/files/pair-once.png`，重新进入「连接」页，选择「从 USB 导入配对码」。导入后删除图片，连接和审批仍使用正常的 HTTPS 流程。不要将配对图片存入共享相册。
+
 ## 本机构建
 
 使用 JDK 17、Android SDK Platform 35、Build Tools 35.0.1，设置 `JAVA_HOME`、`ANDROID_HOME` 并将 JDK 的 bin 加入 PATH。从仓库根目录执行以下命令。脚本校验依赖 SHA-256，使用本地调试密钥签名，不用于正式发布。
@@ -18,7 +25,7 @@ bash android/build.sh
 adb install -r android/build/Stellar-Secretary-Android.apk
 ```
 
-扫码、凭据存储与构建脚本改编自 [Stellar Smart Terminal](https://github.com/StellarStar255/stellar_smart_terminal) 的 Android 项目，见 [MIT 许可](LICENSE-Smart-Terminal)。
+扫码使用 ZXing Core 和 ZXing-C++，图像仅在手机内存中处理。扫码、凭据存储与构建脚本改编自 [Stellar Smart Terminal](https://github.com/StellarStar255/stellar_smart_terminal) 的 Android 项目，见 [MIT 许可](LICENSE-Smart-Terminal)。
 
 ## 验证
 
@@ -50,4 +57,13 @@ adb reverse tcp:$port tcp:$port
 ```sh
 adb reverse --remove tcp:$port
 touch "$D/stop"
+```
+
+用构建脚本已校验的 ZXing Core 测试四种方向和两种二维码尺寸。
+
+```sh
+core="${XDG_CACHE_HOME:-$HOME/.cache}/stellar-terminal-android/core-3.5.3.jar"
+mkdir -p android/build/qrtest
+javac -cp "$core" -d android/build/qrtest android/src/PairingQr.java android/tests/QrChecks.java
+java -cp "android/build/qrtest:$core" io.github.stellarstar255.secretary.android.QrChecks
 ```
