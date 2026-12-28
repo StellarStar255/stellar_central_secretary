@@ -37,6 +37,7 @@ public final class Main extends Activity {
   int tab, epoch;
   boolean active, busy, checking, roamed;
   volatile boolean cancelPair;
+  Link downloadSource;
   String query = "", chat = "", item = "", download = "", draft = "", question = "";
   final Map<String, JSONArray> pendingFiles = new HashMap<>();
   JSONArray files = new JSONArray(), chatFiles = new JSONArray();
@@ -509,6 +510,7 @@ public final class Main extends Activity {
                       "移除",
                       (d, i) -> {
                         vault.remove(key);
+                        GroupSearch.forget(this,key);
                         if (link != null && link.key().equals(key)) select(null);
                         go(3);
                       })
@@ -742,7 +744,8 @@ public final class Main extends Activity {
             return decodeImage(image);
           });
     else if (code == 15 && uri != null) {
-      Link l = link;
+      Link l = downloadSource == null ? link : downloadSource;
+      downloadSource = null;
       String path = download;
       task(
           true,
@@ -1014,6 +1017,7 @@ public final class Main extends Activity {
 
   void library() {
     LinearLayout box = card(body);
+    button(box, "联合检索", false, () -> new GroupSearch(this).show());
     editor = input(box, "搜索标题、正文或标签", query, 1);
     button(
         box,
@@ -1086,6 +1090,7 @@ public final class Main extends Activity {
                     "保存原件 · " + file.optString("name"),
                     false,
                     () -> {
+                      downloadSource = null;
                       download = route;
                       startActivityForResult(
                           new Intent(Intent.ACTION_CREATE_DOCUMENT)

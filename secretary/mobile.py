@@ -76,6 +76,8 @@ class Mobile:
         self.upload_progress={};self.upload_lock=threading.Lock()
         self.lock=threading.RLock();self.server=None;self.discovery=None;self.info=None;self.pending={};self.invite=None;self.error='';self.operations=threading.BoundedSemaphore(2);self.monitor_stop=threading.Event();self.published_ips=[]
         self.state=json.loads(self.path.read_text()) if self.path.exists() else {'server_id':uuid.uuid4().hex,'devices':{},'receipts':{},'enabled':False}
+        from .federation import Federation
+        self.federation=Federation(self)
         if self.state.get('enabled'):
             try:self.enable()
             except Exception as exc:self.error=str(exc)
@@ -173,6 +175,7 @@ class Mobile:
                 except Exception:self.error='局域网发现暂不可用，请检查 Wi-Fi 与系统的本地网络权限'
     def stop(self,disable=False):
         with self.lock:
+            self.federation.reset()
             self.monitor_stop.set()
             from . import peer_bridge
             peer_bridge.stop(self.peer_bridge);self.peer_bridge=None
@@ -519,13 +522,33 @@ class Mobile:
                         if len(raw)!=length:raise ValueError('上传中断')
                         body=decode_binary_upload(raw) if binary else json.loads(raw)
                         if not isinstance(body,dict):raise ValueError('请求格式无效')
-                    if post and parsed.path=='/pair':return self.send(200,manager.pair(body))
+                    from . import federation
+                    group=manager.federation
+                    if post and parsed.path=='/federation/join':
+                        return self.send(200,group.accept(body,credential))
+                    reader=group.authorize(credential)
                     device=manager.device(credential)
+                    if reader and not post and parsed.path=='/federation/status':
+                        return self.send(200,dict(server=manager.state['server_id'],group=group.status()['group'],name=socket.gethostname()))
+                    if post and (reader or device) and parsed.path in ('/federation/search','/federation/evidence','/federation/answer'):
+                        if not group.busy.acquire(False):return self.send(429,{'error':'电脑正忙，请稍后重试'})
+                        try:
+                            if parsed.path=='/federation/answer':
+                                if not device:return self.send(403,{'error':'仅允许读取资料'})
+                                return self.send(200,federation.answer(manager,body,device))
+                            query=body.get('query')
+                            if parsed.path=='/federation/search':return self.send(200,federation.search(manager,query))
+                            federation.check(isinstance(query,str) and len(query)<=200 and re.fullmatch(federation.ID,str(body.get('id'))))
+                            return self.send(200,federation.evidence(manager,body['id'],query))
+                        finally:group.busy.release()
+                    if reader and (post or not (federation.FILE.fullmatch(parsed.path) or re.fullmatch('/items/'+federation.ID,parsed.path))):
+                        return self.send(403,{'error':'仅允许读取资料'})
+                    if post and parsed.path=='/pair':return self.send(200,manager.pair(body))
                     if parsed.path=='/pair/status' and not post:
                         if device:return self.send(200,{'approved':True,'server_id':manager.state['server_id']})
                         with manager.lock:pending=any(value['expires']>time.time() and secrets.compare_digest(value['hash'],digest(credential)) for value in manager.pending.values())
                         return self.send(202 if pending else 403,{'approved':False,'error':'' if pending else '配对未获批准或已失效'})
-                    if not device:return self.send(401,{'error':'设备未配对或已被移除，请重新扫码'})
+                    if not (device or reader):return self.send(401,{'error':'设备未配对或已被移除，请重新扫码'})
                     if not post and parsed.path=='/status':return self.send(200,{'connected':True,'server_id':manager.state['server_id'],'name':socket.gethostname(),'urls':[endpoint(ip,manager.server.server_port) for ip in addresses(include_alternates=True)],'privacy_version':1,'capture_receipts':True,'reuse_active_chat':True,'chat_attachments':True,'multi_attachments':True,'upload_progress':True,'binary_attachments_v1':True})
                     progress_match=re.fullmatch(r'/upload-progress/([a-f0-9]{32})',parsed.path)
                     if not post and progress_match:

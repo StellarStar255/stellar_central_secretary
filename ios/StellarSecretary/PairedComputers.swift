@@ -7,6 +7,7 @@ struct PairedMac: Codable, Identifiable {
     var info: PairInfo
     var credential: String
     var transport: String? = nil
+    var searchGroup: String? = nil
     var nickname: String? = nil
     var id: String { Self.identity(serverID: info.server_id, fingerprint: info.fingerprint) }
     var displayName: String { nickname?.isEmpty == false ? nickname! : info.name }
@@ -21,6 +22,10 @@ struct PairedComputers: Codable {
     var computers: [PairedMac] = []
     var selectedID: String?
     var selected: PairedMac? { computers.first { $0.id == selectedID } }
+    var searchMembers: [PairedMac] {
+        guard let name = selected?.searchGroup, !name.isEmpty else { return [] }
+        return computers.filter { $0.searchGroup == name }
+    }
     static func decode(_ data: Data) throws -> Self {
         let decoder = JSONDecoder()
         if let saved = try? decoder.decode(Self.self, from: data) { return saved }
@@ -30,6 +35,7 @@ struct PairedComputers: Codable {
     mutating func remember(_ pair: PairedMac, select: Bool = true) {
         var saved = pair; saved.info.secret = nil
         if let index = computers.firstIndex(where: { $0.id == pair.id }) {
+            saved.searchGroup = computers[index].searchGroup
             saved.nickname = computers[index].nickname
             computers[index] = saved
         } else { computers.append(saved) }

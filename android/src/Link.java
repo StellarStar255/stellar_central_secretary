@@ -228,7 +228,11 @@ final class Link {
     if (body != null)
       b.post(RequestBody.create(MediaType.parse("application/json"), body.toString()));
     try {
-      Call c = client.newCall(b.build());
+      OkHttpClient transport =
+          path.equals("/federation/answer")
+              ? client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build()
+              : client;
+      Call c = transport.newCall(b.build());
       if (path.equals("/status")) c.timeout().timeout(5, TimeUnit.SECONDS);
       return c.execute();
     } catch (IOException e) {

@@ -248,7 +248,7 @@ $('#interface-toggle').onclick=()=>busy($('#interface-toggle'),()=>switchInterfa
 
 function toast(message){const host=[...document.querySelectorAll('dialog[open]')].at(-1)||document.body;host.append($('#toast'));$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').classList.remove('show'),4200)}
 async function api(path,body,retry=true,companyRetry=true){
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),['/api/library/export','/api/library/suggest','/api/ask','/api/memory/test','/api/semantic/test','/api/model-api/test','/api/model-connection/test','/api/capture-connection/test','/api/library-location/check','/api/library-location','/api/update/check','/api/directory-picker'].includes(path)?300000:path==='/api/ingest'||path.startsWith('/api/storage/')||path.startsWith('/api/backups/')||path.endsWith('/pdf-read')||path.endsWith('/additions')||path==='/api/update/install'?300000:12000);
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),['/api/library/export','/api/library/suggest','/api/ask','/api/memory/test','/api/semantic/test','/api/model-api/test','/api/model-connection/test','/api/capture-connection/test','/api/library-location/check','/api/library-location','/api/update/check','/api/directory-picker'].includes(path)?300000:path==='/api/ingest'||path.startsWith('/api/federation/')||path.startsWith('/api/storage/')||path.startsWith('/api/backups/')||path.endsWith('/pdf-read')||path.endsWith('/additions')||path==='/api/update/install'?300000:12000);
  let response;
  try{response=await fetch(path,body===undefined?{signal:controller.signal}:{method:'POST',headers:{'Content-Type':'application/json','X-Knowledge-Token':token},body:JSON.stringify(body),signal:controller.signal})}
  catch(e){throw Error(e.name==='AbortError'?t('本地服务响应超时，请检查程序是否仍在运行。'):e instanceof TypeError||/Failed to fetch|NetworkError|Load failed/i.test(e.message)?t('本地服务连接中断，请重新启动程序后再试；若刚才正在保存，请先检查知识库，避免重复归档。'):e.message)}
@@ -2655,6 +2655,7 @@ globalThis.StellarSessionRecovery={gaps:0,lastGapSeconds:0,check(now=Date.now())
 }};
 setInterval(()=>StellarSessionRecovery.check(),3000);
 
+globalThis.StellarFederation?.bind({api,toast,token:()=>token});
 globalThis.StellarMobile?.bind({api,toast});
 
 

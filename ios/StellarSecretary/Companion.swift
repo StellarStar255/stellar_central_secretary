@@ -343,6 +343,15 @@ struct RecordAppend {
             activateComputer(pair);await connect()
         } catch {self.error="无法保存电脑选择，请稍后重试"}
     }
+    func setSearchGroup(_ id: String, name: String) throws {
+        var next = computers
+        guard let index = next.computers.firstIndex(where: { $0.id == id }) else { return }
+        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.computers[index].searchGroup = value.isEmpty ? nil : value
+        try CredentialStore.save(next)
+        computers = next
+        if paired?.id == id { paired = next.computers[index] }
+    }
     func renameComputer(_ id:String, name:String) {
         var next=computers
         guard let index=next.computers.firstIndex(where:{$0.id==id}) else {return}

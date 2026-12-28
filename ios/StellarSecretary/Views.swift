@@ -1251,6 +1251,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             List {
+                if model.paired != nil { NavigationLink("联合检索") { GroupLibraryView() } }
                 Section { ConnectionBanner();TextField("搜索资料或输入问题",text:$model.libraryQuery).focused($searching).submitLabel(.search).onSubmit { searching = false;Task { await model.search(query) } }
                     HStack { Button("搜索资料") { searching = false;Task { await model.search(query) } };Spacer();Button("问知识库") { searching = false;Task { await model.ask(query) } }.disabled(query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) }.disabled(model.busy || !model.online)
                 }
@@ -1989,5 +1990,283 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
         scanned?(value, { [weak self] message in
             guard let self, self.visible else { return };self.showError(message)
         })
+    }
+}
+
+// Group queries never change the active chat, upload destination or its URLSession.
+private final class GroupPin: PinnedSession, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+
+private struct GroupSource {
+    let pair: PairedMac
+    typealias JSON = [String:Any]
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    func request(_ path: String, _ body: JSON? = nil) async throws -> (URLSession,URLRequest) {
+        guard let base = await PairingTLSProbe.firstVerifiedDirect(pair.info.connectionURLs,
+            fingerprint: pair.info.fingerprint, timeout: 5), let url = URL(string: base+path)
+        else { throw URLError(.cannotConnectToHost) }
+        try Task.checkCancellation()
+        var request = URLRequest(url: url)
+        request.timeoutInterval = path == "/federation/answer" ? 150 : 20
+        request.setValue("Bearer "+pair.credential, forHTTPHeaderField:"Authorization")
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField:"Content-Type")
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.urlCache = nil
+        return (URLSession(configuration: config, delegate: GroupPin(pair.info.fingerprint), delegateQueue:nil),request)
+    }
+
+    func call(_ path: String, _ body: JSON? = nil) async throws -> JSON {
+        let (session,request) = try await request(path,body)
+        defer { session.invalidateAndCancel() }
+        let (data,response) = try await session.data(for: request)
+        let value = try JSONSerialization.jsonObject(with:data) as? JSON
+        guard (response as? HTTPURLResponse)?.statusCode == 200, let value else {
+            throw Failure(message:value?["error"] as? String ?? "请检查电脑配对和版本")
+        }
+        return value
+    }
+}
+
+private struct GroupHit: Identifiable {
+    let pair: PairedMac
+    let record: Record
+    var id: String { pair.id+record.id }
+    var label: String { pair.displayName+" · "+record.title }
+    var source: GroupSource { GroupSource(pair:pair) }
+}
+
+private struct GroupReading: View {
+    let hit: GroupHit
+    @State private var content = ""
+    @State private var files: [PhoneAttachment] = []
+    @State private var problem = ""
+    @State private var saved: URL?
+    @State private var loading = false
+    @State private var folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var body: some View {
+        List {
+            Section(hit.pair.displayName) {
+                if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+                ForEach(files) { file in
+                    Button(file.name) { Task { await download(file) } }.disabled(loading)
+                }
+                if loading { ProgressView() }
+                if let saved { ShareLink(item:saved) { Text("保存或分享 · "+saved.lastPathComponent) } }
+                Text(content).textSelection(.enabled)
+            }
+        }.navigationTitle(hit.record.title).task {
+            do {
+                let data = try await hit.source.call("/items/"+hit.record.id)
+                let item = data["item"] as? GroupSource.JSON ?? [:]
+                content = item["text"] as? String ?? ""
+                if content.isEmpty { content = hit.record.summary }
+                files = (item["attachments"] as? [GroupSource.JSON] ?? []).map(PhoneAttachment.init)
+            } catch { problem = error.localizedDescription }
+        }.onDisappear { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    func download(_ file: PhoneAttachment) async {
+        guard file.path.range(of:"^/items/"+hit.record.id+"/files/(base|[a-f0-9]{32})/(original|[a-f0-9]{32})$",options:.regularExpression) != nil else {return}
+        loading = true
+        defer { loading = false }
+        do {
+            saved = nil
+            let (session,request) = try await hit.source.request(file.path)
+            defer { session.invalidateAndCancel() }
+            let (temp,response) = try await session.download(for:request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let dir = folder.appendingPathComponent(UUID().uuidString)
+            let name = (file.name as NSString).lastPathComponent
+            guard !["",".","..","/"].contains(name) else { throw URLError(.badURL) }
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            let url = dir.appendingPathComponent(name)
+            try FileManager.default.moveItem(at:temp,to:url)
+            saved = url
+        } catch { problem = error.localizedDescription }
+    }
+}
+
+private struct GroupLibraryView: View {
+    @EnvironmentObject var model: Companion
+    @State private var editor: PairedMac?
+    @State private var name = ""
+    @State private var input = ""
+    @State private var query = ""
+    @State private var generation = UUID()
+    @State private var selected: [GroupHit] = []
+    @State private var question = ""
+    @State private var message = ""
+    @State private var consent = false
+    @State private var destination = ""
+    @State private var fingerprint = ""
+    @State private var answer = ""
+    @State private var citations: [GroupHit] = []
+    @State private var running = false
+    @State private var job: Task<Void,Never>?
+    var members: [PairedMac] { model.computers.searchMembers }
+
+    func reset() {
+        job?.cancel()
+        generation = UUID()
+        message = ""; selected = []; query = ""; answer = ""; question = ""; citations = []
+        running = false; consent = false
+    }
+
+    var body: some View {
+        List {
+            Section("手机分组") {
+                ForEach(model.computers.computers) { pair in
+                    Button {
+                        name = pair.searchGroup ?? ""; editor = pair
+                    } label: {
+                        HStack {
+                            Text(pair.displayName)
+                            if pair.id == model.paired?.id { Image(systemName:"checkmark.circle.fill") }
+                            Spacer()
+                            Text(pair.searchGroup ?? "未分组").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Text("点击电脑设置组名，留空取消。只搜索当前电脑所在组，不会让电脑互相连接。").font(.footnote)
+            }
+            if let scope = model.computers.selected?.searchGroup {
+                Section {
+                    TextField("关键词",text:$input)
+                    Button("搜索 · "+scope) {
+                        reset(); query = input.trimmingCharacters(in:.whitespacesAndNewlines)
+                    }.disabled(input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || input.count>200)
+                }
+            }
+            if !message.isEmpty { Text(message).foregroundStyle(.orange) }
+            if !query.isEmpty {
+                ForEach(members) { pair in
+                    GroupResults(pair:pair,query:query,generation:generation,selected:$selected)
+                        .id(pair.id+(pair.searchGroup ?? ""))
+                }
+                Section("联合问答") {
+                    TextField("选择在线资料后提问",text:$question,axis:.vertical)
+                    Button("用所选资料提问（"+String(selected.count)+"）") {
+                        job = Task { await ask(false) }
+                    }.disabled(selected.isEmpty || selected.count>12 || question.isEmpty || question.count>2000 || running)
+                    if running { ProgressView() }
+                    if !answer.isEmpty {
+                        Text(answer).textSelection(.enabled)
+                        ForEach(Array(citations.enumerated()),id:\.offset) { index,hit in
+                            NavigationLink("[" + String(index+1) + "] " + hit.label) { GroupReading(hit:hit) }
+                        }
+                    }
+                }
+            }
+        }.navigationTitle("联合检索")
+        .alert("设置检索组",isPresented:Binding(get:{editor != nil},set:{ if !$0 {editor=nil} })) {
+            TextField("例如 家庭",text:$name)
+            Button("取消",role:.cancel) {}
+            Button("保存") {
+                guard let pair = editor else {return}
+                do { try model.setSearchGroup(pair.id,name:name); reset();input="" }
+                catch { message = error.localizedDescription }
+            }.disabled(name.count>40)
+        }
+        .alert("确认本次问答",isPresented:$consent) {
+            Button("取消",role:.cancel) {}
+            Button("发送") { job = Task { await ask(true) } }
+        } message: { Text(destination) }
+        .onChange(of:model.paired?.id) { reset();input="" }
+        .onDisappear { job?.cancel() }
+    }
+
+    func ask(_ confirmed:Bool) async {
+        guard let target = model.computers.selected, members.contains(where:{$0.id==target.id}),
+              selected.allSatisfy({ hit in members.contains(where:{$0.id==hit.pair.id}) }) else {return}
+        let source = GroupSource(pair:target), refs = selected, text = question, current = generation
+        running = true; message = ""
+        defer { if generation == current { running = false } }
+        do {
+            if !confirmed {
+                let info = try await source.call("/model-privacy")
+                try Task.checkCancellation()
+                guard info["approved"] as? Bool == true else { message="请在连接 → 隐私与 AI 确认模型服务";return }
+                fingerprint = info["fingerprint"] as? String ?? ""
+                let provider = (info["destination"] as? String ?? "")+" "+(info["model"] as? String ?? "")
+                destination = "将问题和资料片段发送到 "+target.displayName+" 使用 "+provider+"？\n"+refs.map(\.label).joined(separator:"\n")
+                consent = true
+                return
+            }
+            var sources: [GroupSource.JSON] = []
+            for hit in refs {
+                var entry = try await hit.source.call("/federation/evidence",["id":hit.record.id,"query":query])
+                entry["source"] = hit.pair.displayName
+                sources.append(entry)
+            }
+            try Task.checkCancellation()
+            let data = try await source.call("/federation/answer",["question":text,"sources":sources,"confirmed":true,"fingerprint":fingerprint])
+            try Task.checkCancellation()
+            citations = refs; answer = data["answer"] as? String ?? ""
+        } catch { if !Task.isCancelled { message = error.localizedDescription } }
+    }
+}
+
+private struct GroupResults: View {
+    let pair: PairedMac
+    let query: String
+    let generation: UUID
+    @Binding var selected: [GroupHit]
+    @State private var hits: [GroupHit] = []
+    @State private var status = ""
+    @State private var cached = false
+    @State private var snapshot: (String,[GroupHit],Date)?
+    var body: some View {
+        Section(pair.displayName) {
+            Text(status).font(.caption)
+            ForEach(hits) { hit in
+                if cached { Text(hit.record.title) }
+                else {
+                    HStack {
+                        Button {
+                            if selected.contains(where:{$0.id==hit.id}) {selected.removeAll{$0.id==hit.id}}
+                            else {selected.append(hit)}
+                        } label: { Image(systemName:selected.contains(where:{$0.id==hit.id}) ? "checkmark.circle.fill":"circle") }
+                        .buttonStyle(.borderless).accessibilityLabel("选择资料")
+                        NavigationLink(hit.record.title) { GroupReading(hit:hit) }
+                    }
+                }
+                if !hit.record.summary.isEmpty { Text(hit.record.summary).font(.caption).lineLimit(3) }
+            }
+        }.task(id:generation) {
+            hits = []; status = "正在检索…"; cached = false
+            do {
+                let data = try await GroupSource(pair:pair).call("/federation/search",["query":query])
+                try Task.checkCancellation()
+                let list = data["items"] as? [GroupSource.JSON] ?? []
+                hits = list.compactMap { value in
+                    var record = Record(value)
+                    guard record.id.range(of:"^[a-f0-9]{32}$",options:.regularExpression) != nil else { return nil }
+                    if let snippet=value["snippet"] as? String,!snippet.isEmpty {record.summary=snippet}
+                    return GroupHit(pair:pair,record:record)
+                }
+                snapshot = (query,hits,Date())
+                status = String(hits.count)+" 条"
+            } catch {
+                guard !Task.isCancelled else {return}
+                if error is URLError, let old=snapshot,old.0==query {
+                    hits=old.1;cached=true;status="离线快照 · "+old.2.formatted()
+                } else {
+                    snapshot=nil;status=error.localizedDescription
+                }
+            }
+        }
     }
 }

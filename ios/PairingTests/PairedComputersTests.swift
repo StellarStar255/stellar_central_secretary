@@ -2,6 +2,23 @@ import XCTest
 @testable import CompanionPairing
 
 final class PairedComputersTests: XCTestCase {
+    func testSearchScopes() throws {
+        var registry = PairedComputers()
+        registry.remember(pair("a"))
+        registry.remember(pair("c"))
+        XCTAssertTrue(registry.searchMembers.isEmpty)
+        registry.computers[0].searchGroup = "Garden"
+        registry.computers[1].searchGroup = "Studio"
+        registry.remember(pair("a"))
+        XCTAssertEqual(registry.searchMembers.map(\.id), [pair("a").id])
+        registry.computers[1].searchGroup = "Garden"
+        let loaded = try PairedComputers.decode(JSONEncoder().encode(registry))
+        XCTAssertEqual(loaded.searchMembers.count, 2)
+        registry.remove(pair("a").id)
+        XCTAssertTrue(registry.searchMembers.isEmpty)
+        registry.remember(pair("a"))
+        XCTAssertTrue(registry.searchMembers.isEmpty)
+    }
     func testAttachmentEncodingKeepsLegacyJSONAndOrderedBinaryBytes() throws {
         let photos = [Data([0,255]),Data([4,3,2])]
         let body:[String:Any] = ["attachments":photos.map { ["name":"照片","data":$0] as [String:Any] }]

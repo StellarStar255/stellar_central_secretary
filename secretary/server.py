@@ -1584,7 +1584,7 @@ def handler(service):
                         return self.send(302,b'',extra={'Location':path+'?lang='+service.archive.settings()['ui_language']+('&embedded=1' if embedded else '')})
                     ancestors="'self'" if embedded else "'none'"
                     return self.send(200,(STATIC/'tutorial.html').read_bytes(),'text/html; charset=utf-8',policy=f"default-src 'self'; script-src 'self'; style-src 'self'; object-src blob:; frame-src blob:; connect-src 'none'; frame-ancestors {ancestors}; base-uri 'none'")
-                assets = {'/':'index.html','/map-export.js':'map-export.js','/mobile-ui.js':'mobile-ui.js', '/app.js':'app.js','/company-ai.js':'company-ai.js','/local-paths.js':'local-paths.js','/extension-ui.js':'extension-ui.js','/attachment-recovery-ui.js':'attachment-recovery-ui.js','/backup-ui.js':'backup-ui.js','/storage-ui.js':'storage-ui.js','/pdf-ui.js':'pdf-ui.js','/uploads.js':'uploads.js','/drafts.js':'drafts.js','/image-viewer.js':'image-viewer.js','/video-viewer.js':'video-viewer.js','/notes-ui.js':'notes-ui.js','/note-attachments.js':'note-attachments.js','/archive-actions.js':'archive-actions.js','/bundle-ui.js':'bundle-ui.js','/attachment-order-ui.js':'attachment-order-ui.js','/additions-ui.js':'additions-ui.js','/model-api-ui.js':'model-api-ui.js','/semantic-ui.js':'semantic-ui.js','/model-proxy-ui.js':'model-proxy-ui.js','/tasks-ui.js':'tasks-ui.js','/library-preview.js':'library-preview.js','/library-management.js':'library-management.js', '/style.css':'style.css','/tutorial.js':'tutorial.js','/tutorial.css':'tutorial.css','/i18n.js':'i18n.js','/i18n-data.js':'i18n-data.js'}
+                assets = {'/':'index.html','/map-export.js':'map-export.js','/federation.js':'federation.js','/mobile-ui.js':'mobile-ui.js', '/app.js':'app.js','/company-ai.js':'company-ai.js','/local-paths.js':'local-paths.js','/extension-ui.js':'extension-ui.js','/attachment-recovery-ui.js':'attachment-recovery-ui.js','/backup-ui.js':'backup-ui.js','/storage-ui.js':'storage-ui.js','/pdf-ui.js':'pdf-ui.js','/uploads.js':'uploads.js','/drafts.js':'drafts.js','/image-viewer.js':'image-viewer.js','/video-viewer.js':'video-viewer.js','/notes-ui.js':'notes-ui.js','/note-attachments.js':'note-attachments.js','/archive-actions.js':'archive-actions.js','/bundle-ui.js':'bundle-ui.js','/attachment-order-ui.js':'attachment-order-ui.js','/additions-ui.js':'additions-ui.js','/model-api-ui.js':'model-api-ui.js','/semantic-ui.js':'semantic-ui.js','/model-proxy-ui.js':'model-proxy-ui.js','/tasks-ui.js':'tasks-ui.js','/library-preview.js':'library-preview.js','/library-management.js':'library-management.js', '/style.css':'style.css','/tutorial.js':'tutorial.js','/tutorial.css':'tutorial.css','/i18n.js':'i18n.js','/i18n-data.js':'i18n-data.js'}
                 if path not in assets: return self.send(404, {'error':'不存在'})
                 file = STATIC/assets[path]
                 return self.send(200, file.read_bytes(), {'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8'}[file.suffix[1:]])
@@ -1623,6 +1623,31 @@ def handler(service):
                         return self.send(200,import_backup(service.archive,source))
                 if not 0<length<72*1024*1024: raise ValueError('请求过大或为空')
                 body = json.loads(self.rfile.read(length)); path = urllib.parse.urlsplit(self.path).path
+                if path.startswith('/api/federation/'):
+                    from . import federation
+                    group=service.mobile.federation
+                    action=path.removeprefix('/api/federation/')
+                    try:
+                        if action!='file':return self.send(200,group.local(action,body))
+                        with group.lock:peer=group.member(body)
+                        match=federation.FILE.fullmatch(body.get('path',''))
+                        federation.check(match)
+                        if not peer:
+                            file,source=service.mobile.attachment(*match.groups())
+                            return self.stream_file(source,file['name'])
+                        def download(stream,size):
+                            self.send_response(200)
+                            self.send_header('Content-Type','application/octet-stream')
+                            self.send_header('Content-Length',str(size))
+                            self.send_header('Cache-Control','no-store')
+                            self.end_headers()
+                            try:shutil.copyfileobj(stream,self.wfile,65536)
+                            except OSError:self.close_connection=True
+                        return federation.remote(peer,body['path'],output=download)
+                    except PermissionError as exc:
+                        raise ValueError('无法验证电脑身份，请重新配对' if '身份' in str(exc) else '配对未获批准或已撤销') from None
+                    except (OSError,federation.http.client.HTTPException):
+                        raise ValueError('无法连接来源电脑，请检查网络和手机连接设置') from None
                 if path=='/api/memory/config':
                     return self.send(200,{'config':memory_setup.client_config(self.server.server_port,body.get('client'))})
                 if path=='/api/memory/enable':
