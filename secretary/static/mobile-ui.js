@@ -29,7 +29,7 @@
   if(!data.enabled||expiry<Date.now()/1000){$('#mobile-qr').hidden=true;$('#mobile-qr-expiry').textContent=expiry&&data.enabled?t('二维码已失效，请刷新'):''}
  }
  async function action(fn){if(working)return;working=true;$('#mobile-warning').textContent='';try{await fn()}catch(e){$('#mobile-warning').textContent=e.message}finally{working=false}}
- async function invite(){render(await api('/api/mobile'));const result=await api('/api/mobile/invite',{});inviteEndpoint=endpoint;expiry=result.expires;$('#mobile-qr').src=result.qr;$('#mobile-qr').hidden=false;$('#mobile-qr-expiry').textContent=t('用 iPhone 配套 App 扫码，二维码 5 分钟内有效。')}
+ async function invite(){render(await api('/api/mobile'));const result=await api('/api/mobile/invite',{});inviteEndpoint=endpoint;expiry=result.expires;$('#mobile-qr').src=result.qr;$('#mobile-qr').hidden=false;$('#mobile-qr-expiry').textContent=t('用手机配套 App 扫码，二维码 5 分钟内有效。')}
  function bind(options){({api}=options);$('#mobile-open').onclick=()=>action(async()=>{$('#mobile-dialog').showModal();render(await api('/api/mobile'))});$('#mobile-enable').onclick=()=>action(async()=>{render(await api('/api/mobile/enable',{}));await invite()});$('#mobile-disable').onclick=()=>action(async()=>{render(await api('/api/mobile/disable',{}));expiry=0});$('#mobile-invite').onclick=()=>action(invite);
   const editor=$('#mobile-device-editor');
   editor.onsubmit=event=>{

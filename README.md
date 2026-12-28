@@ -16,9 +16,11 @@ A local knowledge library for links, AI conversations, PDFs, documents and notes
 
 The demo uses fictional documents and a prewritten summary. Waiting is accelerated; it does not show actual model latency.
 
-## iPhone companion (source trial)
+## Android and iPhone companions (source trial)
 
-The optional **Phone connection** setting enables a separate authenticated HTTPS companion listener. Install the native app in `ios/`, scan the Mac QR from the app, compare the six digits, and approve on the computer. The companion supports note/link/image/file capture, library search, cited text and questions. Bonjour reconnects to the paired computer while the app is open; pending captures survive offline periods and are retried without duplication. Cloud sync and delivery with the app closed are unavailable.
+The [Android app](android/README.md) supports Android 8+, with a Simplified Chinese interface. Both apps use the same desktop pairing service.
+
+The optional **Phone connection** setting enables a separate authenticated HTTPS companion listener. Install the native app in `android/` or `ios/`, scan the Mac QR from the app, compare the six digits, and approve on the computer. The companion supports note/link/image/file capture, library search, cited text and questions. Both apps reconnect while open, with additional Bonjour discovery on iPhone; pending captures survive offline periods and are retried without duplication. Cloud sync and delivery with the app closed are unavailable.
 
 **Away from home with Tailscale** — Join both devices to the same tailnet and allow the phone to reach the TCP port shown in Phone connection. With Tailscale on, pair or reconnect once on the LAN to save remote addresses. Keep the desktop awake and the app running. Turn off phone Wi-Fi and check the connection type in the app. Address labels identify candidate ranges only. No public port forwarding is needed.
 
