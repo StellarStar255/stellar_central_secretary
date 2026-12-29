@@ -392,7 +392,7 @@ with tempfile.TemporaryDirectory() as folder:
     page.locator('#state-filter').select_option('')
     pdf=PdfWriter();pdf.add_blank_page(width=240,height=320);pdf_bytes=io.BytesIO();pdf.write(pdf_bytes)
     png=io.BytesIO();Image.new('RGB',(16,16),'orange').save(png,format='PNG')
-    for name,content,mime in [('Direct original.PDF',pdf_bytes.getvalue(),'application/pdf'),('Direct original.png',png.getvalue(),'image/jpeg')]:
+    for name,content,mime in [('Direct original.PDF',pdf_bytes.getvalue(),'application/pdf'),('Direct original.png',png.getvalue(),'image/png')]:
      ident,_=service.archive.add(name,filename=name,data=content)
      page.locator('#search').fill(name)
      original=page.locator('#items [data-id="'+ident+'"]')
@@ -403,6 +403,7 @@ with tempfile.TemporaryDirectory() as folder:
      with page.context.expect_event('response',lambda response:response.url==url) as response:
       with page.expect_popup() as opened:original.dblclick()
      assert response.value.status==200 and response.value.headers['content-type']==mime
+     if mime=='image/png':assert page.request.get(url).body()==content
      opened.value.close()
     name='Direct text fixture.txt';ident,_=service.archive.add(name,filename=name,data=b'Default app fixture')
     page.locator('#search').fill(name);original=page.locator('#items [data-id="'+ident+'"]')
