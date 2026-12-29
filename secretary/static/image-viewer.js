@@ -20,13 +20,13 @@
    }else if(/\.(heic|heif|hif)$/i.test(file?.name||image.name))motionHint.textContent=t('当前仅有静态照片。可在“追加材料”中补入同名 MOV，再重新打开照片播放实况。');
   }catch{if(request===revision&&dialog.open)motionHint.textContent=t('未能检查实况视频，请关闭预览后重试。')}
  }
- function clampPan(){
+ function paintTransform(){
   const horizontal=Math.abs(stage.clientWidth-picture.offsetWidth)/2;
   const vertical=Math.abs(stage.clientHeight-picture.offsetHeight)/2;
   x=Math.max(-horizontal,Math.min(horizontal,x));
   y=Math.max(-vertical,Math.min(vertical,y));
+  picture.style.transform=`translate(${x}px,${y}px)`;
  }
- function paintTransform(){picture.style.transform=`translate(${x}px,${y}px)`}
  // Lay out at the zoomed size so WebKit can sample the original pixels.
  function sizePicture(){
   const {naturalWidth:w,naturalHeight:h}=picture;
@@ -35,9 +35,9 @@
   const ratio=window.devicePixelRatio||1;
   picture.style[w>=h?'width':'height']=Math.max(1,Math.round(Math.max(w,h)*fit*scale*ratio))/ratio+'px';
  }
- function paint(){sizePicture();clampPan();paintTransform();const label=Math.round(scale*100)+'%';if(zoomLabel.textContent!==label)zoomLabel.textContent=label}
+ function paint(){sizePicture();paintTransform();const label=Math.round(scale*100)+'%';if(zoomLabel.textContent!==label)zoomLabel.textContent=label}
  function queuePan(){
-  if(!panFrame)panFrame=requestAnimationFrame(()=>{panFrame=0;if(dialog.open){clampPan();paintTransform()}});
+  if(!panFrame)panFrame=requestAnimationFrame(()=>{panFrame=0;if(dialog.open)paintTransform()});
  }
  function endScrollPan(){clearTimeout(scrollIdle);stage.classList.remove('is-scroll-panning')}
  function endDrag(){drag=null;stage.classList.remove('is-dragging')}
@@ -108,6 +108,7 @@
    const action={ArrowLeft:()=>show(-forward),ArrowRight:()=>show(forward),'+':()=>zoom(1.25),'=':()=>zoom(1.25),'-':()=>zoom(1/1.25),'0':reset}[event.key];
    if(action){event.preventDefault();event.stopPropagation();action()}
   },true);
+  // A queued close event may arrive after a new gallery has opened.
   dialog.addEventListener('close',()=>{if(dialog.open)return;revision++;catalogs.clear();clearPan();picture.removeAttribute('src');items=[];pinchStart=null;if(opener?.isConnected)opener.focus()});
  }
  function open(images,selected=0,trigger=null){

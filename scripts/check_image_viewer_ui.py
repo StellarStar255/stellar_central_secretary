@@ -44,6 +44,7 @@ def exercise(page):
         document.querySelector('#image-viewer').close();
         StellarImageViewer.open(gallery);
         await tick();
+        await photo.decode();
         return {afterZoom,reopened:photo.naturalWidth===901};
     }""")
     print('edge cases', results, flush=True)
@@ -74,6 +75,17 @@ def exercise(page):
         await photo.decode();await tick();
     }""")
     assert page.evaluate("photo.naturalWidth===901 && visible()")
+    bounds = page.locator('.image-viewer-stage').bounding_box()
+    page.mouse.move(bounds['x'] + bounds['width']/2, bounds['y'] + 10)
+    page.mouse.down()
+    page.mouse.move(0, 710, steps=4)
+    page.mouse.up()
+    page.evaluate('tick()')
+    assert page.evaluate('visible()')
+    page.evaluate("StellarImageViewer.open([{src:'data:image/png;base64,AAAA',name:'broken.png'},gallery[0]])")
+    page.wait_for_function("document.querySelector('.image-viewer-status').textContent.includes('失败')",timeout=3000)
+    page.keyboard.press('ArrowRight')
+    page.wait_for_function("photo.naturalWidth===901 && !document.querySelector('.image-viewer-status').textContent",timeout=3000)
     assert not errors, errors
 
 
