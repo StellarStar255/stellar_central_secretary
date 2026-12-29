@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as root:
    try:
     page=browser.new_page(viewport={'width':1100,'height':950});errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
     base=f'http://127.0.0.1:{server.server_port}';page.goto(base)
+    expect(page.locator('#model-label')).to_have_text('ChatGPT · Codex',timeout=15000)
     page.locator('#library-open').click();page.locator('#items [data-id="'+ident+'"]').click();page.locator('#preview-full').click()
     thumb=page.locator('#detail-attachments [data-image-view] img');expect(thumb).to_have_count(1)
     page.wait_for_function('()=>document.querySelector("#detail-attachments [data-image-view] img").naturalHeight===96')

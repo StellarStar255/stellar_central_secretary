@@ -1493,7 +1493,7 @@ def handler(service):
                         if local_media.video_type(file['name']):return self.video(source,file['name'])
                         if image_formats.is_heif(file['name']) or file['media'] in ('image/heic','image/heif'):
                             if file['size']>bundles.INLINE_MAX:raise ValueError('图片原件超过 50 MB，无法生成预览')
-                            return self.send(200,image_formats.preview(source.read_bytes()),'image/jpeg')
+                            return self.send(200,*image_formats.viewer_image(source.read_bytes()))
                         if file['media'] in bundles.IMAGE_MEDIA.values():media=file['media'];disposition='inline'
                         elif file['name'].lower().endswith('.pdf'):media='application/pdf';disposition='inline'
                     return self.stream_file(source,file['name'],media,disposition=='inline')
@@ -1563,14 +1563,7 @@ def handler(service):
                         if image_formats.is_image(item['filename']):
                             source=service.archive.root/'files'/item['id']
                             if source.stat().st_size>bundles.INLINE_MAX:raise ValueError('图片原件超过 50 MB，无法生成预览')
-                            return self.send(200,image_formats.preview(source.read_bytes()),'image/jpeg')
-                        if Path(item['filename']).suffix.lower() in ('.png','.jpg','.jpeg','.gif','.webp'):
-                            data=(service.archive.root/'files'/item['id']).read_bytes()
-                            try:
-                                with Image.open(io.BytesIO(data)) as image:media=bundles.IMAGE_MEDIA.get(image.format)
-                            except OSError as error:raise ValueError('图片原件无法读取') from error
-                            if not media:raise ValueError('不支持的图片格式')
-                            return self.send(200,data,media)
+                            return self.send(200,*image_formats.viewer_image(source.read_bytes()))
                         item,original=service.pdf_original(item['id'])
                         return self.stream_file(original,item['filename'],'application/pdf',True)
                     if len(parts)==5 and parts[4]=='file':

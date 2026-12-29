@@ -15,6 +15,8 @@ def picture(size,color):
 def file(name,data):return {'name':name,'data':base64.b64encode(data).decode()}
 with tempfile.TemporaryDirectory() as root:
     service=Service(root);service.archive.configure('codex',False);service.archive.set_language('en')
+    tall=picture((1200,3600),'teal')
+    single,_=service.archive.add('Tall illustration',filename='poster.png',data=tall)
     original=picture((1600,800),'blue');extra=picture((900,600),'orange')
     item=service.ingest({'text':'Synthetic attachment overview','attachments':[file('diagram.png',original),file('report.pdf',pdf_bytes()),file('broken.pdf',b'invalid PDF'),file('readme.txt',b'Synthetic reference')],'archive_only':True})['item']
     for index in range(2):item=service.append_material(item['id'],{'text':'Supplemental evidence','attachments':[file('diagram.png',extra if index==0 else extra+b'\x01')],'expected_updated':item['updated'],'summarize':False})['item']
@@ -26,7 +28,27 @@ with tempfile.TemporaryDirectory() as root:
             try:
                 page=browser.new_page(viewport={'width':1440,'height':1000});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                 page.goto(base);expect(page.locator('#model-label')).to_have_text('ChatGPT · Codex',timeout=15000)
-                page.locator('#library-open').click();page.locator('#items [data-id="'+ident+'"]').click()
+                response=page.request.get(f'{base}/api/items/{single}/preview')
+                assert response.headers['content-type']=='image/png' and response.body()==tall
+                page.locator('#library-open').click()
+                page.locator('#items [data-id="'+single+'"]').click()
+                page.locator('#preview-attachments [data-image-view]').click()
+                page.wait_for_function('()=>document.querySelector("#image-viewer img").naturalHeight===3600')
+                stage=page.locator('.image-viewer-stage')
+                stage.evaluate('''el=>el.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-100*Math.log(2.92)}))''')
+                expect(page.locator('[data-viewer="zoom"]')).to_have_text('292%')
+                for height in (1000,780):
+                    page.set_viewport_size({'width':1440,'height':height})
+                    page.wait_for_function('''()=>{
+                        const stage=document.querySelector('.image-viewer-stage'),img=stage.querySelector('img');
+                        return Math.abs(img.offsetHeight-stage.clientHeight*2.92)<=1 &&
+                               Math.abs(img.offsetWidth*3-img.offsetHeight)<=2;
+                    }''',timeout=3000)
+                page.keyboard.press('0')
+                assert stage.evaluate("el=>Math.abs(el.querySelector('img').offsetHeight-el.clientHeight)<=1")
+                page.keyboard.press('Escape')
+                page.set_viewport_size({'width':1440,'height':1000})
+                page.locator('#items [data-id="'+ident+'"]').click()
                 cards=page.locator('#preview-attachments .material-card');expect(cards).to_have_count(6)
                 metadata=page.request.get(base+'/api/items/'+ident+'/quick-preview').json()['all_attachments'];assert len(metadata)==6 and sum(bool(f['batch_id']) for f in metadata)==2
                 for entry in metadata:

@@ -12,16 +12,26 @@ def is_heif(name):return Path(name).suffix.lower() in ('.heic','.heif','.hif')
 def is_image(name):return Path(name).suffix.lower() in ('.heic','.heif','.hif','.png','.jpg','.jpeg','.webp','.gif','.bmp','.tif','.tiff')
 
 def preview(data):
+    """Bounded JPEG for OCR and model inputs."""
+    return _render(data,viewer=False)[0]
+
+def viewer_image(data):
+    """Keep native web formats intact, including transparency and animation."""
+    return _render(data,viewer=True)
+
+def _render(data,*,viewer):
     if len(data)>50*1024**2:raise ValueError('图片原件超过 50 MB，无法生成预览')
     try:
         with Image.open(io.BytesIO(data)) as source:
             if source.width*source.height>40_000_000:raise ValueError('图片尺寸超过 4000 万像素')
+            if viewer and source.format in ('PNG','JPEG','GIF','WEBP'):
+                return data,Image.MIME[source.format]
             image=ImageOps.exif_transpose(source)
-            image.thumbnail((2560,2560))
+            if not viewer:image.thumbnail((2560,2560))
             if image.mode in ('RGBA','LA'):
                 rgba=image.convert('RGBA');image=Image.new('RGB',rgba.size,'white');image.paste(rgba,mask=rgba.getchannel('A'))
             else:image=image.convert('RGB')
-            output=io.BytesIO();image.save(output,'JPEG',quality=90)
-            return output.getvalue()
+            output=io.BytesIO();image.save(output,'JPEG',quality=95 if viewer else 90,subsampling=0 if viewer else -1)
+            return output.getvalue(),'image/jpeg'
     except (OSError,Image.UnidentifiedImageError) as error:
         raise ValueError('图片无法解码，原件已保留') from error

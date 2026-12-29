@@ -20,8 +20,16 @@
    }else if(/\.(heic|heif|hif)$/i.test(file?.name||image.name))motionHint.textContent=t('当前仅有静态照片。可在“追加材料”中补入同名 MOV，再重新打开照片播放实况。');
   }catch{if(request===revision&&dialog.open)motionHint.textContent=t('未能检查实况视频，请关闭预览后重试。')}
  }
- function paintTransform(){picture.style.transform=`translate3d(${x}px,${y}px,0) scale(${scale})`}
- function paint(){paintTransform();const label=Math.round(scale*100)+'%';if(zoomLabel.textContent!==label)zoomLabel.textContent=label}
+ function paintTransform(){picture.style.transform=`translate(${x}px,${y}px)`}
+ // Lay out at the zoomed size so WebKit can sample the original pixels.
+ function sizePicture(){
+  const {naturalWidth:w,naturalHeight:h}=picture;
+  if(!w||!h||!dialog.open)return;
+  const fit=Math.min(1,stage.clientWidth/w,stage.clientHeight/h);
+  const ratio=window.devicePixelRatio||1;
+  picture.style[w>=h?'width':'height']=Math.max(1,Math.round(Math.max(w,h)*fit*scale*ratio))/ratio+'px';
+ }
+ function paint(){sizePicture();paintTransform();const label=Math.round(scale*100)+'%';if(zoomLabel.textContent!==label)zoomLabel.textContent=label}
  function queuePan(){
   if(!panFrame)panFrame=requestAnimationFrame(()=>{panFrame=0;if(dialog.open)paintTransform()});
  }
@@ -32,7 +40,7 @@
  function show(offset=0){
   index=(index+offset+items.length)%items.length;reset();
   motionButton.hidden=true;delete motionButton.dataset.videoSrc;motionHint.textContent='';const request=++revision;
-  picture.removeAttribute('src');picture.alt=items[index].name;status.textContent=t('正在加载图片…');
+  picture.removeAttribute('src');picture.style.width=picture.style.height='';picture.alt=items[index].name;status.textContent=t('正在加载图片…');
   caption.textContent=items[index].name+(items.length>1?` · ${index+1} / ${items.length}`:'');
   for(const button of dialog.querySelectorAll('[data-viewer="previous"],[data-viewer="next"]'))button.disabled=items.length<2;
   picture.src=items[index].src;
@@ -49,8 +57,8 @@
    return;
   }
   if(drag||!picture.naturalWidth||(!event.deltaX&&!event.deltaY))return;
-  const horizontal=Math.abs(stage.clientWidth-picture.offsetWidth*scale)/2;
-  const vertical=Math.abs(stage.clientHeight-picture.offsetHeight*scale)/2;
+  const horizontal=Math.abs(stage.clientWidth-picture.offsetWidth)/2;
+  const vertical=Math.abs(stage.clientHeight-picture.offsetHeight)/2;
   x=Math.max(-horizontal,Math.min(horizontal,x-event.deltaX*unit));
   y=Math.max(-vertical,Math.min(vertical,y-event.deltaY*unit));
   stage.classList.add('is-scroll-panning');
@@ -69,7 +77,8 @@
   }
   stage=document.createElement('div');stage.className='image-viewer-stage';picture=document.createElement('img');picture.draggable=false;
   status=document.createElement('p');status.className='image-viewer-status';status.setAttribute('role','status');
-  picture.onload=()=>{status.textContent=''};picture.onerror=()=>{status.textContent=t('图片加载失败，请关闭后重试。')};
+  new ResizeObserver(sizePicture).observe(stage);
+  picture.onload=()=>{sizePicture();status.textContent=''};picture.onerror=()=>{status.textContent=t('图片加载失败，请关闭后重试。')};
   motionHint=document.createElement('p');motionHint.className='image-viewer-motion-hint';motionHint.setAttribute('role','status');
   stage.append(picture,status,motionHint);dialog.append(header,stage);document.body.append(dialog);
   stage.addEventListener('wheel',wheel,{passive:false});

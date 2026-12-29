@@ -148,7 +148,7 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 #image-viewer-caption{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
 #image-viewer header button{min-width:36px;height:36px;padding:4px 10px;background:#292929;color:#eee;border:1px solid #555;border-radius:6px;cursor:pointer}#image-viewer header button:disabled{opacity:.35;cursor:default}
 .image-viewer-stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;contain:paint;background:#171717;user-select:none}
-#image-viewer .image-viewer-stage img{max-width:100%;max-height:100%;object-fit:contain;flex-shrink:0;transform-origin:center;will-change:transform;cursor:grab}
+#image-viewer .image-viewer-stage img{max-width:none;max-height:none;height:auto;flex-shrink:0;cursor:grab}
 #image-viewer .image-viewer-stage.is-dragging,#image-viewer .image-viewer-stage.is-dragging img{cursor:grabbing}
 #image-viewer .image-viewer-stage.is-scroll-panning,#image-viewer .image-viewer-stage.is-scroll-panning img{cursor:none}
 .image-viewer-status{position:absolute;bottom:20px;background:#222b;padding:8px;pointer-events:none}.image-viewer-status:empty{display:none}
