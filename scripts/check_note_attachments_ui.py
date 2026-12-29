@@ -1,11 +1,11 @@
 """Paste/drop/pick originals directly from quick notes, with retry and no AI."""
 import base64,io,os,sys,tempfile,threading
 from pathlib import Path
-from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 from PIL import Image
 from playwright.sync_api import sync_playwright,expect
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+from secretary.local_http import LocalHTTPServer
 from secretary.server import Service,handler
 from secretary.notes import set_note
 stream=io.BytesIO();Image.new('RGB',(17,13),'#aabb33').save(stream,format='PNG')
@@ -13,7 +13,7 @@ encoded=base64.b64encode(stream.getvalue()).decode()
 with tempfile.TemporaryDirectory() as root:
  service=Service(root);service.archive.configure('codex',True);ident,_=service.archive.add('Paste target','Preserved original body')
  service.archive.update(ident,summary='Preserved summary',state='ready')
- server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
+ server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
  try:
   with patch.object(service,'queue') as queue,patch('secretary.ai.analyze_material',side_effect=AssertionError('No AI from quick notes')) as analyze,sync_playwright() as pw:
    browser=pw.chromium.launch(headless=True,**({'executable_path':os.environ.get('CHROME_PATH') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'} if os.environ.get('CHROME_PATH') or sys.platform=='darwin' else {}))

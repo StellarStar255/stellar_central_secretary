@@ -7,9 +7,15 @@ from pillow_heif import register_heif_opener
 register_heif_opener(thumbnails=False)
 HEIF_MEDIA={'HEIF':'image/heic'}
 
-def is_heif(name):return Path(name).suffix.lower() in ('.heic','.heif','.hif')
+# These formats need a browser-compatible rendering even in older archives.
+CONVERTED_MEDIA={'.heic':'image/heic','.heif':'image/heic','.hif':'image/heic',
+                 '.bmp':'image/bmp','.tif':'image/tiff','.tiff':'image/tiff'}
 
-def is_image(name):return Path(name).suffix.lower() in ('.heic','.heif','.hif','.png','.jpg','.jpeg','.webp','.gif','.bmp','.tif','.tiff')
+def converted_media(name):return CONVERTED_MEDIA.get(Path(name).suffix.lower())
+
+def is_heif(name):return converted_media(name)=='image/heic'
+
+def is_image(name):return Path(name).suffix.lower() in (*CONVERTED_MEDIA,'.png','.jpg','.jpeg','.webp','.gif')
 
 def preview(data):
     """Bounded JPEG for OCR and model inputs."""

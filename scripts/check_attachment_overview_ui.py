@@ -1,12 +1,12 @@
 """Unified original/additional attachments, local thumbnails and quick open."""
 import base64,io,os,sys,tempfile,threading
 from pathlib import Path
-from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tests'))
 from PIL import Image
 from pdf_fixture import pdf_bytes
+from secretary.local_http import LocalHTTPServer
 from secretary.server import Service,handler
 from playwright.sync_api import sync_playwright,expect
 
@@ -17,17 +17,33 @@ with tempfile.TemporaryDirectory() as root:
     service=Service(root);service.archive.configure('codex',False);service.archive.set_language('en')
     tall=picture((1200,3600),'teal')
     single,_=service.archive.add('Tall illustration',filename='poster.png',data=tall)
+    conversions=[]
+    for kind in ('BMP','TIFF'):
+        stream=io.BytesIO()
+        Image.new('RGB',(96,3200),'orange').save(stream,kind)
+        data=stream.getvalue()
+        name='banner.'+kind.lower()
+        entry,_=service.archive.add('Banner',filename=name,data=data)
+        grouped=service.ingest({'text':'Artwork','attachments':[file(name,data)],'archive_only':True})['item']
+        conversions.extend((key,kind,data) for key in (entry,grouped['id']))
     original=picture((1600,800),'blue');extra=picture((900,600),'orange')
     item=service.ingest({'text':'Synthetic attachment overview','attachments':[file('diagram.png',original),file('report.pdf',pdf_bytes()),file('broken.pdf',b'invalid PDF'),file('readme.txt',b'Synthetic reference')],'archive_only':True})['item']
     for index in range(2):item=service.append_material(item['id'],{'text':'Supplemental evidence','attachments':[file('diagram.png',extra if index==0 else extra+b'\x01')],'expected_updated':item['updated'],'summarize':False})['item']
     ident=item['id'];before=service.archive.get(ident)
-    server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{server.server_port}'
+    server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{server.server_port}'
     try:
         with patch('secretary.ai.run') as model,patch('secretary.attachment_editor.launch') as launch,sync_playwright() as pw:
             browser=pw.chromium.launch(headless=True,executable_path=os.environ.get('CHROME_PATH') or ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' if sys.platform=='darwin' else None))
             try:
                 page=browser.new_page(viewport={'width':1440,'height':1000});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                 page.goto(base);expect(page.locator('#model-label')).to_have_text('ChatGPT · Codex',timeout=15000)
+                for key,kind,data in conversions:
+                    entry=page.request.get(f'{base}/api/items/{key}/quick-preview').json()['all_attachments'][0]
+                    assert entry['media']=='image/'+kind.lower()
+                    assert page.request.get(base+entry['download_url']).body()==data
+                    response=page.request.get(base+entry['preview_url'])
+                    assert response.headers['content-type']=='image/jpeg'
+                    with Image.open(io.BytesIO(response.body())) as converted:assert converted.size==(96,3200)
                 response=page.request.get(f'{base}/api/items/{single}/preview')
                 assert response.headers['content-type']=='image/png' and response.body()==tall
                 page.locator('#library-open').click()

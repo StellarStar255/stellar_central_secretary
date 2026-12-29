@@ -1,18 +1,18 @@
 """Real HEIC thumbnails/viewer for legacy and newly uploaded local originals."""
 import base64,io,os,sys,tempfile,threading
 from pathlib import Path
-from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 from PIL import Image
 from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parent.parent;sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'tests'))
+from secretary.local_http import LocalHTTPServer
 from secretary.server import Service,handler
 from test_heic import legacy_bundle,FIXTURE
 
 with tempfile.TemporaryDirectory() as root:
  service=Service(root);service.archive.configure('codex',False)
  data,text=legacy_bundle();ident,_=service.archive.add('Legacy HEIC',text,filename='materials.stellar.zip',data=data)
- server=ThreadingHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
+ server=LocalHTTPServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start()
  try:
   with patch.object(service,'queue') as queue,sync_playwright() as pw:
    browser=pw.chromium.launch(headless=True,**({'executable_path':os.environ.get('CHROME_PATH') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'} if os.environ.get('CHROME_PATH') or sys.platform=='darwin' else {}))

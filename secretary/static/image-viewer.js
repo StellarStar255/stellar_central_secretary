@@ -20,6 +20,12 @@
    }else if(/\.(heic|heif|hif)$/i.test(file?.name||image.name))motionHint.textContent=t('当前仅有静态照片。可在“追加材料”中补入同名 MOV，再重新打开照片播放实况。');
   }catch{if(request===revision&&dialog.open)motionHint.textContent=t('未能检查实况视频，请关闭预览后重试。')}
  }
+ function clampPan(){
+  const horizontal=Math.abs(stage.clientWidth-picture.offsetWidth)/2;
+  const vertical=Math.abs(stage.clientHeight-picture.offsetHeight)/2;
+  x=Math.max(-horizontal,Math.min(horizontal,x));
+  y=Math.max(-vertical,Math.min(vertical,y));
+ }
  function paintTransform(){picture.style.transform=`translate(${x}px,${y}px)`}
  // Lay out at the zoomed size so WebKit can sample the original pixels.
  function sizePicture(){
@@ -29,9 +35,9 @@
   const ratio=window.devicePixelRatio||1;
   picture.style[w>=h?'width':'height']=Math.max(1,Math.round(Math.max(w,h)*fit*scale*ratio))/ratio+'px';
  }
- function paint(){sizePicture();paintTransform();const label=Math.round(scale*100)+'%';if(zoomLabel.textContent!==label)zoomLabel.textContent=label}
+ function paint(){sizePicture();clampPan();paintTransform();const label=Math.round(scale*100)+'%';if(zoomLabel.textContent!==label)zoomLabel.textContent=label}
  function queuePan(){
-  if(!panFrame)panFrame=requestAnimationFrame(()=>{panFrame=0;if(dialog.open)paintTransform()});
+  if(!panFrame)panFrame=requestAnimationFrame(()=>{panFrame=0;if(dialog.open){clampPan();paintTransform()}});
  }
  function endScrollPan(){clearTimeout(scrollIdle);stage.classList.remove('is-scroll-panning')}
  function endDrag(){drag=null;stage.classList.remove('is-dragging')}
@@ -57,10 +63,8 @@
    return;
   }
   if(drag||!picture.naturalWidth||(!event.deltaX&&!event.deltaY))return;
-  const horizontal=Math.abs(stage.clientWidth-picture.offsetWidth)/2;
-  const vertical=Math.abs(stage.clientHeight-picture.offsetHeight)/2;
-  x=Math.max(-horizontal,Math.min(horizontal,x-event.deltaX*unit));
-  y=Math.max(-vertical,Math.min(vertical,y-event.deltaY*unit));
+  x-=event.deltaX*unit;
+  y-=event.deltaY*unit;
   stage.classList.add('is-scroll-panning');
   clearTimeout(scrollIdle);scrollIdle=setTimeout(endScrollPan,160);
   queuePan();
@@ -77,8 +81,8 @@
   }
   stage=document.createElement('div');stage.className='image-viewer-stage';picture=document.createElement('img');picture.draggable=false;
   status=document.createElement('p');status.className='image-viewer-status';status.setAttribute('role','status');
-  new ResizeObserver(sizePicture).observe(stage);
-  picture.onload=()=>{sizePicture();status.textContent=''};picture.onerror=()=>{status.textContent=t('图片加载失败，请关闭后重试。')};
+  new ResizeObserver(paint).observe(stage);
+  picture.onload=()=>{paint();status.textContent=''};picture.onerror=()=>{status.textContent=t('图片加载失败，请关闭后重试。')};
   motionHint=document.createElement('p');motionHint.className='image-viewer-motion-hint';motionHint.setAttribute('role','status');
   stage.append(picture,status,motionHint);dialog.append(header,stage);document.body.append(dialog);
   stage.addEventListener('wheel',wheel,{passive:false});
@@ -104,7 +108,7 @@
    const action={ArrowLeft:()=>show(-forward),ArrowRight:()=>show(forward),'+':()=>zoom(1.25),'=':()=>zoom(1.25),'-':()=>zoom(1/1.25),'0':reset}[event.key];
    if(action){event.preventDefault();event.stopPropagation();action()}
   },true);
-  dialog.addEventListener('close',()=>{revision++;catalogs.clear();clearPan();picture.removeAttribute('src');items=[];pinchStart=null;if(opener?.isConnected)opener.focus()});
+  dialog.addEventListener('close',()=>{if(dialog.open)return;revision++;catalogs.clear();clearPan();picture.removeAttribute('src');items=[];pinchStart=null;if(opener?.isConnected)opener.focus()});
  }
  function open(images,selected=0,trigger=null){
   if(!images.length)return;build();items=images;index=Math.max(0,Math.min(selected,items.length-1));opener=trigger;

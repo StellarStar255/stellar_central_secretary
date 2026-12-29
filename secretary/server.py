@@ -1073,7 +1073,7 @@ class Service:
                 path=base+('/additions/'+batch_id if batch_id else '')+'/attachments/'+file['id']
                 catalog.append({**file,'path':path,'batch_id':batch_id,'created':created,'download_url':path,'preview_url':path+'/preview','thumbnail_url':path+'/thumbnail'})
         for file in catalog:
-            if image_formats.is_heif(file['name']):file['media']='image/heic'
+            if converted:=image_formats.converted_media(file['name']):file['media']=converted
             if file['name'].lower().endswith('.pdf'):
                 entry=item.get('pdf_reads',{}).get(pdf_reading.key(file['batch_id'],'' if file['id']=='original' else file['id']),{})
                 file['read_pages']=sorted(map(int,entry.get('pages',{})));file['pdf_total']=entry.get('total')
@@ -1491,7 +1491,7 @@ def handler(service):
                     media='application/octet-stream';disposition='attachment'
                     if bundle_match[4]:
                         if local_media.video_type(file['name']):return self.video(source,file['name'])
-                        if image_formats.is_heif(file['name']) or file['media'] in ('image/heic','image/heif'):
+                        if image_formats.converted_media(file['name']) or file['media'] in ('image/heic','image/heif','image/bmp','image/tiff'):
                             if file['size']>bundles.INLINE_MAX:raise ValueError('图片原件超过 50 MB，无法生成预览')
                             return self.send(200,*image_formats.viewer_image(source.read_bytes()))
                         if file['media'] in bundles.IMAGE_MEDIA.values():media=file['media'];disposition='inline'
