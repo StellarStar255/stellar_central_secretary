@@ -658,6 +658,9 @@ with tempfile.TemporaryDirectory() as folder:
     expect(terms).to_have_text(['Atlas','ORCHID'])
     expect(page.locator('#kind-filter')).to_have_value('link')
     expect(page.locator('#sort-filter')).to_have_value('updated')
+    # The field updates immediately. Clearing before the response arrives
+    # cancels the query, so wait for a completed search before toggling it off.
+    expect(terms.first).to_have_attribute('title',re.compile('30 days · 2'))
     terms.first.click()
     expect(search).to_have_value('')
     expect(strip.locator('[aria-pressed=true]')).to_have_count(0)
