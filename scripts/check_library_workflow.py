@@ -1,5 +1,5 @@
 """Real-browser library checks with isolated synthetic material and no model calls."""
-import io,json,os,sys,tempfile,threading
+import io,json,os,re,sys,tempfile,threading
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from secretary.local_http import LocalHTTPServer
@@ -546,8 +546,19 @@ with tempfile.TemporaryDirectory() as folder:
     assert options.first.locator('.search-history-label').evaluate('el=>el.scrollWidth>el.clientWidth')
     options.first.click()
     expect(search).to_have_value(past[-1])
+    # Long terms truncate inside a single row and hidden chips stay out of tab order.
+    strip=page.locator('#library-frequent')
+    expect(strip.get_by_role('button',name=past[-1],exact=True)).to_be_visible()
+    page.set_viewport_size({'width':390,'height':800})
+    page.wait_for_function('''() => {
+      const strip=document.querySelector('#library-frequent');
+      return strip.scrollWidth<=strip.clientWidth && strip.querySelector('[inert]') &&
+       [...strip.children].every(c=>c.inert || c.offsetTop===strip.firstElementChild.offsetTop);
+    }''')
+    page.set_viewport_size({'width':1440,'height':1000})
     # Selecting history commits after the results arrive. Finish that write before reseeding.
     page.wait_for_function("value=>JSON.parse(localStorage.getItem('stellar.library-search-history'))[0]===value",arg=past[-1])
+    page.evaluate("localStorage.removeItem('stellar.library-search-history-usage')")
     page.evaluate("""() => localStorage.setItem('stellar.library-search-history',
                   JSON.stringify(['日报例会','月度总结']))""")
     page.reload()
@@ -616,6 +627,50 @@ with tempfile.TemporaryDirectory() as folder:
     expect(history).to_be_hidden()
     expect(page.locator('#library-search-toggle')).to_be_hidden()
     assert page.evaluate("JSON.parse(localStorage.getItem('stellar.library-search-history'))")==[]
+    strip=page.locator('#library-frequent')
+    terms=strip.locator('[aria-pressed]')
+    expect(strip).to_be_hidden()
+    # An old occurrence drops out even when the same term was used again today.
+    page.evaluate("""() => {
+      const now=Date.now();
+      localStorage.setItem('stellar.library-search-history',JSON.stringify(['Atlas','Orchid','Legacy']));
+      localStorage.setItem('stellar.library-search-history-usage',JSON.stringify([
+       {value:'Atlas',times:[now-3100000000,now-5000]},
+       {value:'Orchid',times:[now-6000]},
+       {value:'Expired',times:[now-3100000000]}]));
+    }""")
+    page.reload()
+    page.locator('#library-open').click()
+    expect(terms).to_have_text(['Atlas','Orchid'])
+    expect(terms.first).to_have_attribute('title',re.compile(r'30 days · 1\nLast searched'))
+    search.fill('orc')
+    expect(page.locator('#library-empty-default')).to_be_visible()
+    search.fill('ORCHID')
+    search.press('Enter')
+    expect(terms).to_have_text(['ORCHID','Atlas'])
+    expect(terms.first).to_have_attribute('aria-pressed','true')
+    page.locator('#sort-filter').select_option('updated')
+    page.locator('#kind-filter').select_option('link')
+    expect(page.locator('#library-clear-filters')).to_be_visible()
+    expect(terms.first).to_have_attribute('title',re.compile('30 days · 2'))
+    terms.last.click()
+    expect(search).to_have_value('Atlas')
+    expect(terms).to_have_text(['Atlas','ORCHID'])
+    expect(page.locator('#kind-filter')).to_have_value('link')
+    expect(page.locator('#sort-filter')).to_have_value('updated')
+    terms.first.click()
+    expect(search).to_have_value('')
+    expect(strip.locator('[aria-pressed=true]')).to_have_count(0)
+    expect(terms.first).to_have_attribute('title',re.compile('30 days · 2'))
+    terms.first.hover()
+    strip.locator('button+button').first.click()
+    expect(terms).to_have_text(['ORCHID'])
+    page.locator('#library-search-toggle').click()
+    expect(history.get_by_role('option',name='Atlas',exact=True)).to_have_count(0)
+    expect(history.get_by_role('option',name='Legacy',exact=True)).to_have_count(1)
+    history.locator('#library-search-clear').click()
+    expect(strip).to_be_hidden()
+    page.locator('#kind-filter').select_option('')
     service.archive.update(linked,category='迁移工具')
     page.reload()
     page.locator('#library-open').click()
@@ -660,6 +715,7 @@ with tempfile.TemporaryDirectory() as folder:
     second.locator('#library-search-toggle').click()
     expect(second_history).to_be_visible()
     second_history.locator('#library-search-clear').click()
+    expect(strip).to_be_hidden()
     search.fill('fresh cross-window search')
     search.press('Enter')
     page.wait_for_function("key=>JSON.parse(localStorage.getItem(key))[0]==='fresh cross-window search'",arg=history_key)

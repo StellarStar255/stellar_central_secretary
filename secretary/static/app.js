@@ -1462,6 +1462,58 @@ function bindLibrarySearchHistory(){
  const normalize=value=>value.trim().replace(/\s+/g,' ').toLowerCase();
  let recent=[],active=-1,draft=false,submit=false,lastResult='',showingAll=false,editing=false;
  let resultTitles=[];
+ const strip=$('#library-frequent'),usageKey=storage+'-usage',windowMs=30*86400000;
+ // The original list has no timestamps. Keep it readable by older clients.
+ function readUsage(){
+  const usage=new Map(),now=Date.now();
+  try{
+   const saved=JSON.parse(localStorage.getItem(usageKey)||'[]');
+   if(Array.isArray(saved))for(const row of saved){
+    if(typeof row?.value!=='string'||!row.value.trim()||row.value.length>300||!Array.isArray(row.times))continue;
+    const times=row.times.filter(time=>Number.isFinite(time)&&time>now-windowMs&&time<=now);
+    if(times.length)usage.set(normalize(row.value),{value:row.value,times});
+   }
+  }catch{}
+  return usage;
+ }
+ function fitTerms(){
+  if(!strip.clientWidth)return;
+  const top=strip.firstElementChild?.offsetTop;
+  for(const chip of strip.children)chip.inert=chip.offsetTop!==top;
+ }
+ new ResizeObserver(fitTerms).observe(strip);
+ function highlight(){
+  const query=normalize(input.value);
+  for(const button of strip.querySelectorAll('[aria-pressed]'))
+   button.setAttribute('aria-pressed',String(normalize(button.textContent)===query));
+ }
+ let nextExpiry=0;
+ function renderTerms(usage){
+  nextExpiry=Infinity;
+  for(const {times} of usage.values())nextExpiry=Math.min(nextExpiry,times[0]+windowMs);
+  const rows=[...usage.values()].sort((a,b)=>b.times.length-a.times.length||b.times.at(-1)-a.times.at(-1));
+  strip.hidden=!rows.length;
+  strip.replaceChildren();
+  for(const {value,times} of rows.slice(0,50)){
+   const chip=document.createElement('span'),button=document.createElement('button'),del=document.createElement('button');
+   chip.className='frequent-term';
+   button.type=del.type='button';
+   button.textContent=value;
+   button.setAttribute('aria-pressed','false');
+   button.title=value+'\n'+t('近30天搜索次数')+' · '+times.length+'\n'+t('上次搜索')+' · '+new Date(times.at(-1)).toLocaleString(document.documentElement.lang);
+   button.onclick=()=>choose(normalize(input.value)===normalize(value)?'':value);
+   del.textContent='×';
+   del.title=t('删除搜索记录')+' · '+value;
+   del.setAttribute('aria-label',del.title);
+   del.onclick=()=>remove(value,false);
+   chip.append(button,del);
+   strip.append(chip);
+  }
+  highlight();
+  fitTerms();
+ }
+ // Keep the current target stable while the search box loses focus.
+ strip.addEventListener('pointerdown',event=>event.preventDefault());
  function readRecent(){
   try{
    const saved=JSON.parse(localStorage.getItem(storage)||'[]');
@@ -1469,12 +1521,24 @@ function bindLibrarySearchHistory(){
   }catch{return recent}
  }
  recent=readRecent();
- function persist(){try{localStorage.setItem(storage,JSON.stringify(recent))}catch{}toggle.hidden=recent.length===0}
+ function persist(usage){
+  try{
+   if(usage.size)localStorage.setItem(usageKey,JSON.stringify([...usage.values()]));
+   else localStorage.removeItem(usageKey);
+   localStorage.setItem(storage,JSON.stringify(recent));
+  }catch{}
+  toggle.hidden=!recent.length;
+  renderTerms(usage);
+ }
  function remember(value){
   draft=submit=false;
   if(!value||value.length>300)return;
   recent=[value,...readRecent().filter(entry=>normalize(entry)!==normalize(value))].slice(0,20);
-  persist();
+  const usage=readUsage(),key=normalize(value);
+  const times=usage.get(key)?.times||[];
+  times.push(Date.now());
+  usage.set(key,{value,times});
+  persist(usage);
  }
  function commit(){if(draft&&input.value.trim()===lastResult)remember(lastResult)}
  function expanded(value){
@@ -1489,10 +1553,12 @@ function bindLibrarySearchHistory(){
  }
  function dismiss(){editing=false;expanded(false)}
  function choose(value){
+  resetMeaning();
   input.focus();
   input.value=value;
   dismiss();
-  draft=submit=true;
+  draft=submit=Boolean(value);
+  highlight();
   searchNow();
  }
  function selectOption(index){
@@ -1502,11 +1568,16 @@ function bindLibrarySearchHistory(){
   input.setAttribute('aria-activedescendant',selected.id);
   selected.scrollIntoView({block:'nearest'});
  }
- function remove(value){
+ function remove(value,inMenu=true){
   const key=normalize(value),previous=active;
   recent=readRecent().filter(entry=>normalize(entry)!==key);
   if(normalize(input.value)===key)draft=submit=false;
-  persist();
+  const usage=readUsage();
+  usage.delete(key);
+  // Keep the clear action reachable even after removing the last recent entry.
+  if(!recent.length&&usage.size)recent=[...usage.values()].sort((a,b)=>b.times.at(-1)-a.times.at(-1)).slice(0,20).map(row=>row.value);
+  persist(usage);
+  if(!inMenu){dismiss();return}
   show(showingAll);
   if(previous>=0&&options.children.length)selectOption(Math.min(previous,options.children.length-1));
  }
@@ -1564,11 +1635,12 @@ function bindLibrarySearchHistory(){
   expanded(matches.length>0);
  }
  window.addEventListener('storage',event=>{
-  if(event.storageArea!==localStorage||(event.key!==storage&&event.key!==null))return;
+  if(event.storageArea!==localStorage||(event.key!==storage&&event.key!==usageKey&&event.key!==null))return;
   const selected=options.children[active]?.dataset.value,query=normalize(input.value);
   const latest=readRecent();
   if(recent.some(value=>normalize(value)===query)&&!latest.some(value=>normalize(value)===query))draft=submit=false;
   recent=latest;toggle.hidden=!recent.length;
+  renderTerms(readUsage());
   if(menu.hidden)return;
   show(showingAll);
   const index=[...options.children].findIndex(option=>option.dataset.value===selected);
@@ -1577,12 +1649,12 @@ function bindLibrarySearchHistory(){
  toggle.hidden=recent.length===0;
  toggle.onclick=()=>{if(!menu.hidden){dismiss();return}input.focus();editing=false;show(true)};
  $('#library-search-clear').onclick=()=>{
-  recent=[];draft=submit=false;persist();input.focus();dismiss();
+  recent=[];draft=submit=false;persist(new Map());input.focus();dismiss();
  };
  input.addEventListener('click',()=>{if(menu.hidden){editing=true;show()}});
  input.addEventListener('dblclick',()=>{if(!librarySearchComposing){input.select();dismiss()}});
  function changed(){
-  draft=true;submit=false;editing=true;show();
+  draft=true;submit=false;editing=true;highlight();show();
  }
  input.addEventListener('input',event=>{if(!librarySearchComposing&&!event.isComposing)changed()});
  input.addEventListener('compositionstart',()=>{librarySearchComposing=true;clearTimeout(searchTimer);dismiss()});
@@ -1593,7 +1665,7 @@ function bindLibrarySearchHistory(){
   event.preventDefault();event.stopPropagation();input.focus();dismiss();
  });
  field.addEventListener('focusout',event=>{if(!field.contains(event.relatedTarget))dismiss()});
- $('#library-dialog').addEventListener('close',()=>{librarySearchComposing=false;commit();dismiss()});
+ $('#library-dialog').addEventListener('close',()=>{librarySearchComposing=false;commit();dismiss();nextExpiry=0});
  input.addEventListener('keydown',event=>{
   if(librarySearchComposing||event.isComposing||event.keyCode===229){event.stopPropagation();return}
   if(event.metaKey||event.ctrlKey||event.altKey)return;
@@ -1622,6 +1694,8 @@ function bindLibrarySearchHistory(){
   const titles=items.map(item=>item.title).filter(Boolean);
   const changed=query!==lastResult||titles.length!==resultTitles.length||titles.some((value,index)=>value!==resultTitles[index]);
   lastResult=query;resultTitles=titles;
+  if(Date.now()>=nextExpiry)renderTerms(readUsage());
+  else highlight();
   if(changed&&editing&&active<0&&document.activeElement===input&&input.value.trim()===query)show();
   if(submit||document.activeElement!==input)commit();
  }};
