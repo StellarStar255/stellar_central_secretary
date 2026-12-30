@@ -18,8 +18,15 @@ def create_window(address,get_language=lambda:'zh',choose_download=None):
     from WebKit import WKWebView,WKWebViewConfiguration,WKWebsiteDataStore,WKUserScript
     origin=urllib.parse.urlsplit(address)
     from . import desktop_downloads
+    from .window_preview import WindowPreview
 
     class WindowDelegate(NSObject):
+        def windowDidChangeOcclusionState_(self, notification):
+            self.preview.update(notification.object())
+
+        def webView_didStartProvisionalNavigation_(self, view, navigation):
+            self.preview.clear()
+
         def webView_didFinishNavigation_(self,view,navigation):self.loaded=True
 
         @objc.python_method
@@ -116,6 +123,7 @@ def create_window(address,get_language=lambda:'zh',choose_download=None):
     style=NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
     window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(((0,0),(1200,820)),style,NSBackingStoreBuffered,False)
     window.setTitle_(tr('Stellar Secretary · 知识秘书'));window.setMinSize_((760,560));window.setReleasedWhenClosed_(False)
-    window.setContentView_(view);window.setDelegate_(delegate);window.center();window.setFrameAutosaveName_('SecretaryMainWindow')
+    delegate.preview=WindowPreview(window,view)
+    window.setDelegate_(delegate);window.center();window.setFrameAutosaveName_('SecretaryMainWindow')
     view.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(address+'/?desktop=1')))
     return window,view,delegate
