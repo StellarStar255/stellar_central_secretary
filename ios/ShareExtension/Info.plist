@@ -39,6 +39,21 @@
 	</dict>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<!-- Permit custom trust for paired Tailscale endpoints. Both clients
+		     require HTTPS, pin the desktop certificate and deny redirects. -->
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>100.64.0.0/10</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>fd7a:115c:a1e0::/48</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

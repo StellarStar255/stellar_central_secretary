@@ -83,9 +83,14 @@ Cached transcripts appear immediately, including offline. The phone protects and
 .venv/bin/python scripts/check_mobile_ui.py
 # Create/boot a dedicated simulator named "Stellar Secretary Trial"; synthetic data only.
 .venv/bin/python scripts/check_mobile_ios.py SIMULATOR_UDID
+# With Tailscale running on the Mac, use its IPv4 address for the isolated gateway.
+STELLAR_IOS_TAILSCALE=1 .venv/bin/python scripts/check_mobile_ios.py SIMULATOR_UDID \
+  -only-testing:StellarSecretaryUITests/CompanionUITests/testInterruptedOriginalDownload
 ```
 
 The simulator test runs a loopback control fixture on port 18769 and an authenticated TLS listener with a temporary synthetic knowledge base. It never opens the user's library. Keep screenshots, pairing payloads and generated result bundles outside Git.
+
+The Tailscale test checks iOS transport policy, a rejected TLS handshake, an interrupted transfer and byte-for-byte recovery. It does not simulate roaming between two devices. The app and share extension scope their custom trust exceptions to the Tailscale IPv4 and IPv6 ranges. Companion requests require HTTPS, verify the paired certificate fingerprint and reject redirects.
 
 The native transport fixture additionally checks BLE framing across GATT MTUs and repeated authenticated requests over one pinned TLS connection: `.venv/bin/python scripts/check_wifi_tls.py`.
 

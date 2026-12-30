@@ -1694,7 +1694,7 @@ struct DetailView: View {
         model.stageAppend(appendKey,name:name,data:data);error="";notice=""
     }
     private func open(_ file:PhoneAttachment) async {
-        working=true;downloadDone=0;downloadTotal=0
+        working=true;downloadDone=0;downloadTotal=0;error=""
         defer {working=false;fileTask=nil}
         do {
             let url=try await model.downloadAttachment(file.path,name:file.name,version:file.version,workspace:workspace) {done,total in
@@ -1994,13 +1994,6 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
 }
 
 // Group queries never change the active chat, upload destination or its URLSession.
-private final class GroupPin: PinnedSession, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-}
-
 private struct GroupSource {
     let access: GroupAuthorization
     let pair: PairedMac
@@ -2019,7 +2012,7 @@ private struct GroupSource {
             if !Task.isCancelled && !PairingTLSProbe.isOffline(error) { await access.reject(pair.id) }
             throw error
         }
-        guard let url = URL(string:base+path) else { throw URLError(.badURL) }
+        guard let url = URL(string:base+path),url.scheme=="https" else { throw URLError(.badURL) }
         try Task.checkCancellation()
         var request = URLRequest(url: url)
         request.timeoutInterval = path == "/federation/answer" ? 150 : 20
@@ -2032,7 +2025,7 @@ private struct GroupSource {
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
         config.urlCache = nil
-        return (URLSession(configuration: config, delegate: GroupPin(pair.info.fingerprint), delegateQueue:nil),request)
+        return (URLSession(configuration: config, delegate: PinnedSession(pair.info.fingerprint), delegateQueue:nil),request)
     }
 
     func call(_ path: String, _ body: JSON? = nil) async throws -> JSON {
@@ -2095,14 +2088,18 @@ private struct GroupReading: View {
         defer { loading = false }
         do {
             saved = nil
-            let (session,request) = try await hit.source.request(file.path)
-            defer { session.invalidateAndCancel() }
-            let (temp,response) = try await session.download(for:request)
-            if let code=(response as? HTTPURLResponse)?.statusCode, [401,403].contains(code) {
-                await hit.access.reject(hit.pair.id)
+            problem = ""
+            let temp = try await AttachmentRead.retryOnce { _ in
+                let (session,request) = try await hit.source.request(file.path)
+                defer { session.invalidateAndCancel() }
+                let (url,response) = try await session.download(for:request)
+                if let code=(response as? HTTPURLResponse)?.statusCode, [401,403].contains(code) {
+                    await hit.access.reject(hit.pair.id)
+                }
+                try Task.checkCancellation()
+                try AttachmentRead.validate(url,response:response)
+                return url
             }
-            try Task.checkCancellation()
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             let dir = folder.appendingPathComponent(UUID().uuidString)
             let name = (file.name as NSString).lastPathComponent
             guard !["",".","..","/"].contains(name) else { throw URLError(.badURL) }

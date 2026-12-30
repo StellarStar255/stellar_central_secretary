@@ -480,6 +480,49 @@ final class CompanionUITests: XCTestCase {
         XCTAssertEqual(batch["names"] as? [String], (1...8).map { String(format:"Camera naming fixture-%02d.jpg",$0) })
     }
 
+    @MainActor func testInterruptedOriginalDownload() throws {
+        continueAfterFailure = false
+        let name = try XCTUnwrap(fixture("/prepare-original-export")["name"] as? String)
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]
+        app.launch()
+        clearSavedComputers(app)
+        let pair = try fixture("/pair.json")
+        app.open(URL(string:try XCTUnwrap(pair["url"] as? String))!)
+        XCTAssertTrue(app.staticTexts["请在 Mac 上核对数字并允许配对"].waitForExistence(timeout:20))
+        _ = try fixture("/approve")
+        let search = app.tabBars.buttons["检索"]
+        XCTAssertTrue(search.waitForExistence(timeout:20))
+        search.tap()
+        let reference = app.buttons.containing(NSPredicate(format:"label CONTAINS 'Reference fixture'")).firstMatch
+        XCTAssertTrue(reference.waitForExistence(timeout:10))
+        reference.tap()
+
+        let original = app.buttons["打开原件 · "+name+".png"]
+        XCTAssertTrue(original.waitForExistence(timeout:10))
+        XCTAssertTrue(app.images["图片预览 · "+name+".png"].waitForExistence(timeout:10))
+        let initial = try fixture("/connections")
+        _ = try fixture("/reject-next-tls")
+        app.buttons["打开原件 · "+name+".txt"].tap()
+        XCTAssertTrue(app.buttons["original-save-files"].waitForExistence(timeout:15),app.debugDescription)
+        XCTAssertEqual(try fixture("/connections")["rejected_tls"] as? Int,(initial["rejected_tls"] as? Int ?? 0)+1)
+        app.buttons["关闭"].tap()
+        let before = initial["interrupted"] as? Int ?? 0
+        _ = try fixture("/interrupt-original")
+        original.tap()
+        let save = app.buttons["original-save-photo"]
+        XCTAssertTrue(save.waitForExistence(timeout:20),app.debugDescription)
+        XCTAssertEqual(try fixture("/connections")["interrupted"] as? Int,before+1)
+        XCTAssertEqual(try fixture("/verify-original-cache")["complete"] as? Bool,true)
+        let final = try fixture("/connections")
+        XCTAssertGreaterThanOrEqual(final["direct_originals"] as? Int ?? 0,(initial["direct_originals"] as? Int ?? 0)+2)
+        let requests = final["files"] as? Int
+        app.buttons["关闭"].tap()
+        original.tap()
+        XCTAssertTrue(save.waitForExistence(timeout:5))
+        XCTAssertEqual(try fixture("/connections")["files"] as? Int,requests)
+    }
+
     @MainActor func testSaveOriginalAttachmentToFilesAndPhotos() throws {
         continueAfterFailure = false
         let initialCount = try XCTUnwrap(fixture("/count")["count"] as? Int)

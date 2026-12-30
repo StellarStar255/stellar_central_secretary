@@ -11,9 +11,16 @@ ROOT=Path(__file__).resolve().parent.parent
 if __name__=='__main__':
  with tempfile.TemporaryDirectory(prefix='stellar-ios-fixture-') as folder:
   service=Service(folder);service.archive.configure('codex',False);mobile=service.mobile
+  fixture_host='127.0.0.1'
+  if os.environ.get('STELLAR_IOS_TAILSCALE')=='1':
+   from secretary.mobile import addresses,TAIL_V4
+   import ipaddress
+   fixture_host=next(ip for ip in addresses(include_alternates=True) if ipaddress.ip_address(ip) in TAIL_V4)
   connections={'tls':0,'status':0,'items':0,'files':0};connection_changed=threading.Condition()
   list_gate=threading.Event();list_gate.set()
   file_gate=threading.Event();file_gate.set()
+  interrupt_original=threading.Event()
+  fail_handshake=threading.Event()
   ingest_gate=threading.Event();ingest_gate.set()
   ingest_failure=threading.Event()
   append_gate=threading.Event();append_gate.set()
@@ -41,9 +48,20 @@ if __name__=='__main__':
    base=original_handler()
    class Counting(base):
     def setup(self):
+     if fail_handshake.is_set():
+      import ssl
+      fail_handshake.clear()
+      with connection_changed:connections['rejected_tls']=connections.get('rejected_tls',0)+1
+      # An isolated listener without a certificate rejects this one handshake.
+      self.request.settimeout(3)
+      ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).wrap_socket(self.request,server_side=True)
      super().setup()
      with connection_changed:
       connections['tls']+=1;self.tls_number=connections['tls']
+    def send(self,status,value):
+     if fixture_host!='127.0.0.1' and self.path=='/status' and status==200:
+      value={**value,'urls':[f'https://{fixture_host}:{port}']}
+     return super().send(status,value)
     def do_GET(self):
      if self.path=='/status':
       with connection_changed:
@@ -52,12 +70,22 @@ if __name__=='__main__':
       with connection_changed:connections['items']+=1;connection_changed.notify_all()
       list_gate.wait(timeout=10)
      if '/files/' in self.path:
-      with connection_changed:connections['files']+=1;connection_changed.notify_all()
+      with connection_changed:
+       connections['files']+=1;connection_changed.notify_all()
+       if not self.path.endswith('/preview') and not interrupt_original.is_set() and self.connection.getsockname()[0].removeprefix('::ffff:')==fixture_host:
+        connections['direct_originals']=connections.get('direct_originals',0)+1
       file_gate.wait(timeout=15)
+      if not self.path.endswith('/preview') and interrupt_original.is_set():
+       interrupt_original.clear()
+       with connection_changed:connections['interrupted']=connections.get('interrupted',0)+1
+       self.send_response(200);self.send_header('Content-Length','600000');self.end_headers()
+       self.wfile.write(b'x'*32768);self.wfile.flush()
+       self.close_connection=True
+       return
      super().do_GET()
    return Counting
   mobile.handler=counted_handler
-  mobile.enable(advertise=True,bind='0.0.0.0');port=mobile.server.server_port
+  mobile.enable(advertise=fixture_host=='127.0.0.1',bind='0.0.0.0');port=mobile.server.server_port
   item,_=service.archive.add('Reference fixture','Reference fixture body')
   shared_id='shared-chat-fixture'
   service.chat_history({'activeId':shared_id,'conversations':[{'id':shared_id,'title':'Shared fixture chat','updated':1,'messages':[
@@ -85,12 +113,14 @@ if __name__=='__main__':
            'sources':[{'number':1,'item_id':item,'title':'Reference fixture','text':'Reference fixture body'}],
            'answer_evidence':{'kind':'library','passage_count':1,'history_turns':0,'conditions':[],'pdf_pages':[]}}
 
+  export_fixture={}
+  export_png=Path(folder)/'expected-original.png'
   class Handler(BaseHTTPRequestHandler):
    def log_message(self,*args):pass
    def do_GET(self):
     if self.path=='/pair.json':
      with patch('secretary.mobile.addresses',return_value=['192.168.1.20']):mobile.invitation()
-     info={'v':1,'server_id':mobile.state['server_id'],'name':'Fixture Mac','url':f'https://127.0.0.1:{port}','fingerprint':mobile.fingerprint,'secret':mobile.invite['secret']}
+     info={'v':1,'server_id':mobile.state['server_id'],'name':'Fixture Mac','url':f'https://{fixture_host}:{port}','fingerprint':mobile.fingerprint,'secret':mobile.invite['secret']}
      value={'url':'stellar-secretary://pair?'+urlencode({'data':base64.b64encode(json.dumps(info).encode()).decode()})}
     elif self.path=='/second/pair.json':
      with patch('secretary.mobile.addresses',return_value=['192.168.1.20']):other.invitation()
@@ -145,10 +175,20 @@ if __name__=='__main__':
       images.append(str(path))
      subprocess.run(['xcrun','simctl','addmedia',sys.argv[1],*images],env=env,check=True)
      value={'ok':True}
+    elif self.path=='/reject-next-tls':
+     fail_handshake.set();value={'ok':True}
+    elif self.path=='/interrupt-original':
+     interrupt_original.set();value={'ok':True}
+    elif self.path=='/verify-original-cache':
+     container=Path(subprocess.check_output(['xcrun','simctl','get_app_container',sys.argv[1],'io.github.stellarstar255.secretary.companion','data'],env=env,text=True).strip())
+     cache=container/'Library/Caches/phone-attachments'
+     files=list(cache.glob('*/'+export_fixture['name']+'.png'))
+     value={'complete':len(files)==1 and files[0].read_bytes()==export_png.read_bytes() and not list(cache.glob('.pending-*'))}
+    elif self.path=='/prepare-original-export' and export_fixture:value=export_fixture
     elif self.path=='/prepare-original-export':
      import io
      from PIL import Image
-     image=io.BytesIO();Image.new('RGB',(120,80),'orange').save(image,'PNG')
+     image=io.BytesIO();Image.frombytes('RGB',(480,420),os.urandom(480*420*3)).save(image,'PNG')
      name='stellar-original-'+os.urandom(4).hex()
      export_item=next(entry for entry in service.archive.list() if entry['title']=='Reference fixture')
      service.append_material(export_item['id'],{'expected_updated':export_item['updated'],'attachments':[
@@ -156,7 +196,8 @@ if __name__=='__main__':
       {'name':name+'.png','data':base64.b64encode(image.getvalue()).decode()},
      ],'summarize':False,'read_links':False})
      subprocess.run(['xcrun','simctl','privacy',sys.argv[1],'grant','photos-add','io.github.stellarstar255.secretary.companion'],env=env,check=True)
-     value={'name':name}
+     export_png.write_bytes(image.getvalue())
+     export_fixture['name']=name;value=export_fixture
     elif self.path=='/prepare-detail':
      item=next(item for item in service.archive.list() if item['title']=='Mobile fixture unique note')
      with service.archive.db() as db:db.execute('UPDATE items SET url=? WHERE id=?',('https://example.com/phone-original',item['id']))

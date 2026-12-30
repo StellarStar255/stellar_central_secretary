@@ -177,7 +177,7 @@ final class PairingTLSProbe: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     }
     static func verified(_ endpoint: String, fingerprint: String, timeout: TimeInterval = 8) async throws -> String {
         try Task.checkCancellation()
-        guard let url = URL(string: endpoint + "/pair/status") else { throw PairingCodeError.invalid }
+        guard let url = URL(string: endpoint + "/pair/status"), url.scheme == "https" else { throw PairingCodeError.invalid }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
         configuration.timeoutIntervalForRequest = timeout;configuration.timeoutIntervalForResource = timeout
@@ -189,6 +189,29 @@ final class PairingTLSProbe: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         guard response is HTTPURLResponse else { throw PairingTransportFailure.unreachable }
         try Task.checkCancellation()
         return endpoint
+    }
+}
+
+// Only replay read-only transfers. Never retry a rejected identity, HTTP error,
+// user cancellation or local file operation.
+enum AttachmentRead {
+    @MainActor static func retryOnce<T>(_ attempt: (_ retry: Bool) async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        do { return try await attempt(false) }
+        catch {
+            try Task.checkCancellation()
+            guard PairingTLSProbe.isOffline(error) || (error as? URLError)?.code == .secureConnectionFailed else { throw error }
+            return try await attempt(true)
+        }
+    }
+
+    static func validate(_ file: URL, response: URLResponse?) throws {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let expected = http.expectedContentLength
+        if expected >= 0 {
+            let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize
+            guard let size, Int64(size) == expected else { throw URLError(.networkConnectionLost) }
+        }
     }
 }
 

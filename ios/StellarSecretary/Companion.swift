@@ -49,7 +49,12 @@ struct ModelPrivacy {
     }
 }
 
-class PinnedSession: NSObject, URLSessionDelegate {
+class PinnedSession: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session:URLSession, task:URLSessionTask, willPerformHTTPRedirection response:HTTPURLResponse,
+                    newRequest request:URLRequest, completionHandler:@escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
     let fingerprint: String
     init(_ fingerprint: String) { self.fingerprint = fingerprint.lowercased() }
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
@@ -64,7 +69,7 @@ class PinnedSession: NSObject, URLSessionDelegate {
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
-private final class AttachmentSendProgress: PinnedSession, URLSessionTaskDelegate, @unchecked Sendable {
+private final class AttachmentSendProgress: PinnedSession, @unchecked Sendable {
     let report: @Sendable (Int64, Int64) -> Void
     init(fingerprint: String, report: @escaping @Sendable (Int64, Int64) -> Void) {
         self.report = report
@@ -108,8 +113,8 @@ private final class AttachmentTransfer: PinnedSession, URLSessionDownloadDelegat
         progress(totalBytesWritten,totalBytesExpectedToWrite)
     }
     func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didFinishDownloadingTo location:URL) {
-        guard (downloadTask.response as? HTTPURLResponse)?.statusCode==200 else {finish(.failure(URLError(.badServerResponse)));return}
         do {
+            try AttachmentRead.validate(location,response:downloadTask.response)
             try FileManager.default.moveItem(at:location,to:destination)
             try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:destination.path)
             finish(.success(destination))
@@ -472,7 +477,7 @@ struct RecordAppend {
         }
         let chatFiles = body?["attachment"] != nil || body?["attachments"] != nil
         let route = protectedWrite ? (chatFiles ? "/privacy-v2" : "/privacy-v1") + path : path
-        guard let pair = pair ?? paired, let url = URL(string:(endpoint ?? sessionEndpoint) + route), let session else { throw NSError(domain:"Companion",code:1,userInfo:[NSLocalizedDescriptionKey:"请先扫码配对"]) }
+        guard let pair = pair ?? paired, let url = URL(string:(endpoint ?? sessionEndpoint) + route), url.scheme=="https", let session else { throw NSError(domain:"Companion",code:1,userInfo:[NSLocalizedDescriptionKey:"请先扫码配对"]) }
         guard pair.id == (candidate ?? paired)?.id else {throw CancellationError()}
         let alternateSession = endpoint.map { _ in pinnedSession(pair) }
         defer { alternateSession?.invalidateAndCancel() }
@@ -520,7 +525,7 @@ struct RecordAppend {
         return result
     }
     private func pollUpload(address:String,pair:PairedMac,attempt:String,key:String) async {
-        guard let url=URL(string:address+"/upload-progress/"+attempt) else { return }
+        guard let url=URL(string:address+"/upload-progress/"+attempt),url.scheme=="https" else { return }
         let session=pinnedSession(pair)
         defer { session.invalidateAndCancel() }
         var request=URLRequest(url:url,timeoutInterval:4)
@@ -1286,20 +1291,43 @@ struct RecordAppend {
     private var attachmentCacheFolder:URL {FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("phone-attachments",isDirectory:true)}
     func downloadAttachment(_ path:String,name:String,version:String,workspace:String,progress:@escaping @Sendable(Int64,Int64)->Void) async throws -> URL {
         guard workspace==workspaceID,candidate==nil else {throw CancellationError()}
-        guard let pair=paired,path.hasPrefix("/items/"),let url=URL(string:sessionEndpoint+path) else {throw URLError(.badURL)}
+        guard let pair=paired,path.hasPrefix("/items/") else {throw URLError(.badURL)}
         activeWrites += 1;defer {activeWrites -= 1}
         let key=SHA256.hash(data:Data((pair.info.server_id+pair.info.fingerprint+path+version).utf8)).map {String(format:"%02x",$0)}.joined()
         let folder=attachmentCacheFolder.appendingPathComponent(key,isDirectory:true)
         let target=folder.appendingPathComponent(URL(fileURLWithPath:name).lastPathComponent)
         if FileManager.default.fileExists(atPath:target.path) {return target}
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        var request=URLRequest(url:url);request.setValue("Bearer "+pair.credential,forHTTPHeaderField:"Authorization");request.timeoutInterval=120
         let staging=attachmentCacheFolder.appendingPathComponent(".pending-"+UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:staging,withIntermediateDirectories:true)
         let incoming=staging.appendingPathComponent(target.lastPathComponent)
-        let transfer=AttachmentTransfer(pin:pair.info.fingerprint,destination:incoming,progress:progress)
+        let generation = deviceGeneration
+        func checkWorkspace() throws {
+            try Task.checkCancellation()
+            guard generation == deviceGeneration, workspace == workspaceID, candidate == nil,
+                  paired?.credential == pair.credential else { throw CancellationError() }
+        }
         do {
-            _ = try await transfer.run(request)
+            try await AttachmentRead.retryOnce { retry in
+                try checkWorkspace()
+                var endpoint = sessionEndpoint
+                if retry || endpoint.isEmpty {
+                    progress(0,0)
+                    // The main connection may have roamed while this download was active.
+                    // Probe without credentials and leave chat and upload sessions untouched.
+                    var routes = pair.info.probeURLs(discovered:discoveredURLs)
+                    if !endpoint.isEmpty && !routes.contains(endpoint) { routes.insert(endpoint,at:0) }
+                    endpoint = try await PairingTLSProbe.verifiedRoute(routes,fingerprint:pair.info.fingerprint,timeout:6)
+                    try checkWorkspace()
+                }
+                guard let url = URL(string:endpoint+path), url.scheme == "https" else { throw URLError(.badURL) }
+                var request = URLRequest(url:url)
+                request.setValue("Bearer "+pair.credential,forHTTPHeaderField:"Authorization")
+                request.timeoutInterval = 120
+                let transfer = AttachmentTransfer(pin:pair.info.fingerprint,destination:incoming,progress:progress)
+                _ = try await transfer.run(request)
+            }
+            try checkWorkspace()
             try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
             if !FileManager.default.fileExists(atPath:target.path) {try FileManager.default.moveItem(at:incoming,to:target)}
             try? FileManager.default.removeItem(at:staging)

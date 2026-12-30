@@ -3,6 +3,59 @@ import XCTest
 final class PairingCodeTests: XCTestCase {
     func value() -> [String: Any] { ["v":1,"server_id":String(repeating:"a",count:32),"name":"Fixture Mac","url":"https://192.0.2.20:8769","fingerprint":String(repeating:"b",count:64),"secret":String(repeating:"c",count:43)] }
     func json(_ object: [String: Any]) throws -> String { String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)! }
+    func testTailscaleCustomTrustIsScopedToBothClients() throws {
+        let root = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+        for target in ["StellarSecretary","ShareExtension"] {
+            let data = try Data(contentsOf:root.appendingPathComponent(target+"/Info.plist"))
+            let plist = try PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any]
+            let ats = try XCTUnwrap(plist?["NSAppTransportSecurity"] as? [String:Any])
+            XCTAssertNotEqual(ats["NSAllowsArbitraryLoads"] as? Bool,true)
+            let exceptions = try XCTUnwrap(ats["NSExceptionDomains"] as? [String:[String:Bool]])
+            XCTAssertEqual(Set(exceptions.keys),["100.64.0.0/10","fd7a:115c:a1e0::/48"])
+            for rules in exceptions.values { XCTAssertEqual(rules,["NSExceptionAllowsInsecureHTTPLoads":true]) }
+        }
+    }
+
+    @MainActor func testAttachmentRetriesOnlyTransientReadsOnce() async throws {
+        for code in [URLError.Code.secureConnectionFailed, .networkConnectionLost, .timedOut] {
+            var calls = [Bool]()
+            let result = try await AttachmentRead.retryOnce { retry in
+                calls.append(retry)
+                if !retry { throw URLError(code) }
+                return "complete"
+            }
+            XCTAssertEqual(result,"complete")
+            XCTAssertEqual(calls,[false,true])
+        }
+        for code in [URLError.Code.serverCertificateUntrusted, .serverCertificateHasBadDate,
+                     .cancelled, .badServerResponse, .cannotWriteToFile, .secureConnectionFailed] {
+            var calls = 0
+            do {
+                try await AttachmentRead.retryOnce { _ -> Void in
+                    calls += 1
+                    throw URLError(code)
+                }
+                XCTFail("A failed download cannot succeed")
+            } catch { XCTAssertEqual((error as? URLError)?.code,code) }
+            XCTAssertEqual(calls,code == .secureConnectionFailed ? 2 : 1)
+        }
+    }
+
+    func testAttachmentRequiresCompleteResponse() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:file) }
+        try Data([1,2,3]).write(to:file)
+        let url = try XCTUnwrap(URL(string:"https://example.invalid/image.png"))
+        func response(_ code:Int,_ bytes:Int) -> HTTPURLResponse? {
+            HTTPURLResponse(url:url,statusCode:code,httpVersion:"HTTP/1.1",headerFields:["Content-Length":String(bytes)])
+        }
+        try AttachmentRead.validate(file,response:response(200,3))
+        XCTAssertThrowsError(try AttachmentRead.validate(file,response:response(200,4)))
+        for code in [206,302,401,403] {
+            XCTAssertThrowsError(try AttachmentRead.validate(file,response:response(code,3)))
+        }
+    }
+
     func testRemoteAddressesSurviveBonjourFlood() throws {
         var code = value()
         let v4 = "https://100.64.0.1:8769", v6 = "https://[fd7a:115c:a1e0::9]:8769"
