@@ -1471,10 +1471,39 @@ function bindLibrarySearchHistory(){
    if(Array.isArray(saved))for(const row of saved){
     if(typeof row?.value!=='string'||!row.value.trim()||row.value.length>300||!Array.isArray(row.times))continue;
     const times=row.times.filter(time=>Number.isFinite(time)&&time>now-windowMs&&time<=now);
-    if(times.length)usage.set(normalize(row.value),{value:row.value,times});
+    if(times.length)usage.set(normalize(row.value),{value:row.value,times,position:row.position});
    }
   }catch{}
   return usage;
+ }
+ // The array order is the shared order for the next opening. Each open
+ // window keeps its own order while counts, additions and removals sync.
+ let visibleOrder=[];
+ function saveUsage(rows){
+  try{
+   if(rows.length)localStorage.setItem(usageKey,JSON.stringify(rows.map((row,position)=>({...row,position}))));
+   else localStorage.removeItem(usageKey);
+  }catch{}
+ }
+ function openTerms(){
+  const usage=readUsage(),rows=[...usage.values()];
+  // Older versions stored insertion order but displayed frequency and recency.
+  const migrate=rows.length>0&&rows[0].position===undefined;
+  if(migrate)rows.sort((a,b)=>b.times.length-a.times.length||b.times.at(-1)-a.times.at(-1));
+  let moved=false;
+  for(let i=1;i<rows.length;i++){
+   const row=rows[i];
+   let j=i;
+   while(j>0&&row.times.length>=rows[j-1].times.length+3){
+    rows[j]=rows[j-1];
+    moved=true;
+    j--;
+   }
+   rows[j]=row;
+  }
+  if(migrate||moved)saveUsage(rows);
+  visibleOrder=rows.map(row=>normalize(row.value));
+  renderTerms(usage);
  }
  function fitTerms(){
   if(!strip.clientWidth)return;
@@ -1491,10 +1520,13 @@ function bindLibrarySearchHistory(){
  function renderTerms(usage){
   nextExpiry=Infinity;
   for(const {times} of usage.values())nextExpiry=Math.min(nextExpiry,times[0]+windowMs);
-  const rows=[...usage.values()].sort((a,b)=>b.times.length-a.times.length||b.times.at(-1)-a.times.at(-1));
+  const order=new Set(visibleOrder.filter(key=>usage.has(key)));
+  for(const key of usage.keys())order.add(key);
+  visibleOrder=[...order];
+  const rows=visibleOrder.slice(0,50).map(key=>usage.get(key));
   strip.hidden=!rows.length;
   strip.replaceChildren();
-  for(const {value,times} of rows.slice(0,50)){
+  for(const {value,times} of rows){
    const chip=document.createElement('span'),button=document.createElement('button'),del=document.createElement('button');
    chip.className='frequent-term';
    button.type=del.type='button';
@@ -1522,11 +1554,8 @@ function bindLibrarySearchHistory(){
  }
  recent=readRecent();
  function persist(usage){
-  try{
-   if(usage.size)localStorage.setItem(usageKey,JSON.stringify([...usage.values()]));
-   else localStorage.removeItem(usageKey);
-   localStorage.setItem(storage,JSON.stringify(recent));
-  }catch{}
+  saveUsage([...usage.values()]);
+  try{localStorage.setItem(storage,JSON.stringify(recent))}catch{}
   toggle.hidden=!recent.length;
   renderTerms(usage);
  }
@@ -1686,7 +1715,7 @@ function bindLibrarySearchHistory(){
   }else return;
   event.preventDefault();event.stopPropagation();
  });
- return {invalidateTitles(query){
+ return {openTerms,invalidateTitles(query){
   if(!resultTitles.length)return;
   resultTitles=[];
   if(editing&&!menu.hidden&&query===lastResult)show();
@@ -1816,7 +1845,7 @@ $('#library-clear-filters').onclick=$('#library-clear-result-filters').onclick=(
  $('#result-count').focus({preventScroll:true});
  void renderLibrary().catch(error=>toast(error.message));
 };
-async function openLibrary(){document.body.classList.remove('mobile-sidebar');showLibraryView(false);$('#library-dialog').showModal();await renderLibrary();$('#search').focus()}
+async function openLibrary(){document.body.classList.remove('mobile-sidebar');showLibraryView(false);$('#library-dialog').showModal();librarySearchHistory?.openTerms();await renderLibrary();$('#search').focus()}
 async function toggleLibrary(){
  const dialog=$('#library-dialog');
  if(dialog.open){
