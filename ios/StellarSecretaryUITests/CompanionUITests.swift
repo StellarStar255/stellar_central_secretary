@@ -521,6 +521,11 @@ final class CompanionUITests: XCTestCase {
         original.tap()
         XCTAssertTrue(save.waitForExistence(timeout:5))
         XCTAssertEqual(try fixture("/connections")["files"] as? Int,requests)
+        app.buttons["关闭"].tap()
+        XCTAssertEqual(try fixture("/truncate-original-cache")["complete"] as? Bool,false)
+        original.tap()
+        XCTAssertTrue(save.waitForExistence(timeout:10))
+        XCTAssertEqual(try fixture("/verify-original-cache")["complete"] as? Bool,true)
     }
 
     @MainActor func testSaveOriginalAttachmentToFilesAndPhotos() throws {

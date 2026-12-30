@@ -452,6 +452,17 @@ class Mobile:
             def finish(self):
                 try:super().finish()
                 finally:self.connection.close()
+            def send_attachment(self,stream):
+                # A slow relay can block one TLS write beyond the idle request timeout.
+                idle=self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(120)
+                    while chunk:=stream.read(16*1024):self.wfile.write(chunk)
+                except OSError:
+                    # Headers are already sent. A second HTTP response would corrupt the file.
+                    self.close_connection=True
+                finally:
+                    self.connection.settimeout(idle)
             def send(self,status,value):
                 if status>=400:self.close_connection=True
                 data=json.dumps(value,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Connection','close' if self.close_connection else 'keep-alive');self.end_headers()
@@ -580,11 +591,10 @@ class Mobile:
                             archive=manager.service.archive.root/'files'/(file_match[2] if file_match[2]!='base' else file_match[1])
                             stat=archive.stat();key=digest(file_match[1]+('' if file_match[2]=='base' else file_match[2])+file['id']+str(stat.st_mtime_ns)+str(stat.st_size))
                             data=mobile_preview.render(source,manager.root/'previews',key)
-                            self.send_response(200);self.send_header('Content-Type','image/jpeg');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
+                            self.send_response(200);self.send_header('Content-Type','image/jpeg');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.send_attachment(io.BytesIO(data));return
                         from urllib.parse import quote
                         self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Content-Length',str(size));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(file['name'],safe=''));self.end_headers()
-                        with source.open('rb') as stream:
-                            while chunk:=stream.read(64*1024):self.wfile.write(chunk)
+                        with source.open('rb') as stream:self.send_attachment(stream)
                         return
                     edit_match=re.fullmatch(r'/items/([a-f0-9]{32})/(metadata|attachments)',parsed.path)
                     if post and edit_match:

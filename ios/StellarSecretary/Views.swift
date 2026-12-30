@@ -1271,9 +1271,10 @@ struct LibraryView: View {
 }
 private struct PhoneAttachment: Identifiable {
     let id:String;let name:String;let path:String;let previewPath:String;let version:String;let size:Int64
+    var originalSize:Int64? {size >= 0 ? size : nil}
     init(_ value:[String:Any]) {
         id=value["path"] as? String ?? "";name=value["name"] as? String ?? "附件";path=id
-        previewPath=value["preview_path"] as? String ?? "";version=value["version"] as? String ?? "";size=(value["size"] as? NSNumber)?.int64Value ?? 0
+        previewPath=value["preview_path"] as? String ?? "";version=value["version"] as? String ?? "";size=(value["size"] as? NSNumber)?.int64Value ?? -1
     }
 }
 private struct PhoneLink: Identifiable {
@@ -1697,7 +1698,7 @@ struct DetailView: View {
         working=true;downloadDone=0;downloadTotal=0;error=""
         defer {working=false;fileTask=nil}
         do {
-            let url=try await model.downloadAttachment(file.path,name:file.name,version:file.version,workspace:workspace) {done,total in
+            let url=try await model.downloadAttachment(file.path,name:file.name,version:file.version,workspace:workspace,originalSize:file.originalSize) {done,total in
                 Task {@MainActor in downloadDone=done;downloadTotal=total}
             }
             guard !Task.isCancelled else {return}
@@ -2097,7 +2098,7 @@ private struct GroupReading: View {
                     await hit.access.reject(hit.pair.id)
                 }
                 try Task.checkCancellation()
-                try AttachmentRead.validate(url,response:response)
+                try AttachmentRead.validate(url,response:response,originalSize:file.originalSize)
                 return url
             }
             let dir = folder.appendingPathComponent(UUID().uuidString)

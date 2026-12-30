@@ -179,10 +179,13 @@ if __name__=='__main__':
      fail_handshake.set();value={'ok':True}
     elif self.path=='/interrupt-original':
      interrupt_original.set();value={'ok':True}
-    elif self.path=='/verify-original-cache':
+    elif self.path in ('/verify-original-cache','/truncate-original-cache'):
      container=Path(subprocess.check_output(['xcrun','simctl','get_app_container',sys.argv[1],'io.github.stellarstar255.secretary.companion','data'],env=env,text=True).strip())
      cache=container/'Library/Caches/phone-attachments'
      files=list(cache.glob('*/'+export_fixture['name']+'.png'))
+     if self.path=='/truncate-original-cache':
+      assert len(files)==1 and not files[0].is_symlink()
+      files[0].write_bytes(export_png.read_bytes()[:32768])
      value={'complete':len(files)==1 and files[0].read_bytes()==export_png.read_bytes() and not list(cache.glob('.pending-*'))}
     elif self.path=='/prepare-original-export' and export_fixture:value=export_fixture
     elif self.path=='/prepare-original-export':

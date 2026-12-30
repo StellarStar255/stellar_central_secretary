@@ -205,13 +205,18 @@ enum AttachmentRead {
         }
     }
 
-    static func validate(_ file: URL, response: URLResponse?) throws {
+    static func complete(_ file: URL, size: Int64?) throws -> Bool {
+        let values = try file.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])
+        guard values.isRegularFile == true, let count = values.fileSize else { return false }
+        return size == nil || Int64(count) == size
+    }
+
+    static func validate(_ file: URL, response: URLResponse?, originalSize: Int64? = nil) throws {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
-        let expected = http.expectedContentLength
-        if expected >= 0 {
-            let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize
-            guard let size, Int64(size) == expected else { throw URLError(.networkConnectionLost) }
-        }
+        let length = http.expectedContentLength
+        if let originalSize, length >= 0, length != originalSize { throw URLError(.badServerResponse) }
+        guard let expected = originalSize ?? (length >= 0 ? length : nil),
+              try complete(file,size:expected) else { throw URLError(.networkConnectionLost) }
     }
 }
 

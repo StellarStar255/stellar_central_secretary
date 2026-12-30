@@ -416,6 +416,27 @@ class MobileTest(unittest.TestCase):
   self.s.trash_item(ident)
   self.assertEqual(self.request(download,credential=self.credential)[0],400)
 
+ def test_slow_attachment_writes_restore_idle_timeout_and_close_on_interrupt(self):
+  import io
+  from unittest.mock import Mock
+  handler=self.m.handler()
+  conn=Mock();conn.gettimeout.return_value=20
+  response=Mock(connection=conn,close_connection=False)
+  payload=b'x'*100000
+  def slow_write(chunk):
+   if conn.settimeout.call_args.args[0]<=20:raise TimeoutError()
+   return len(chunk)
+  response.wfile.write.side_effect=slow_write
+  handler.send_attachment(response,io.BytesIO(payload))
+  self.assertFalse(response.close_connection)
+  self.assertEqual(b''.join(c.args[0] for c in response.wfile.write.call_args_list),payload)
+  conn.settimeout.assert_called_with(20)
+  response.wfile.write.side_effect=TimeoutError()
+  handler.send_attachment(response,io.BytesIO(payload))
+  self.assertTrue(response.close_connection)
+  response.send.assert_not_called()
+  conn.settimeout.assert_called_with(20)
+
  def test_mobile_image_preview_is_small_cached_and_original_stays_identical(self):
   import io,hashlib
   from PIL import Image

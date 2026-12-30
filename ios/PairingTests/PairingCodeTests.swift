@@ -50,6 +50,12 @@ final class PairingCodeTests: XCTestCase {
             HTTPURLResponse(url:url,statusCode:code,httpVersion:"HTTP/1.1",headerFields:["Content-Length":String(bytes)])
         }
         try AttachmentRead.validate(file,response:response(200,3))
+        XCTAssertTrue(try AttachmentRead.complete(file,size:3))
+        XCTAssertFalse(try AttachmentRead.complete(file,size:4))
+        XCTAssertThrowsError(try AttachmentRead.validate(file,response:response(200,3),originalSize:4))
+        let noLength = HTTPURLResponse(url:url,statusCode:200,httpVersion:"HTTP/1.1",headerFields:[:])
+        try AttachmentRead.validate(file,response:noLength,originalSize:3)
+        XCTAssertThrowsError(try AttachmentRead.validate(file,response:noLength,originalSize:4))
         XCTAssertThrowsError(try AttachmentRead.validate(file,response:response(200,4)))
         for code in [206,302,401,403] {
             XCTAssertThrowsError(try AttachmentRead.validate(file,response:response(code,3)))

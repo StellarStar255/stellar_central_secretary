@@ -90,8 +90,10 @@ private final class AttachmentTransfer: PinnedSession, URLSessionDownloadDelegat
     private var transferSession:URLSession?
     private var cancelled=false
     private let destination:URL
+    private let originalSize:Int64?
     private let progress:@Sendable(Int64,Int64)->Void
-    init(pin:String,destination:URL,progress:@escaping @Sendable(Int64,Int64)->Void) {
+    init(pin:String,destination:URL,originalSize:Int64?,progress:@escaping @Sendable(Int64,Int64)->Void) {
+        self.originalSize=originalSize
         self.destination=destination;self.progress=progress;super.init(pin)
     }
     func run(_ request:URLRequest) async throws -> URL {
@@ -114,7 +116,7 @@ private final class AttachmentTransfer: PinnedSession, URLSessionDownloadDelegat
     }
     func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didFinishDownloadingTo location:URL) {
         do {
-            try AttachmentRead.validate(location,response:downloadTask.response)
+            try AttachmentRead.validate(location,response:downloadTask.response,originalSize:originalSize)
             try FileManager.default.moveItem(at:location,to:destination)
             try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:destination.path)
             finish(.success(destination))
@@ -1288,15 +1290,33 @@ struct RecordAppend {
         let value=try await request("/items/"+id+"/attachments",body:["filename":name,"data":data,"expected_updated":updated,"request_id":requestID],using:pair,timeout:route.timeout,endpoint:route.endpoint,sent:sender)
         return acceptEditedItem(value)
     }
-    private var attachmentCacheFolder:URL {FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("phone-attachments",isDirectory:true)}
-    func downloadAttachment(_ path:String,name:String,version:String,workspace:String,progress:@escaping @Sendable(Int64,Int64)->Void) async throws -> URL {
+    // Foreground transfers cannot survive process termination. Sweep once, before
+    // this process creates any staging folders, so concurrent downloads stay safe.
+    private static let attachmentCacheRoot:URL = {
+        let fm=FileManager.default
+        let root=fm.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("phone-attachments",isDirectory:true)
+        for entry in (try? fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)) ?? [] {
+            let name=entry.lastPathComponent
+            if name.hasPrefix(".pending-"), UUID(uuidString:String(name.dropFirst(".pending-".count))) != nil {
+                try? fm.removeItem(at:entry)
+            }
+        }
+        return root
+    }()
+    private var attachmentCacheFolder:URL {Self.attachmentCacheRoot}
+    func downloadAttachment(_ path:String,name:String,version:String,workspace:String,originalSize:Int64?=nil,progress:@escaping @Sendable(Int64,Int64)->Void) async throws -> URL {
         guard workspace==workspaceID,candidate==nil else {throw CancellationError()}
         guard let pair=paired,path.hasPrefix("/items/") else {throw URLError(.badURL)}
         activeWrites += 1;defer {activeWrites -= 1}
         let key=SHA256.hash(data:Data((pair.info.server_id+pair.info.fingerprint+path+version).utf8)).map {String(format:"%02x",$0)}.joined()
         let folder=attachmentCacheFolder.appendingPathComponent(key,isDirectory:true)
         let target=folder.appendingPathComponent(URL(fileURLWithPath:name).lastPathComponent)
-        if FileManager.default.fileExists(atPath:target.path) {return target}
+        if FileManager.default.fileExists(atPath:target.path) {
+            if try AttachmentRead.complete(target,size:originalSize) {return target}
+            // Only discard a truncated cache file, never a directory or the server original.
+            guard try target.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true else {throw URLError(.badURL)}
+            try FileManager.default.removeItem(at:target)
+        }
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         let staging=attachmentCacheFolder.appendingPathComponent(".pending-"+UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:staging,withIntermediateDirectories:true)
@@ -1324,7 +1344,7 @@ struct RecordAppend {
                 var request = URLRequest(url:url)
                 request.setValue("Bearer "+pair.credential,forHTTPHeaderField:"Authorization")
                 request.timeoutInterval = 120
-                let transfer = AttachmentTransfer(pin:pair.info.fingerprint,destination:incoming,progress:progress)
+                let transfer = AttachmentTransfer(pin:pair.info.fingerprint,destination:incoming,originalSize:originalSize,progress:progress)
                 _ = try await transfer.run(request)
             }
             try checkWorkspace()
