@@ -1723,5 +1723,19 @@
   "关闭并重新扫描": "Close and rescan",
   "没有网站离线缓存。": "No offline website cache.",
   "将关闭此专用浏览器的所有标签页。请先保存工作，登录资料会保留。": "All tabs in this capture browser will close. Save your work first. Sign-in data will be kept.",
-  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Could not close automatically. Quit this capture browser manually and scan again."
+  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Could not close automatically. Quit this capture browser manually and scan again.",
+  "已归档": "Saved to library",
+  "已确认归档": "Confirmed in library",
+  "未找到对应的归档记录。": "No matching record found.",
+  "已归档的安排": "Saved plans",
+  "请选择要确认的修改。": "Review the proposed changes.",
+  "无法确定是哪条记录，请补充日期或内容。": "Specify the date or details to identify the record.",
+  "要把这条消息保存到知识库吗？": "Save this message to the library?",
+  "未作更改": "No changes made",
+  "已修改": "Updated",
+  "确认归档": "Save to library",
+  "确认修改": "Confirm change",
+  "撤销归档": "Undo save",
+  "撤销修改": "Undo change",
+  "明确的安排和偏好会自动归档，可撤销。": "Clear plans and preferences are saved automatically. You can undo this."
 }

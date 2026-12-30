@@ -468,7 +468,7 @@ function renderChat(scroll=true){
  updateInputMode();renderConversationBasis(chat);
  const container=$('#chat-scroll');const atBottom=container.scrollHeight-container.scrollTop-container.clientHeight<120;
  $('#workspace').classList.toggle('empty',messages.length===0);
- const markup=messages.map(m=>`<article class="message ${m.role} ${m.pending?'pending':''} ${m.error?'error':''}" data-message="${esc(m.id)}">${m.role==='assistant'?'<div class="assistant-label"><span>✳</span>Secretary</div>':''}${m.files?.length?`<div class="user-files">${m.files.map(f=>`<span>▧ ${esc(f)}</span>`).join('')}</div>`:''}${m.images?.length&&globalThis.StellarBundles?StellarBundles.chatImages(m.images):''}${m.text?`<div class="message-body ${m.role==='assistant'&&!m.pending&&!m.error&&m.sources?.length?'answer-prose':''}">${m.role==='assistant'&&!m.pending&&!m.error&&m.sources?.length?readerMarkdown(m.text):plainTextLinks(m.text)}</div>`:''}${m.trashedDuplicate?`<div class="archive-recovery"><button class="secondary" data-restore-duplicate="${esc(m.id)}" ${m.restoringDuplicate?'disabled':''}>${esc(t('恢复原归档'))}</button></div>`:''}${questionProgress(m)}${m.retrievalNotice?`<p class="muted">${esc(t(m.retrievalNotice))}</p>`:''}${(m.items||[]).map(m.externalArchive&&!m.id.startsWith('mobile-')?externalArchiveCard:archiveCard).join('')}${answerSources(m).length?`<div class="source-list">${answerSources(m).map(sourceCard).join('')}</div>`:''}${m.role==='assistant'&&!m.pending?ui`<div class="message-tools"><button data-copy="${esc(m.id)}">复制回答</button>${m.questionId&&(m.sources?.length||m.retryable)?`<button data-recheck="${esc(m.id)}">${esc(t(m.retryable?'重试回答':'重新核对'))}</button>`:''}</div>`:''}${catalogPager(m)}${answerEvidence(m)}${answerTiming(m)}</article>`);
+ const markup=messages.map(m=>`<article class="message ${m.role} ${m.pending?'pending':''} ${m.error?'error':''}" data-message="${esc(m.id)}">${m.role==='assistant'?'<div class="assistant-label"><span>✳</span>Secretary</div>':''}${m.files?.length?`<div class="user-files">${m.files.map(f=>`<span>▧ ${esc(f)}</span>`).join('')}</div>`:''}${m.images?.length&&globalThis.StellarBundles?StellarBundles.chatImages(m.images):''}${m.text?`<div class="message-body ${m.role==='assistant'&&!m.pending&&!m.error&&m.sources?.length?'answer-prose':''}">${m.role==='assistant'&&!m.pending&&!m.error&&m.sources?.length?readerMarkdown(m.text):plainTextLinks(m.text)}</div>`:''}${m.trashedDuplicate?`<div class="archive-recovery"><button class="secondary" data-restore-duplicate="${esc(m.id)}" ${m.restoringDuplicate?'disabled':''}>${esc(t('恢复原归档'))}</button></div>`:''}${noteActions(m)}${questionProgress(m)}${m.retrievalNotice?`<p class="muted">${esc(t(m.retrievalNotice))}</p>`:''}${(m.items||[]).map(m.externalArchive&&!m.id.startsWith('mobile-')?externalArchiveCard:archiveCard).join('')}${answerSources(m).length?`<div class="source-list">${answerSources(m).map(sourceCard).join('')}</div>`:''}${m.role==='assistant'&&!m.pending?ui`<div class="message-tools"><button data-copy="${esc(m.id)}">复制回答</button>${m.questionId&&(m.sources?.length||m.retryable)?`<button data-recheck="${esc(m.id)}">${esc(t(m.retryable?'重试回答':'重新核对'))}</button>`:''}</div>`:''}${catalogPager(m)}${answerEvidence(m)}${answerTiming(m)}</article>`);
  const list=$('#messages'),nextMarkup=new Map(messages.map((message,index)=>[message.id,markup[index]]));
  let changed=false;
  for(const node of [...list.children]){
@@ -491,7 +491,7 @@ function renderChat(scroll=true){
  });
  messageMarkup=nextMarkup;updateSummaryProgress();
  if(!changed)return;
- bindCatalogPages(chat);bindRechecks(chat);bindArchiveRecovery(chat);bindInlineCitations(chat);bindDetails($('#messages'),[...allItems,...messages.flatMap(m=>answerSources(m).map(source=>({...source,id:source.item_id})))]);$('#messages').querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{const message=messages.find(m=>m.id===b.dataset.copy);navigator.clipboard.writeText(message.text).then(()=>toast(t('已复制'))).catch(()=>toast(t('复制失败，请手动选择文字')))});
+ bindCatalogPages(chat);bindRechecks(chat);bindArchiveRecovery(chat);bindNoteActions(chat);bindInlineCitations(chat);bindDetails($('#messages'),[...allItems,...messages.flatMap(m=>answerSources(m).map(source=>({...source,id:source.item_id})))]);$('#messages').querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{const message=messages.find(m=>m.id===b.dataset.copy);navigator.clipboard.writeText(message.text).then(()=>toast(t('已复制'))).catch(()=>toast(t('复制失败，请手动选择文字')))});
  if(scroll||atBottom)container.scrollTop=container.scrollHeight;
 }
 function addMessage(chat,role,text,extras={}){const message={id:uid(),role,text,createdAt:new Date().toISOString(),...extras};chat.messages.push(message);chat.updated=Date.now();saveChats();if(chat.id===activeId)renderChat();return message}
@@ -2030,6 +2030,9 @@ function updateInputMode(){
  const mode=$('#input-mode').value,archive=$('#archive-only').checked===true,note=mode==='note',library=mode==='library',dialogue=mode==='auto'&&hasKnowledgeContext();
  $('#message-input').placeholder=t(archive||note?'归档模式：输入要保存的文字或添加附件…':library||dialogue?'继续提问、补充条件或纠正上一条回答…':'发送消息、粘贴图片或链接，或拖入文件…');
  $('#composer-hint').textContent=t(archive?'仅归档已开启：当前消息只保存，不会回答。关闭此开关可继续对话。':note?'归档模式：当前文字保存为笔记，不进行问答。':mode==='group'?'组合归档：本次文字、链接和附件保存为一份资料。':library?'知识库对话：结合最近对话检索已存资料，回答附来源。只发送链接或附件会直接归档。':dialogue?'对话进行中：可以继续追问。写明日期的生日备注会自动归档。':'自动识别：开始问答后持续对话；普通资料和命令可归档，不会执行命令。');
+ if(!archive&&(library||mode==='auto')&&latestStatus?.capabilities?.note_intent){
+  $('#composer-hint').textContent+=' '+t('明确的安排和偏好会自动归档，可撤销。');
+ }
  $('#composer-hint').classList.toggle('archive-mode-hint',archive||note);
  $('#resume-conversation').hidden=!(archive||note);
  $('#send-button').title=t(archive||note?'仅保存当前消息，不进行问答':'发送 (Enter)');
@@ -2267,16 +2270,85 @@ function resolveInputMode(text,mode,hasFiles=false,followup=false){
  return mode;
 }
 
+// Keep knowledge questions separate from local note actions. Never feed a
+// generated answer back as the text of a proposed note.
+function noteHistory(chat,current){
+ const turns=[],messages=chat.messages;
+ for(let i=messages.indexOf(current)-1;i>=0&&turns.length<12;i--){
+  const message=messages[i];
+  if(message.role!=='user'||message.files?.length||(message.text||'').length>300)continue;
+  const reply=messages[i+1];
+  turns.push({text:message.text,createdAt:message.createdAt,items:reply?.role==='assistant'&&!['agenda','lookup'].includes(reply.noteKind)?reply.items?.slice(0,10):[]});
+ }
+ return turns;
+}
+function noteActions(message){
+ const actions=message.noteChoices;
+ if(!Array.isArray(actions)||message.role!=='assistant')return '';
+ return '<div class="archive-recovery">'+actions.map((action,index)=>
+  '<button class="secondary" data-note-choice="'+esc(message.id)+'" data-option="'+index+'">'+esc(t(action.label))+'</button>'
+ ).join('')+'</div>';
+}
+function showDecision(chat,message,result){
+ const titles={saved:'已归档',lookup:'已归档',duplicate:'这份资料已经在知识库里了，可以直接打开查看。',found:'已确认归档',missing:'未找到对应的归档记录。',agenda:'已归档的安排',change:'请选择要确认的修改。',unclear:'无法确定是哪条记录，请补充日期或内容。',clarify:'要把这条消息保存到知识库吗？',dismiss:'未作更改',edited:'已修改',undone:'已移到回收站'};
+ const choices=[],lines=[t(titles[result.kind])];
+ if(result.day)lines.push(result.day);
+ if(result.kind==='agenda'&&!result.total)lines.push(t(titles.missing));
+ if(result.total>result.lines?.length)lines.push(result.lines.length+' / '+result.total);
+ lines.push(...result.lines||[]);
+ if(result.offer){
+  lines.push(result.offer);
+  choices.push({label:'确认归档',action:'save',text:result.offer,reference:result.reference});
+ }
+ if(result.options)for(const [i,option] of result.options.entries()){
+  lines.push((i+1)+'. '+option.before+' → '+option.text);
+  choices.push({label:t('确认修改')+(result.options.length>1?' '+(i+1):''),action:'edit',id:option.id,updated:option.updated,text:option.text});
+ }
+ if(choices.length)choices.push({label:'取消',action:'dismiss'});
+ if(result.undo)choices.push({...result.undo,label:result.kind==='saved'?'撤销归档':'撤销修改'});
+ updateMessage(chat,message,{text:lines.join('\n\n'),pending:false,error:false,items:result.items||[],noteKind:result.kind,noteChoices:choices.length?choices:null});
+}
+function bindNoteActions(chat){
+ $('#messages').querySelectorAll('[data-note-choice]').forEach(button=>button.onclick=async()=>{
+  if(sending||!chat||activeId!==chat.id)return;
+  const message=chat.messages.find(m=>m.id===button.dataset.noteChoice);
+  const option=message?.noteChoices?.[Number(button.dataset.option)];
+  if(!option)return;
+  sending=true;updateSend();
+  try{
+   const result=option.action==='dismiss'?{kind:'dismiss'}:await api('/api/note-intent',option);
+   showDecision(chat,message,result);
+  }catch(error){toast(error.message)}
+  finally{sending=false;updateSend();await refresh().catch(()=>{})}
+ });
+}
+
+
 $('#composer-form').onsubmit=async event=>{
  event.preventDefault();if(sending)return;const text=$('#message-input').value.trim(),files=[...attachedFiles],archiveOnly=$('#archive-only').checked===true;let mode=resolveInputMode(text,archiveOnly&&$('#input-mode').value==='ask'?'auto':$('#input-mode').value,files.length>0,hasKnowledgeContext());if(archiveOnly&&['ask','library'].includes(mode))mode='note';if(!text&&!files.length)return;
  if(mode==='library'&&files.length){toast(t('请先归档附件，再在知识库对话中提问。'));return}
  if(!token){toast(t('服务尚未连接，请稍后重试或刷新页面。'));return}
+ const interpret=latestStatus?.capabilities?.note_intent&&!archiveOnly&&!files.length&&text.length<=300&&!text.includes('\n')&&
+  ['auto','library'].includes($('#input-mode').value)&&!archiveInstruction(text)&&!text.includes('://')&&!globalThis.StellarLocalPaths?.note(text);
  let chat=currentChat();if(!chat){chat={id:uid(),title:(text||files[0]?.name||t('新对话')).slice(0,36),messages:[]};conversations.unshift(chat);activeId=chat.id}
  chat.inputMode=$('#input-mode').value;
  const userMessage=addMessage(chat,'user',text,{files:files.map(f=>f.name)});const response=addMessage(chat,'assistant',t('正在处理…'),{pending:true,items:[],questionId:userMessage.id});
  $('#message-input').value='';for(const file of files)releaseAttachment(file);attachedFiles=[];sending=true;renderAttachments();resizeInput();renderSidebar();$('#composer-status').textContent=t('正在处理…');
  const results=[],errors=[];
  try{
+  if(interpret){
+   const decision=await api('/api/note-intent',{text,recent:noteHistory(chat,userMessage)});
+   if(decision.kind==='chat'){if(mode==='note')mode='ask'}
+   else if(decision.kind!=='default'){
+    const save={action:'save',text,reference:userMessage.createdAt};
+    mode='note';
+    const result=decision.kind==='record'?await api('/api/note-intent',save):decision;
+    if(result.kind==='clarify')Object.assign(result,{offer:text,reference:userMessage.createdAt});
+    showDecision(chat,response,result);
+    return;
+   }
+  }
+
   if(mode==='library'||mode==='ask'&&!files.length&&!/https?:\/\//i.test(text)){
    chat.dialogueActive=true;
    updateMessage(chat,userMessage,{knowledgeQuestion:true});

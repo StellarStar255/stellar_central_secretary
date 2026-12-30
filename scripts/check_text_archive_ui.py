@@ -76,7 +76,8 @@ with tempfile.TemporaryDirectory() as root:
     expect(page.locator('#messages .archive-card')).to_have_count(8)
     assert ask.call_count==2 and len(service.archive.list())==8
     page.unroute('**/api/ingest')
-    page.locator('#new-chat').click();page.locator('#input-mode').select_option('library')
+    # An explicit question can still be saved later with its original timestamp.
+    page.locator('#new-chat').click();page.locator('#input-mode').select_option('ask')
     arrangement='下周六请同学来我家吃饭'
     page.locator('#message-input').fill(arrangement);page.locator('#send-button').click()
     expect(page.locator('#messages .message.assistant').last).to_contain_text('Synthetic question answer.')
@@ -105,6 +106,44 @@ with tempfile.TemporaryDirectory() as root:
     expect(page.locator('#message-input')).to_have_value(disconnected)
     expect(page.locator('#messages .archive-card')).to_have_count(0)
     assert len(service.archive.list())==9
+    page.locator('#new-chat').click()
+    page.locator('#input-mode').select_option('library')
+    def send_note(message,expected):
+     page.locator('#message-input').fill(message)
+     page.locator('#send-button').click()
+     expect(page.locator('#messages .message.assistant').last).to_contain_text(expected)
+     expect(page.locator('#send-button')).to_be_disabled()
+    last=page.locator('#messages .message.assistant').last
+    send_note('图书馆有什么书？','Synthetic question answer.')
+    baseline=ask.call_count
+    send_note('下周二去图书馆还书','撤销归档')
+    expect(last.locator('.archive-card')).to_have_count(1)
+    assert len(service.archive.list())==10
+    send_note('我下周二干嘛','图书馆还书')
+    send_note('你归档了吗','已确认归档')
+    send_note('我下周二去图书馆还书。','已经在知识库')
+    assert len(service.archive.list())==10
+    send_note('下周二的安排改到下周四','确认修改')
+    last.get_by_role('button',name='确认修改').click()
+    expect(last).to_contain_text('撤销修改')
+    send_note('下周四有什么安排','图书馆还书')
+    send_note('下周二有什么安排','未找到')
+    page.reload()
+    page.get_by_role('button',name='撤销修改').click()
+    send_note('下周二有什么安排','图书馆还书')
+    page.locator('#input-mode').select_option('auto')
+    send_note('我喜欢无糖豆浆','撤销归档')
+    last.get_by_role('button',name='撤销归档').click()
+    expect(last).to_contain_text('已移到回收站')
+    send_note('你存了吗','未找到')
+    send_note('明天可能去参观画展','要把这条消息保存')
+    assert len(service.archive.list())==10
+    last.get_by_role('button',name='取消').click()
+    expect(last).to_contain_text('未作更改')
+    assert ask.call_count==baseline
+    send_note('如果明天去看画展怎么样','Synthetic question answer.')
+    assert len(service.archive.list())==10
+    print('PASS: local note intent, live agenda, duplicates, confirmation, undo, ambiguity and discussion')
     print('PASS: 帮我归档 saves the prior user arrangement, retains the original timestamp, shows its resolved date, and never archives an empty command in a new chat')
     print('PASS: explicit 建档 saves during active dialogue in auto/library/ask; raw arrangement preserved, meaningful title, searchable and reload-persistent; archive-help questions remain questions; failed save preserves input without false success')
     assert not errors,errors

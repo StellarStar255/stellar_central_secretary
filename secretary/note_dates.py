@@ -86,11 +86,11 @@ def relative_date(match, base):
     return base + timedelta(days=delta)
 
 
-def resolve(text, reference):
+def resolve(text, reference, *, arrangement=False):
     if not text or len(text) > 1000 or re.search(r'每(?:个)?(?:周|星期|礼拜)|每逢|每到|通常|一般|例如|比如|如果|假如|要不要|能不能|要是|是不是|是否|怎么|为什么|吗[。！!]?$|[？?]|[“”「」]|```|\d{4}-\d{2}-\d{2}', text):
         return ''
     # Avoid interpreting quotations, imported articles and timeless descriptions.
-    if not social_arrangement(text) and not re.search(r'\d{1,2}[:：点时]|上午|下午|中午|晚上|早上|复查|开会|预约|出发|面试|就诊|看病|去|见面|提醒', text):
+    if not arrangement and not social_arrangement(text) and not re.search(r'\d{1,2}[:：点时]|上午|下午|中午|晚上|早上|复查|开会|预约|出发|面试|就诊|看病|去|见面|提醒', text):
         return ''
     base = datetime.fromisoformat(reference)
     def replace(match):

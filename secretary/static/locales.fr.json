@@ -1723,5 +1723,19 @@
   "关闭并重新扫描": "Fermer et réanalyser",
   "没有网站离线缓存。": "Aucun cache hors connexion.",
   "将关闭此专用浏览器的所有标签页。请先保存工作，登录资料会保留。": "Tous les onglets de ce navigateur seront fermés. Enregistrez votre travail. Les données de connexion sont conservées.",
-  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Fermeture automatique impossible. Quittez ce navigateur et relancez l’analyse."
+  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Fermeture automatique impossible. Quittez ce navigateur et relancez l’analyse.",
+  "已归档": "Enregistré",
+  "已确认归档": "Présence confirmée",
+  "未找到对应的归档记录。": "Aucune entrée correspondante.",
+  "已归档的安排": "Projets enregistrés",
+  "请选择要确认的修改。": "Vérifiez les modifications proposées.",
+  "无法确定是哪条记录，请补充日期或内容。": "Précisez la date ou le contenu.",
+  "要把这条消息保存到知识库吗？": "Enregistrer ce message dans la bibliothèque ?",
+  "未作更改": "Aucun changement",
+  "已修改": "Modifié",
+  "确认归档": "Enregistrer",
+  "确认修改": "Confirmer la modification",
+  "撤销归档": "Annuler l’enregistrement",
+  "撤销修改": "Annuler la modification",
+  "明确的安排和偏好会自动归档，可撤销。": "Les projets et préférences explicites sont enregistrés automatiquement. Vous pouvez annuler cette action."
 }

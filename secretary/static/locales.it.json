@@ -1723,5 +1723,19 @@
   "关闭并重新扫描": "Chiudi e ripeti la scansione",
   "没有网站离线缓存。": "Nessuna cache offline.",
   "将关闭此专用浏览器的所有标签页。请先保存工作，登录资料会保留。": "Tutte le schede di questo browser saranno chiuse. Salva il lavoro. I dati di accesso verranno conservati.",
-  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Chiusura automatica non riuscita. Chiudi il browser manualmente e ripeti la scansione."
+  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Chiusura automatica non riuscita. Chiudi il browser manualmente e ripeti la scansione.",
+  "已归档": "Salvato",
+  "已确认归档": "Voce confermata",
+  "未找到对应的归档记录。": "Nessuna voce corrispondente.",
+  "已归档的安排": "Piani salvati",
+  "请选择要确认的修改。": "Verifica le modifiche proposte.",
+  "无法确定是哪条记录，请补充日期或内容。": "Specifica la data o i dettagli.",
+  "要把这条消息保存到知识库吗？": "Salvare questo messaggio nella raccolta?",
+  "未作更改": "Nessuna modifica",
+  "已修改": "Aggiornato",
+  "确认归档": "Salva",
+  "确认修改": "Conferma modifica",
+  "撤销归档": "Annulla salvataggio",
+  "撤销修改": "Annulla modifica",
+  "明确的安排和偏好会自动归档，可撤销。": "I piani e le preferenze espliciti vengono salvati automaticamente. Puoi annullare il salvataggio."
 }

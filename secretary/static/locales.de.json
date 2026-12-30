@@ -1723,5 +1723,19 @@
   "关闭并重新扫描": "Schließen und erneut scannen",
   "没有网站离线缓存。": "Kein Offline-Cache vorhanden.",
   "将关闭此专用浏览器的所有标签页。请先保存工作，登录资料会保留。": "Alle Tabs dieses Browsers werden geschlossen. Speichern Sie zuerst Ihre Arbeit. Anmeldedaten bleiben erhalten.",
-  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Automatisches Schließen fehlgeschlagen. Browser manuell beenden und erneut scannen."
+  "未能自动关闭。请手动退出此专用浏览器后重新扫描。": "Automatisches Schließen fehlgeschlagen. Browser manuell beenden und erneut scannen.",
+  "已归档": "Gespeichert",
+  "已确认归档": "Eintrag bestätigt",
+  "未找到对应的归档记录。": "Kein passender Eintrag gefunden.",
+  "已归档的安排": "Gespeicherte Pläne",
+  "请选择要确认的修改。": "Änderungen prüfen.",
+  "无法确定是哪条记录，请补充日期或内容。": "Bitte Datum oder Details angeben.",
+  "要把这条消息保存到知识库吗？": "Diese Nachricht in der Bibliothek speichern?",
+  "未作更改": "Keine Änderungen",
+  "已修改": "Geändert",
+  "确认归档": "Speichern",
+  "确认修改": "Änderung bestätigen",
+  "撤销归档": "Speichern rückgängig machen",
+  "撤销修改": "Änderung rückgängig machen",
+  "明确的安排和偏好会自动归档，可撤销。": "Eindeutige Pläne und Vorlieben werden automatisch gespeichert. Das lässt sich rückgängig machen."
 }
