@@ -67,7 +67,13 @@ def main(seconds, switch_apps):
         assert preview.cover.image() is not None
 
     def restored():
-        wait(lambda: preview.cover.isHidden())
+        try:
+            wait(lambda: preview.cover.isHidden())
+        except AssertionError as exc:
+            raise AssertionError(
+                f'Cover still present: visible={preview.visible}, active={app.isActive()}, '
+                f'generation={preview.generation}, timer={preview.timer}'
+            ) from exc
         assert preview.timer is None and preview.cover.image() is None
 
     def client_script(script):
@@ -105,6 +111,7 @@ def main(seconds, switch_apps):
         pump(.7)
         for _ in range(5):
             window.orderOut_(None)
+            wait(lambda: not preview.visible)
             show()
             restored()
         hide()
@@ -117,13 +124,13 @@ def main(seconds, switch_apps):
         client_script("window.realRAF = window.requestAnimationFrame; window.requestAnimationFrame = cb => { window.resumeFrame = cb }; true")
         hide()
         show()
-        pump(.15)
+        client_script("if (!window.resumeFrame) throw Error('Frame callback missing'); true")
         assert not preview.cover.isHidden() and preview.timer is not None
         assert preview.cover.hitTest_((100, 100)) is None
         client_script("window.previousFrame = window.resumeFrame; true")
         hide()
         show()
-        pump(.1)
+        client_script("if (window.resumeFrame === window.previousFrame) throw Error('No new frame request'); true")
         client_script("window.requestAnimationFrame = window.realRAF; window.previousFrame(); true")
         pump(.2)
         assert not preview.cover.isHidden(), 'late callback removed the new cover'
