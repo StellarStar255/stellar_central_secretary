@@ -130,3 +130,64 @@ class NoteIntentTests(unittest.TestCase):
             self.call(action="edit", **edit)
         self.assertEqual(self.call("你归档了吗", recent=[b])["items"], b["items"])
         self.assertEqual(len(self.archive.list()), 2)
+
+    def test_questions_and_suggestions_never_auto_save(self):
+        for day in ("明天", "我下周三", "星期五"):
+            for suffix in ("要做啥", "还有什么安排", "有没有安排", "还要做什么"):
+                self.assertEqual(self.call(day + suffix)["kind"], "agenda")
+            for suffix in ("去写生不", "有会么", "不去写生", "去写生吧", "开会还是去看展？"):
+                self.assertIn(self.call(day + suffix)["kind"], ("chat", "clarify"))
+        for text in (
+            "我喜欢红茶，推荐几款",
+            '用"明天开会"写一首诗',
+            "明天99:99去读书",
+            "2027年1月2日（周一）去读书",
+        ):
+            self.assertNotEqual(self.call(text)["kind"], "record")
+        self.assertFalse(self.archive.list())
+
+    def test_current_context_only(self):
+        a = self.save("明天去还书")
+        b = self.save("后天去排练")
+        for latest in (
+            dict(text="别保存我的偏好"),
+            dict(kind="dismiss", text="明天可能去写生"),
+            self.call("今天干嘛"),
+        ):
+            self.assertNotEqual(self.call("你归档了吗", recent=[latest, b])["kind"], "found")
+            self.assertEqual(self.call("改到今天", recent=[latest, b])["kind"], "unclear")
+        recent = [self.call("明天要做啥"), b]
+        self.assertEqual(self.call("改到今天", recent=recent)["options"][0]["id"], a["items"][0])
+
+    def test_corrected_body_is_not_a_duplicate(self):
+        for text in ("我喜欢喝花茶", "明天去还书"):
+            a = self.save(text)
+            self.archive.update(a["items"][0], text="已取消")
+            recent = [dict(a, text=text, createdAt=self.now.isoformat())]
+            self.assertEqual(self.call("你归档了吗", recent=recent)["kind"], "missing")
+            b = self.save(text)
+            self.assertEqual(b["kind"], "saved")
+            self.assertNotEqual(a["items"], b["items"])
+            self.assertEqual(self.save(text)["items"], b["items"])
+            self.assertEqual(self.archive.get(a["items"][0])["text"], "已取消")
+
+    def test_confirmed_date_and_calendar_boundaries(self):
+        for text, day in (("明天可能提交样章", "2026年12月31日"), ("我计划1月3日去写生", "2027年1月3日")):
+            a = self.save(text)
+            self.assertIn(day, a["lines"][0])
+            self.assertEqual(self.call(day + "有什么安排")["items"], a["items"])
+        self.save("我的生日是1月5日")
+        self.assertFalse(self.call("1月5日干嘛")["items"])
+        self.assertEqual(self.call("1月5日的安排改到明天")["kind"], "unclear")
+
+    def test_clock_preserves_period_and_exact_match(self):
+        a = self.save("明天下午三点去画室")
+        self.assertIn("下午四点", self.call("改到四点", recent=[a])["options"][0]["text"])
+        self.assertIn("上午九点", self.call("改到后天上午九点", recent=[a])["options"][0]["text"])
+        b = self.save("后天13点去排练")
+        for text in ("3点改到四点", "改到25:45", "改到明天10:75", "改到2027年1月2日（周一）"):
+            self.assertEqual(self.call(text, recent=[b])["kind"], "unclear")
+        c = self.save("今天下午开会")
+        self.assertTrue(
+            self.call("改到明天上午十点", recent=[c])["options"][0]["text"].endswith("上午十点开会")
+        )

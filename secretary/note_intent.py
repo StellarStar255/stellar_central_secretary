@@ -10,11 +10,12 @@ DAY = re.compile(
     r"\d{4}年\d{1,2}月\d{1,2}日(?:（周[一二三四五六日]）)?|\d{4}-\d\d-\d\d|\d{1,2}月\d{1,2}日|"
     + note_dates.TOKEN.pattern
 )
+PERIOD = re.compile(r"凌晨|早上|上午|中午|下午|傍晚|晚上")
 CLOCK = re.compile(
-    r"(?:凌晨|早上|上午|中午|下午|傍晚|晚上)?(?:[零一二三四五六七八九十两\d]{1,3}(?:点|时)(?:半|\d{1,2}分)?|\d{1,2}:\d{2})"
+    r"(?:凌晨|早上|上午|中午|下午|傍晚|晚上)?(?:[零一二三四五六七八九十两\d]{1,3}(?:点|时)(?:半|\d{1,2}分)?|\d{1,2}[:：]\d{2})"
 )
 QUESTION = re.compile(
-    r"[?？]|(?:吗|呢|如何|行不行|好不好)[。！!]*$|什么|干嘛|干啥|怎么|哪|几[点时号]|为何|是否|有没|能否|可不可以|谁|多久|多少|为啥|^(?:帮我查|查查|查一下|看看|请问|告诉我|解释|分析|比较|总结|推荐|列出|搜索|查询|找一下|帮我写|请你)"
+    r"[?？]|(?:吗|么|呢|不|如何|行不行|好不好)[。！!]*$|什么|啥|干嘛|干啥|怎么|哪|几[点时号]|为何|是否|有没|能否|可不可以|谁|多久|多少|为啥|^(?:帮我查|查查|查一下|看看|请问|告诉我|解释|分析|比较|总结|推荐|列出|搜索|查询|找一下|帮我写|请你)"
 )
 HYPOTHETICAL = re.compile(
     r"如果|假如|假设|假定|要是|比如|例如|举例|要不要|讨论|设想|能不能|别(?:记|存)|不要(?:记|存|归档|建档)|不用(?:记|存|归档|建档)|[“”「」]"
@@ -33,8 +34,24 @@ STATUS = re.compile(
 )
 CHANGE = re.compile(r"(.*?)(?:改到|改成|改为|移到|推迟到|提前到|调整到|变更为|换成|改至)(.+)")
 AGENDA = re.compile(
-    r"(?:请问|查一下|看看|帮我查一下)?(?:我|我的)?在?的?(?:要|得|有|有什么|有哪些|有啥|都|安排了)?(?:做什么|干什么|干嘛|干啥|安排|行程|日程|计划|什么事|有事吗|有什么事|有哪些事|要做什么|有什么安排)[呢吗啊呀?？。!！]*"
+    r"(?:请问|查一下|看看|帮我查一下)?(?:我|我的)?在?的?还?(?:要|得|有没有|有|有什么|有哪些|有啥|都|安排了)?(?:做啥|做什么|干什么|干嘛|干啥|安排|行程|日程|计划|什么事|有事吗|有什么事|有哪些事|要做什么|有什么安排)[呢吗啊呀?？。!！]*"
 )
+
+
+def invalid_time(text):
+    return any(
+        int(hour) > 23 or int(minute or 0) > 59
+        for hour, minute in re.findall(r"(\d{1,3})(?:[:：](\d{2})|[点时](?!间))", text)
+    )
+
+
+def clock_replacement(old, new):
+    # Keep a specified day period for an unqualified 12-hour time.
+    period = PERIOD.search(old)
+    hour = re.match(r"\d+", new)
+    if period and not PERIOD.match(new) and not (hour and int(hour.group()) > 12):
+        return period.group() + new
+    return new
 
 
 def calendar_day(token, base):
@@ -48,7 +65,10 @@ def calendar_day(token, base):
             return None
         parts = list(map(int, re.findall(r"\d+", value)))
     try:
-        return date(*parts)
+        result = date(*parts)
+        if "（周" in token and not token.endswith(display_day(result)[-4:]):
+            return None
+        return result
     except ValueError:
         return None
 
@@ -73,15 +93,19 @@ def property_query(text):
     return None
 
 
-def classify(text):
+def classify(text, base=None):
     value = text.strip()
     if not value or len(value) > 300 or "\n" in value or re.search(r"https?://|^\x60", value):
         return "default"
     if STATUS.fullmatch(value) and re.search(r"吗|没|是否|[?？]|确认", value):
         return "status"
-    if HYPOTHETICAL.search(value) or re.search(
-        r"不需要|不想|不要|不用|别帮|不是|没去|没打算|我觉得|我希望|不能|不打算|不参加|别归档|别建档|别保存|不归档|不保存|依照|请按|根据|猜猜|猜一下|查一查|说说|帮忙|请你|帮我看",
-        value,
+    if (
+        re.search(r"""["‘’'].*["‘’']""", value)
+        or HYPOTHETICAL.search(value)
+        or re.search(
+            r"不去|不需要|不想|不要|不用|别帮|不是|没去|没打算|我觉得|我希望|不能|不打算|不参加|别归档|别建档|别保存|不归档|不保存|依照|请按|根据|猜猜|猜一下|查一查|[，,。]\s*(?:请|推荐|帮|建议|介绍|分析|解释)|说说|帮忙|请你|帮我看",
+            value,
+        )
     ):
         return "chat"
     day = DAY.search(value)
@@ -107,11 +131,11 @@ def classify(text):
     if re.search(r"周末|这周|下周|下个月|月底|明早|今晚", value) and not day and ACTION.search(value):
         return "clarify"
     if fact or day:
-        if UNCERTAIN.search(value):
+        if re.search(r"^你|吧[!！。]*$", value) or UNCERTAIN.search(value) or (day and invalid_time(value)):
             return "clarify"
         if fact:
             return "record" if value[fact.end() :].strip(" 。！!") or "过敏" in value else "clarify"
-        if len(list(DAY.finditer(value))) != 1 or not calendar_day(day.group(), date.today()):
+        if len(list(DAY.finditer(value))) != 1 or not calendar_day(day.group(), base or date.today()):
             return "clarify"
         body = value[: day.start()] + value[day.end() :]
         if re.search(
@@ -138,7 +162,12 @@ def reference_time(value, now):
 
 
 def resolve(text, stamp):
-    return note_dates.resolve(text, stamp, arrangement=classify(text) == "record" and not FACT.search(text))
+    base = datetime.fromisoformat(stamp).date()
+    days = list(DAY.finditer(text))
+    if len(days) != 1 or not calendar_day(days[0].group(), base) or invalid_time(text):
+        return ""
+    arrangement = classify(text, base) in ("record", "clarify") and not FACT.search(text)
+    return note_dates.resolve(text, stamp, arrangement=arrangement)
 
 
 def original(row):
@@ -194,7 +223,7 @@ def propose(archive, text, recent, now):
     source, replacement = CHANGE.fullmatch(text).groups()
     source = re.sub(r"^(?:请|帮我|把|将|麻烦|给我|刚才|那条|这条|上面|的|我想|想把)+", "", source).strip()
     replacement = replacement.strip(" 。")
-    if not replacement or len(replacement) > 150 or "://" in replacement:
+    if invalid_time(replacement) or not replacement or len(replacement) > 150 or "://" in replacement:
         return reply("unclear")
     day = DAY.search(source)
     clock = CLOCK.search(source)
@@ -207,13 +236,15 @@ def propose(archive, text, recent, now):
         old = shown(row)
         if day and not on_day(row, target):
             continue
-        if clock and clock.group() not in old or topic and topic not in old:
+        if clock and clock.group() not in CLOCK.findall(old) or topic and topic not in old:
             continue
         if not (day or clock or topic) and row["id"] not in recent:
             continue
         new = old
         next_day = DAY.match(replacement)
-        if next_day and len(list(DAY.finditer(old))) == 1:
+        if next_day:
+            if len(DAY.findall(old)) != 1 or FACT.search(old) or invalid_time(old):
+                continue
             new_clock = replacement[next_day.end() :].strip()
             if new_clock and not CLOCK.fullmatch(new_clock):
                 continue
@@ -222,9 +253,18 @@ def propose(archive, text, recent, now):
                 continue
             if new_clock and len(list(CLOCK.finditer(old))) > 1:
                 continue
-            new = DAY.sub(display_day(newday) + new_clock, CLOCK.sub("", old) if new_clock else old, count=1)
+            new = DAY.sub(display_day(newday), old, count=1)
+            if new_clock:
+                if CLOCK.search(new):
+                    new = CLOCK.sub(lambda m: clock_replacement(m.group(), new_clock), new, count=1)
+                elif PERIOD.search(new):
+                    new = PERIOD.sub(lambda m: clock_replacement(m.group(), new_clock), new, count=1)
+                else:
+                    new = DAY.sub(display_day(newday) + new_clock, old, count=1)
         elif CLOCK.fullmatch(replacement) and len(list(CLOCK.finditer(old))) == 1:
-            new = CLOCK.sub(replacement, old, count=1)
+            new = CLOCK.sub(lambda m: clock_replacement(m.group(), replacement), old, count=1)
+        elif CLOCK.fullmatch(replacement):
+            continue
         elif topic and old.startswith("我的" + topic + "是") and not DAY.search(replacement):
             new = "我的" + topic + "是" + replacement
         elif topic and old.count(topic) == 1 and not DAY.search(replacement):
@@ -240,7 +280,7 @@ def decide(archive, body, now):
     text = body.get("text")
     if not isinstance(text, str):
         raise ValueError("请输入文字")
-    intent = classify(text)
+    intent = classify(text, now.date())
     if intent in ("default", "chat", "clarify"):
         return reply(intent)
     recent = body.get("recent", [])
@@ -259,27 +299,52 @@ def decide(archive, body, now):
             return reply("lookup", found[:10], lines=[shown(r) for r in found[:10]], total=len(found))
         return reply("chat")
     if intent == "status":
+        agenda_ids = None
         for turn in recent:
+            prior = turn.get("text", "")
+            kind = turn.get("kind")
+            if kind in ("dismiss", "undone"):
+                return reply("missing")
+            if kind == "agenda" and agenda_ids is None:
+                agenda_ids = turn.get("items", [])
+            if kind == "agenda" or (not kind and isinstance(prior, str) and classify(prior) == "agenda"):
+                continue
             ids = turn.get("items", [])
             if ids:
+                if agenda_ids is not None and not any(i in agenda_ids for i in ids):
+                    return reply("unclear")
                 found = []
                 for ident in ids[:10]:
                     if not isinstance(ident, str):
                         continue
                     try:
-                        found.append(archive.get(ident))
+                        item = archive.get(ident)
+                        if (
+                            isinstance(prior, str)
+                            and classify(prior) in ("record", "clarify")
+                            and item["kind"] == "note"
+                        ):
+                            stamp = reference_time(turn.get("createdAt"), now).isoformat()
+                            if key(shown(item)) != key(resolve(prior, stamp).split("\n", 2)[-1] or prior):
+                                continue
+                        found.append(item)
                     except KeyError:
                         pass
                 if found:
-                    return reply("found", found, lines=[item["title"] for item in found])
+                    return reply(
+                        "found",
+                        found,
+                        lines=[shown(item) if item["kind"] == "note" else item["title"] for item in found],
+                    )
                 return reply("missing")
-            prior = turn.get("text", "")
             if isinstance(prior, str) and classify(prior) in ("record", "clarify"):
                 reference = reference_time(turn.get("createdAt"), now)
                 found = matches(archive, prior, reference.isoformat())
                 if found:
                     return reply("found", found[:1], lines=[shown(found[0])])
                 return reply("missing", offer=prior, reference=reference.isoformat())
+            if not isinstance(prior, str) or classify(prior) != "status":
+                return reply("unclear")
         return reply("unclear")
     if intent == "agenda":
         target = calendar_day(DAY.search(text).group(), now.date())
@@ -288,7 +353,8 @@ def decide(archive, body, now):
         found = [
             r
             for r in rows(archive)
-            if on_day(r, target)
+            if not FACT.search(note_dates.arrangement_text(r["text"]))
+            and on_day(r, target)
             and (
                 r["user_context"].startswith(note_dates.MARKER)
                 or classify(note_dates.arrangement_text(r["text"])) == "record"
@@ -302,7 +368,7 @@ def decide(archive, body, now):
             total=len(found),
         )
     if intent == "change":
-        ids = next((r["items"] for r in recent if r.get("items")), [])
+        ids = recent[0].get("items", []) if recent else []
         return propose(archive, text, ids, now)
     return reply(intent)
 

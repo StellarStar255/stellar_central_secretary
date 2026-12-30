@@ -345,6 +345,9 @@ class Archive:
         now = datetime.now(timezone.utc).isoformat(); item_id = uuid.uuid4().hex
         with self.lock, original_write.transaction(self) as (db, install_original):
             old = db.execute("SELECT * FROM items WHERE trashed_at='' AND (digest=? OR (url=? AND ?!='')) ORDER BY created LIMIT 1", (digest, url, url)).fetchone()
+            # A manually edited note may still carry the original import digest.
+            if old and data is None and not url and old['kind']=='note' and old['text']!=text:
+                old=db.execute("SELECT * FROM items WHERE trashed_at='' AND kind='note' AND digest=? AND text=? ORDER BY created LIMIT 1",(digest,text)).fetchone()
             if not old and url:
                 old=db.execute("SELECT * FROM items WHERE trashed_at='' AND kind='note' AND url='' AND bookmark_url(text)=? ORDER BY created LIMIT 1",(url,)).fetchone()
             if old:

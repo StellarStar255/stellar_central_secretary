@@ -140,6 +140,23 @@ with tempfile.TemporaryDirectory() as root:
     assert len(service.archive.list())==10
     last.get_by_role('button',name='取消').click()
     expect(last).to_contain_text('未作更改')
+    send_note('你归档了吗','未找到')
+    expect(last.locator('[data-note-choice]')).to_have_count(0)
+    send_note('下周五有什么安排','未找到')
+    send_note('改到明天','无法确定')
+    send_note('明天可能提交样章','确认归档')
+    last.get_by_role('button',name='确认归档').click()
+    expect(last).to_contain_text('撤销归档')
+    page.reload()
+    send_note('明天要做啥','提交样章')
+    send_note('改到后天','确认修改')
+    expect(last).to_contain_text('提交样章')
+    expect(last).not_to_contain_text('图书馆还书')
+    last.get_by_role('button',name='取消').click()
+    expect(last).to_contain_text('未作更改')
+    page.get_by_role('button',name='撤销归档').last.click()
+    expect(page.locator('#messages')).to_contain_text('已移到回收站')
+    send_note('明天要做啥','未找到')
     assert ask.call_count==baseline
     send_note('如果明天去看画展怎么样','Synthetic question answer.')
     assert len(service.archive.list())==10

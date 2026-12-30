@@ -99,6 +99,12 @@ def resolve(text, reference, *, arrangement=False):
     rule = '未指定的周几按最近一个同名日（含当天）。'
     if re.search(r'\d+月\d+日', text):
         resolved = resolve_month_day(text, base.date())
+        if not resolved and arrangement:
+            match = re.search(r'(?<![年\d])\d{1,2}月\d{1,2}日', text)
+            if match and not re.search(r'年|农历|阴历|每月|曾经|已经', text[:match.start()]):
+                dated = resolve_month_day(text[match.start():], base.date())
+                if dated:
+                    resolved = text[:match.start()] + dated
         if not resolved:
             return ''
         rule = '未指定年份的月日按当天或下一次到来的日期解析。'

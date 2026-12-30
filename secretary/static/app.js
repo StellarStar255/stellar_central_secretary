@@ -2276,9 +2276,10 @@ function noteHistory(chat,current){
  const turns=[],messages=chat.messages;
  for(let i=messages.indexOf(current)-1;i>=0&&turns.length<12;i--){
   const message=messages[i];
-  if(message.role!=='user'||message.files?.length||(message.text||'').length>300)continue;
+  if(message.role!=='user')continue;
+  if(message.files?.length||(message.text||'').length>300)break;
   const reply=messages[i+1];
-  turns.push({text:message.text,createdAt:message.createdAt,items:reply?.role==='assistant'&&!['agenda','lookup'].includes(reply.noteKind)?reply.items?.slice(0,10):[]});
+  turns.push({text:message.text,createdAt:message.createdAt,kind:reply?.noteKind,items:reply?.role==='assistant'?reply.items?.slice(0,10):[]});
  }
  return turns;
 }
