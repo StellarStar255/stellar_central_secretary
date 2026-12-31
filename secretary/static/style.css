@@ -462,15 +462,20 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 #group-ai>div button{display:block}
 @media(max-width:620px){#library-dialog .library-heading{grid-template-columns:1fr auto auto 34px}#library-dialog .library-heading .icon-button{grid-column:4}#group-open{grid-column:2}#library-dialog .library-view-switch{grid-column:3}}
 
-/* Fill only the unused space between the archive and settings. */
-#sidebar-searches{flex:1 1 0;min-height:0;overflow:hidden;padding-inline:12px}
-#sidebar-searches.no-room{visibility:hidden}
+/* Reserve complete search rows before the history lists consume the remaining space. */
+#conversations:not(:empty),#recent-items:not(:empty){min-height:36px}
+#sidebar-searches{flex:1 0 var(--search-basis,0px);min-height:0;padding-inline:12px}
 #sidebar-searches .sidebar-label{align-items:center;padding:12px 0 6px;min-height:38px;line-height:20px}
 #sidebar-search-more{color:inherit;padding:0 4px;height:20px;border-radius:5px;line-height:1;letter-spacing:1px}
 #sidebar-search-more:hover,#sidebar-search-more:focus-visible{background:var(--hover);color:var(--text)}
 #sidebar-frequent,#frequent-all{display:flex;align-content:flex-start;flex-wrap:wrap;gap:6px}
-#sidebar-frequent{overflow:hidden}
-#sidebar-frequent .frequent-term{max-width:100%;color:var(--muted)}
+.sidebar-search-scroll{--reserved-rows:3;max-height:var(--available-height,90px);overflow-y:auto;scroll-snap-type:y proximity}
+@media(max-height:675px){
+  .sidebar-search-scroll{--reserved-rows:2}
+  #sidebar>.sidebar-label{padding-block:10px 5px}
+  .sidebar-bottom{padding-top:8px}
+}
+#sidebar-frequent .frequent-term{scroll-snap-align:start;max-width:100%;color:var(--muted)}
 #sidebar-frequent .frequent-term:hover,#sidebar-frequent .frequent-term:focus-within{color:var(--green);border-color:currentColor}
 .frequent-term button+button.term-pin{order:-1;display:grid;place-items:center;padding:0;padding-inline-start:2px;width:19px}
 .frequent-term button+button:last-child{width:19px}

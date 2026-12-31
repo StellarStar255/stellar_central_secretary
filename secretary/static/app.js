@@ -1521,20 +1521,21 @@ function bindLibrarySearchHistory(){
  }
  function fitSidebar(){
   if(!sidebar.clientWidth)return;
-  const available=sidebar.clientHeight-sidebar.querySelector('.sidebar-label').offsetHeight;
-  const lines=Math.max(0,Math.min(3,Math.floor((available+6)/32)));
-  sidebar.classList.toggle('no-room',lines===0);
-  sideTerms.style.height=Math.max(0,lines*32-6)+'px';
-  const top=sideTerms.firstElementChild?.offsetTop;
-  let overflow=false;
-  for(const chip of sideTerms.children){
-   chip.inert=chip.offsetTop-top>=lines*32;
-   overflow ||= chip.inert;
-  }
-  more.hidden=!overflow&&currentTerms.length<=sideTerms.childElementCount;
+  const viewport=sideTerms.parentElement;
+  const label=sidebar.querySelector('.sidebar-label').offsetHeight;
+  const gap=parseFloat(getComputedStyle(sideTerms).rowGap);
+  const step=(sideTerms.firstElementChild?.offsetHeight||0)+gap;
+  const reserved=Number(getComputedStyle(viewport).getPropertyValue('--reserved-rows'));
+  if(!step||!sideTerms.children.length)return;
+  sidebar.style.setProperty('--search-basis',label+Math.min(sideTerms.offsetHeight,reserved*step-gap)+'px');
+  const rows=Math.floor((sidebar.clientHeight-label+gap)/step);
+  viewport.style.setProperty('--available-height',Math.max(0,rows*step-gap)+'px');
+  more.hidden=viewport.scrollHeight<=viewport.clientHeight&&currentTerms.length<=sideTerms.childElementCount;
  }
  const sideObserver=new ResizeObserver(fitSidebar);
+ sideObserver.observe(sideTerms);
  sideObserver.observe(sidebar);
+ sideObserver.observe(sidebar.parentElement);
  sideObserver.observe(sidebar.querySelector('.sidebar-label'));
  let currentTerms=[];
  function renderAll(){allTerms.replaceChildren(...currentTerms.map(row=>chipFor(row,false)))}

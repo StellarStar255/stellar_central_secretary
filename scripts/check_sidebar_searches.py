@@ -64,13 +64,28 @@ def check(context, base):
     expect(peer.locator('#sidebar-frequent .frequent-term')).to_have_count(1)
     expect(dialog).to_be_hidden()
     peer.close()
+    # A long first term must not push the second behind the More button.
+    page.evaluate('''localStorage.setItem("stellar.library-search-history-usage",JSON.stringify(
+        ["Spring garden notes","Iris"].map((value,position)=>({value,position,times:[Date.now()]}))))''')
+    page.set_viewport_size({'width':1280,'height':760})
+    page.reload()
+    expect(chips).to_have_text(['Spring garden notes','Iris'])
+    for height in (760, 700, 640, 920):
+        page.set_viewport_size({'width':1280,'height':height})
+        expect(page.locator('#sidebar-search-more')).to_be_hidden()
+        expect(chips.last).to_be_in_viewport(ratio=1)
+    chips.last.click()
+    expect(search).to_have_value('Iris')
+    page.keyboard.press('Escape')
+    page.set_viewport_size({'width':1280,'height':950})
     page.evaluate("""() => {
-      const values=['Maple','Cedar','Garden','Iris','Sun','Orchid','Birch','Pine','Wildflower'.repeat(18)];
+      const values=['Maple','Cedar','Garden','Iris','Sun','Orchid','Birch','Pine','Lavender'.repeat(10),'Primrose'.repeat(10),'Wildflower'.repeat(18)];
       localStorage.setItem('stellar.library-search-history-usage',JSON.stringify(
         values.map((value,position)=>({value,position,times:[Date.now()]}))));
     }""")
     page.reload()
-    expect(chips).to_have_count(9)
+    expect(chips).to_have_count(11)
+    page.set_viewport_size({'width':1280,'height':820})
     expect(page.locator('#sidebar-search-more')).to_be_visible()
     if os.environ.get('SIDEBAR_SCREENSHOT'):
         page.locator('#sidebar').screenshot(path=os.environ['SIDEBAR_SCREENSHOT'])
@@ -79,14 +94,19 @@ def check(context, base):
         page.evaluate('() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
         assert page.evaluate("""() => {
           const strip=document.querySelector('#sidebar-frequent');
-          const visible=[...strip.children].filter(chip=>!chip.inert);
-          const rect=strip.getBoundingClientRect();
-          if(getComputedStyle(strip).visibility==='hidden')return !visible.length && !rect.height;
-          return new Set(visible.map(c=>c.offsetTop)).size<=3 &&
-            visible.every(c=>c.getBoundingClientRect().bottom<=rect.bottom+1) &&
+          const viewport=strip.parentElement,rect=viewport.getBoundingClientRect();
+          return rect.height>=58 && (rect.height+6)%32===0 && !strip.querySelector('[inert]') &&
             rect.bottom<=document.querySelector('.sidebar-bottom').getBoundingClientRect().top+1 &&
-            strip.scrollWidth<=strip.clientWidth;
+            viewport.scrollWidth<=viewport.clientWidth && document.querySelector('#sidebar-search-more').hidden===(viewport.scrollHeight<=viewport.clientHeight) &&
+            (viewport.scrollHeight<=viewport.clientHeight || document.querySelector('.sidebar-bottom').getBoundingClientRect().top-rect.bottom<32);
         }"""), height
+    page.set_viewport_size({'width':1280,'height':740})
+    expect(page.locator('#sidebar-search-more')).to_be_visible()
+    chips.last.focus()
+    expect(chips.last).to_be_in_viewport()
+    chips.last.click()
+    expect(search).to_have_value('Wildflower'*18)
+    page.keyboard.press('Escape')
     page.locator('#sidebar-search-more').click()
     page.locator('#frequent-all .frequent-term > button:first-child').last.click()
     expect(search).to_have_value('Wildflower'*18)
