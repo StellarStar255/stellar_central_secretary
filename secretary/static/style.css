@@ -473,4 +473,4 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 .frequent-term .term-pin.pinned{color:var(--green)}
 .term-pin.pinned svg{fill:currentColor}
 @media(hover:none){.frequent-term button+button:is(.term-pin,:last-child){width:23px}}
-#smart-relay{margin-block:12px;overflow-wrap:anywhere}#smart-relay summary{font-weight:600;cursor:pointer}#smart-relay fieldset{min-width:0;border:0;margin:0;padding:0}#smart-relay label{display:block;margin-block:10px}#smart-relay select,#relay-user{display:block;width:100%;max-width:100%;margin-top:4px}#relay-info{font-variant-numeric:tabular-nums}
+#smart-relay{margin-block:12px;overflow-wrap:anywhere}#smart-relay summary{font-weight:600;cursor:pointer}#smart-relay fieldset{min-width:0;border:0;margin:0;padding:0}#smart-relay label{display:block;margin-block:10px}#smart-relay select,#relay-user,#relay-password,#relay-port{display:block;width:100%;max-width:100%;margin-top:4px}#relay-info{font-variant-numeric:tabular-nums}

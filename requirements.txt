@@ -7,3 +7,4 @@ pypdfium2>=5.14,<6
 cryptography>=44,<47
 zeroconf>=0.140,<1
 qrcode>=8,<9
+paramiko>=4,<6

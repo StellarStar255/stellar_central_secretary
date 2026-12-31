@@ -31,19 +31,28 @@ with tempfile.TemporaryDirectory() as root:
    expect(page.locator('#mobile-pending')).to_contain_text(pending['code']);expect(page.locator('#mobile-pending')).to_contain_text('Fixture iPhone')
    page.locator('[data-approve]').click();expect(page.locator('#mobile-devices')).to_contain_text('Fixture iPhone')
    expect(page.locator('#mobile-devices')).to_contain_text('配对时间')
-   nodes=dict(desktop='100.64.5.2',hosts=[dict(ip='100.64.5.3',name='Relay fixture',recommended=True)],phones=[dict(ip='100.64.5.4',name='Phone fixture')])
-   with patch('secretary.download_relay.discover',return_value=nodes),patch('secretary.download_relay.deploy',return_value=40123) as deploy:
+   nodes=dict(desktop='100.64.5.2',hosts=[dict(ip='100.64.5.3',name='Relay fixture',recommended=True,user='sample',ssh_port=2200,alias='fixture')],phones=[dict(ip='100.64.5.4',name='Phone fixture')])
+   with patch('secretary.download_relay.discover',return_value=nodes),patch('secretary.download_relay.deploy',return_value={"listen":40123,"bytes_per_second":2097152}) as deploy:
     page.locator('#smart-relay summary').click()
     page.locator('#relay-discover').click()
     expect(page.locator('#relay-host')).to_have_value('100.64.5.3')
     deploy.assert_not_called()
-    page.locator('#relay-user').fill('fixture')
+    expect(page.locator('#relay-user')).to_have_value('sample')
+    expect(page.locator('#relay-port')).to_have_value('2200')
+    deploy.side_effect=ValueError('SSH 密钥登录失败，请检查用户名或改用密码')
+    page.locator('#relay-install').click()
+    expect(page.locator('#relay-password')).to_be_visible()
+    deploy.reset_mock();deploy.side_effect=None
+    page.locator('#relay-password').fill(secrets.token_hex(16))
     page.locator('#relay-install').click()
     expect(page.locator('#relay-info')).to_contain_text('100.64.5.3:40123')
+    expect(page.locator('#relay-password')).to_have_value('')
+    expect(page.locator('#relay-speed')).to_contain_text('2.00 MiB/s')
     assert manager.relay_config(pending['id'])=='100.64.5.3:40123'
     page.locator('#relay-enabled').uncheck()
     expect(page.locator('#relay-manage')).to_be_enabled()
     assert manager.relay_config(pending['id']) is None
+    page.locator('#relay-auth').select_option('key')
     page.locator('#relay-repair').click()
     expect(page.locator('#relay-manage')).to_be_enabled()
     page.once('dialog',lambda dialog:dialog.accept())

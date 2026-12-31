@@ -16,7 +16,7 @@ datas = [(str(ROOT/'relay/secretary_forward.py'),'relay'), (str(ROOT/'secretary/
          (str(ROOT/'browser-extension'), 'browser-extension'), (str(ROOT/'LICENSE'), '.'),
          (str(ROOT/'packaging/THIRD_PARTY_NOTICES.md'),'.')]
 datas += collect_data_files('pypdfium2_raw') + collect_data_files('pypdfium2') + copy_metadata('pypdfium2')
-datas += copy_metadata('pillow-heif')
+datas += copy_metadata('pillow-heif') + copy_metadata('paramiko')
 datas += [item for item in collect_data_files('playwright') if Path(item[0]) != node]
 if QT_DESKTOP:
     for package in ('PySide6','PySide6_Essentials','PySide6_Addons','shiboken6'):datas+=copy_metadata(package)

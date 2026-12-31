@@ -2,6 +2,9 @@ import asyncio
 import json
 from pathlib import Path
 import subprocess
+import secrets
+import socket
+import threading
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -26,7 +29,7 @@ class RelayTests(unittest.TestCase):
 
     def test_opt_in_and_company(self):
         m=self.m
-        with patch.object(download_relay,'discover',return_value=self.nodes) as discover, patch.object(download_relay,'deploy',return_value=59321) as deploy:
+        with patch.object(download_relay,'discover',return_value=self.nodes) as discover, patch.object(download_relay,'deploy',return_value={"listen":59321}) as deploy:
             for mode in (False,True):
                 m.service.archive.set_company_mode(mode)
                 self.assertFalse(m.status()['enabled'])
@@ -39,7 +42,7 @@ class RelayTests(unittest.TestCase):
         m=self.m
         m.enable(advertise=False,bind='127.0.0.1')
         m.state['devices']['fixture']=dict(name='Example',created='',hash='abc')
-        with patch.object(download_relay,'discover',return_value=self.nodes),patch.object(download_relay,'deploy',return_value=59321) as deploy:
+        with patch.object(download_relay,'discover',return_value=self.nodes),patch.object(download_relay,'deploy',return_value={"listen":59321}) as deploy:
             for bad in (dict(phone='100.63.0.1'),dict(host='100.66.0.2'),dict(approved=False),dict(device='other')):
                 with self.assertRaises(ValueError):self.call('install',**{**self.fields,**bad})
             deploy.assert_not_called()
@@ -72,7 +75,10 @@ class RelayTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'identity'):
                 manage(dict(settings,pin='0'*64),source)
             system.assert_not_called()
-            result=manage(settings.copy(),source)
+            m.relay_probe=secrets.token_hex(32)
+            result=manage(dict(settings,probe=m.relay_probe),source)
+            self.assertGreater(result.pop('bytes_per_second'),0)
+            self.assertIsNone(m.relay_probe)
             self.assertGreaterEqual(result['listen'],1024)
             unit,=root.glob('.config/systemd/user/stellar-secretary-*.service')
             self.assertIn('Restart=always',unit.read_text())
@@ -129,13 +135,81 @@ class RelayTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.call('discover')
             discover.assert_not_called()
 
+    def test_password_never_saved_or_replayed(self):
+        m=self.m
+        m.enable(advertise=False,bind='127.0.0.1')
+        m.state['devices']['fixture']=dict(name='Example',created='',hash='abc')
+        secret=secrets.token_hex(12)
+        with patch.object(download_relay,'discover',return_value=self.nodes),patch.object(download_relay,'deploy',return_value={'listen':55555,'bytes_per_second':123456}) as deploy:
+            result=self.call('install',**self.fields,auth='password',password=secret)
+            self.assertEqual(result['relay']['bytes_per_second'],123456)
+            self.assertNotIn(secret,json.dumps(result)+m.path.read_text()+str(deploy.call_args.args))
+            self.assertIsNone(m.relay_probe)
+            m.maintain_relay(m.policy_id)
+            deploy.assert_called_once()
+            with self.assertRaises(ValueError):self.call('remove',approved=True)
+            deploy.assert_called_once()
+
+    def test_open_ssh_alias(self):
+        root=self.m.root
+        (root/'.ssh').mkdir(parents=True)
+        (root/'.ssh/config').write_text('Host sample-node\n User sample\n HostName 100.64.5.4\n Port 2022\n')
+        with patch('pathlib.Path.home',return_value=root):
+            self.assertEqual(download_relay.profile('100.64.5.4'),dict(alias='sample-node',user='sample',ssh_port=2022))
+
+    def test_password_session_on_loopback(self):
+        import paramiko
+        password=secrets.token_hex(20)
+        key=paramiko.RSAKey.generate(2048)
+        executed=threading.Event()
+        class Fixture(paramiko.ServerInterface):
+            def check_auth_password(self,user,value):
+                return paramiko.AUTH_SUCCESSFUL if user=='fixture' and value==password else paramiko.AUTH_FAILED
+            def check_channel_request(self,kind,chanid):
+                return paramiko.OPEN_SUCCEEDED if kind=='session' else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+            def check_channel_exec_request(self,channel,command):
+                if command!=b'/usr/bin/python3 -I -':return False
+                executed.set()
+                return True
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0))
+            sock.listen()
+            sock.settimeout(8)
+            port=sock.getsockname()[1]
+            def serve():
+                with paramiko.Transport(sock.accept()[0]) as transport:
+                    transport.add_server_key(key)
+                    transport.start_server(server=Fixture())
+                    channel=transport.accept(8)
+                    if channel and executed.wait(8):
+                        channel.settimeout(8)
+                        data=channel.makefile('rb').read()
+                        if data==b'fixture':channel.sendall(b'ok')
+                        channel.send_exit_status(0)
+                        channel.close()
+            thread=threading.Thread(target=serve,daemon=True)
+            thread.start()
+            keys=paramiko.HostKeys()
+            keys.add(f'[127.0.0.1]:{port}',key.get_name(),key)
+            with patch.object(paramiko.SSHClient,'load_system_host_keys',lambda client:client.get_host_keys().update(keys)):
+                self.assertEqual(download_relay.password_command('127.0.0.1',port,'fixture',password,b'fixture'),b'ok')
+            thread.join(8)
+            self.assertFalse(thread.is_alive())
+
+    def test_safe_ssh_diagnostics(self):
+        config=dict(self.fields,id='a'*32,desktop=self.nodes['desktop'],port=4567,listen=0,action='install',pin='a'*64)
+        for message,label in [(b'Permission denied (publickey,password).','密钥登录失败'),(b'Host key verification failed','尚未验证'),(b'REMOTE HOST IDENTIFICATION HAS CHANGED','指纹已变化'),(b'Connection timed out','超时')]:
+            error=subprocess.CalledProcessError(255,'ssh',stderr=message)
+            with patch('subprocess.run',side_effect=error),self.assertRaisesRegex(ValueError,label):
+                download_relay.deploy(config)
+
     def test_ssh_inputs_and_command(self):
-        config=dict(self.fields,id='a'*32,desktop=self.nodes['desktop'],port=4567,listen=0,action='install')
+        config=dict(self.fields,id='a'*32,desktop=self.nodes['desktop'],port=4567,listen=0,action='install',pin='a'*64)
         with patch('subprocess.run',return_value=subprocess.CompletedProcess([],0,b'{"listen":34567}')) as run:
             for invalid in ('-option','a;b','a b',''):
                 with self.assertRaises(ValueError):download_relay.deploy(dict(config,user=invalid))
             run.assert_not_called()
-            self.assertEqual(download_relay.deploy(config),34567)
+            self.assertEqual(download_relay.deploy(config)['listen'],34567)
             self.assertIn('-oStrictHostKeyChecking=yes',run.call_args.args[0])
             compile(run.call_args.kwargs['input'],'remote','exec')
 

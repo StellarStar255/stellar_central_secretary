@@ -21,15 +21,36 @@
   select.replaceChildren(...rows.map(([value,label])=>new Option(label,value)));
   if(rows.some(([v])=>v===before))select.value=before;
  }
+ let hosts=[],currentRelay='';
+ function authMode(mode){
+  $('#relay-password').value='';
+  $('#relay-auth').value=mode;
+  $('#relay-password-row').hidden=mode!=='password';
+  $('#relay-help').textContent=t(mode==='password'?'密码仅用于本次操作，不保存。修复或卸载时需重新输入。':'使用系统 SSH 配置，每十分钟自动检查和修复。');
+ }
+ function selectedHost(){
+  const host=hosts.find(h=>h.ip===$('#relay-host').value);
+  $('#relay-user').value=host?.user||'';
+  $('#relay-port').value=host?.ssh_port||22;
+  $('#relay-password').value='';
+  $('#relay-result').textContent='';
+ }
  function relayState(data){
   const box=$('#smart-relay'),record=data.relay;
   box.hidden=!data.enabled||data.company_mode||(!data.devices.length&&!record);
   if(box.dataset.policy!==data.policy_id||box.hidden){
+   hosts=[];currentRelay='';authMode('key');
    box.open=false;$('#relay-fields').hidden=true;$('#relay-result').textContent='';
    $('#relay-user').value='';$('#relay-host').replaceChildren();$('#relay-phone').replaceChildren();
   }
   box.dataset.policy=data.policy_id;
   $('#relay-setup').hidden=!!record;$('#relay-manage').hidden=!record;
+  const identity=record?[record.host,record.user,record.auth].join('|'):'';
+  if(currentRelay!==identity){currentRelay=identity;authMode(record?.auth||'key')}
+  $('#relay-auth-panel').hidden=!record&&$('#relay-fields').hidden;
+  $('#relay-install').hidden=!!record;
+  $('#relay-speed').hidden=!record?.bytes_per_second;
+  $('#relay-speed').textContent=record?.bytes_per_second?t('电脑到中继')+' · '+(record.bytes_per_second/1048576).toFixed(2)+' MiB/s':'';
   $('#relay-info').textContent=record?record.user+'@'+record.host+':'+record.listen+' · '+record.phone+' → '+record.desktop+':'+record.port:'';
   $('#relay-enabled').checked=!!record?.enabled;
   $('#relay-enabled').disabled=$('#relay-repair').disabled=!!record&&!data.devices.some(device=>device.id===record.device);
@@ -41,17 +62,32 @@
    const box=$('#smart-relay'),result=$('#relay-result');
    const policy_id=box.dataset.policy;
    const groups=box.querySelectorAll('fieldset');groups.forEach(f=>f.disabled=true);
+   if(['install','remove','repair'].includes(operation)){
+    fields.auth=$('#relay-auth').value;
+    if(fields.auth==='password'){
+     fields.password=$('#relay-password').value;
+     $('#relay-password').value='';
+     if(!fields.password){result.textContent=t('请输入 SSH 密码');groups.forEach(f=>f.disabled=false);$('#relay-password').focus();return}
+    }
+   }
    result.textContent=t('正在处理…');
    try{
     const data=await api('/api/mobile/relay',{action:operation,policy_id,...fields});
     if(operation==='discover'){
-     choices($('#relay-host'),data.hosts.map(n=>[n.ip,(n.recommended?'★ Smart Terminal · ':'')+n.name+' · '+n.ip]));
+     hosts=data.hosts;
+     choices($('#relay-host'),hosts.map(n=>[n.ip,(n.recommended?'★ Smart Terminal · ':'')+(n.alias&&n.alias!==n.ip?n.alias:n.name)+' · '+n.ip]));
+     selectedHost();
      choices($('#relay-phone'),data.phones.map(n=>[n.ip,n.name+' · '+n.ip]));
      $('#relay-fields').hidden=!data.hosts.length||!data.phones.length;
+     $('#relay-auth-panel').hidden=$('#relay-fields').hidden;
      result.textContent=$('#relay-fields').hidden?t('请让 Linux 主机和手机同时连接 Tailscale'):'';
-    }else{render(data);result.textContent=t('设置已保存')}
+    }else{
+     if(operation==='remove')$('#relay-fields').hidden=true;
+     render(data);result.textContent=t(operation==='install'?'中继已启用，手机重新连接后自动同步':'设置已保存')
+    }
    }catch(error){
     render(await api('/api/mobile'));result.textContent=StellarI18n.message(error.message);
+    if(error.originalMessage==='SSH 密钥登录失败，请检查用户名或改用密码')authMode('password');
    }finally{groups.forEach(f=>f.disabled=false)}
   });
  }
@@ -80,8 +116,12 @@
  async function invite(){render(await api('/api/mobile'));const result=await api('/api/mobile/invite',{});inviteEndpoint=endpoint;expiry=result.expires;$('#mobile-qr').src=result.qr;$('#mobile-qr').hidden=false;$('#mobile-qr-expiry').textContent=t('用手机配套 App 扫码，二维码 5 分钟内有效。')}
  function bind(options){({api}=options);$('#mobile-open').onclick=()=>action(async()=>{$('#mobile-dialog').showModal();render(await api('/api/mobile'))});$('#mobile-enable').onclick=()=>action(async()=>{render(await api('/api/mobile/enable',{}));await invite()});$('#mobile-disable').onclick=()=>action(async()=>{render(await api('/api/mobile/disable',{}));expiry=0});$('#mobile-invite').onclick=()=>action(invite);
   const company=$('#mobile-company');
+  $('#relay-auth').onchange=e=>authMode(e.target.value);
+  $('#relay-host').onchange=selectedHost;
+  $('#smart-relay').ontoggle=()=>{if(!$('#smart-relay').open)$('#relay-password').value=''};
+  $('#mobile-dialog').addEventListener('close',()=>{$('#relay-password').value=''});
   $('#relay-discover').onclick=()=>relayAction('discover',{recommend:$('#relay-recommend').checked});
-  $('#relay-install').onclick=()=>relayAction('install',{approved:true,user:$('#relay-user').value.trim(),host:$('#relay-host').value,phone:$('#relay-phone').value,device:$('#relay-device').value});
+  $('#relay-install').onclick=()=>relayAction('install',{approved:true,ssh_port:Number($('#relay-port').value),user:$('#relay-user').value.trim(),host:$('#relay-host').value,phone:$('#relay-phone').value,device:$('#relay-device').value});
   $('#relay-enabled').onchange=e=>relayAction('toggle',{enabled:e.target.checked});
   $('#relay-repair').onclick=()=>relayAction('repair');
   $('#relay-remove').onclick=()=>{if(confirm(t('卸载中继')+'?'))relayAction('remove',{approved:true})};

@@ -1,6 +1,7 @@
 """Per-user Linux TCP forwarder. Only the selected phone can reach the pinned gateway."""
 import asyncio
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -60,6 +61,8 @@ def manage(config, source):
     unit = root/'.config/systemd/user'/(name+'.service')
     script, data = folder/'forward.py', folder/'config.json'
     action = config.pop('action')
+    probe = config.pop('probe',None)
+    metrics = {}
     marker = '# Stellar Secretary relay v1\n'
     if unit.is_symlink() or folder.is_symlink() or data.is_symlink() or script.is_symlink():
         raise ValueError('ownership')
@@ -87,6 +90,16 @@ def manage(config, source):
         with context.wrap_socket(sock) as tls:
             if hashlib.sha256(tls.getpeercert(True)).hexdigest() != config['pin']:
                 raise ValueError('identity')
+            if probe:
+                start=time.monotonic()
+                tls.sendall(('GET /transfer/setup HTTP/1.1\r\nHost: '+config['desktop']+
+                             '\r\nAuthorization: Bearer '+probe+'\r\nConnection: close\r\n\r\n').encode())
+                response=http.client.HTTPResponse(tls)
+                response.begin()
+                length=256*1024
+                if response.status!=200 or len(response.read(length))!=length:
+                    raise ValueError('probe failed')
+                metrics['bytes_per_second']=int(length/max(0.001,time.monotonic()-start))
     if unit.exists() and data.exists() and script.exists() and script.read_bytes()==source:
         try:
             saved = json.loads(data.read_text())
@@ -94,7 +107,7 @@ def manage(config, source):
             saved = None
         if (saved==config and ctl('is-active',unit.name,check=False)==0
                 and ctl('is-enabled',unit.name,check=False)==0):
-            return {'listen':config['listen']}
+            return {'listen':config['listen'],**metrics}
     if not config.get('listen'):
         with socket.socket() as sock:
             sock.bind((config['host'],0))
@@ -132,7 +145,7 @@ def manage(config, source):
         if previous[unit] is not None:
             ctl('restart',unit.name,check=False)
         raise
-    return {'listen':config['listen']}
+    return {'listen':config['listen'],**metrics}
 
 
 if __name__=='__main__':

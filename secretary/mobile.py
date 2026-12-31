@@ -81,6 +81,7 @@ class Mobile:
         self.connections=set()
         self.normal_options={}
         self.relay_busy=threading.Lock()
+        self.relay_probe=None
         self.relay_error=''
         self.relay_next=0
         service.archive.on_company_mode_changed=self.refresh_policy
@@ -273,7 +274,9 @@ class Mobile:
                 if old or body.get('approved') is not True:raise ValueError('连接授权已变化')
                 record={k:body.get(k) for k in ('host','phone','device','user')}
                 if not all(isinstance(v,str) for v in record.values()):raise ValueError('无效的请求')
-                record.update(listen=0,enabled=True)
+                record.update(listen=0,enabled=True,ssh_port=body.get('ssh_port',22))
+                if type(record['ssh_port']) is not int or not 1<=record['ssh_port']<=65535:
+                    raise ValueError('无法连接 SSH，请检查主机和端口')
             elif action!='discover':
                 if not old or action=='toggle' or (action=='remove' and body.get('approved') is not True):
                     raise ValueError('连接授权已变化')
@@ -290,13 +293,29 @@ class Mobile:
                     raise ValueError('请先连接 Tailscale')
             record.update(desktop=nodes['desktop'],port=self.server.server_port)
             config={k:record[k] for k in ('host','desktop','phone','user','listen','port')}
-            config.update(id=self.state['server_id'],pin=self.fingerprint,action=action)
-        port=download_relay.deploy(config)
+            auth=body.get('auth',record.get('auth','key'))
+            if auth not in ('password','key'):raise ValueError('无效的请求')
+            if body.get('maintenance') and (record.get('auth')=='password' or auth=='password'):return self.status()
+            password=body.pop('password',None) if auth=='password' else None
+            if auth=='password' and (not isinstance(password,str) or not password):
+                raise ValueError('请输入 SSH 密码')
+            record['auth']=auth
+            config.update(id=self.state['server_id'],pin=self.fingerprint,action=action,ssh_port=record.get('ssh_port',22))
+            if action!='remove' and not body.get('maintenance'):
+                self.relay_probe=secrets.token_hex(32)
+                config['probe']=self.relay_probe
+        try:
+            result=download_relay.deploy(config,password=password)
+        finally:
+            with self.lock:self.relay_probe=None
         with self.lock:
             # Keep a receipt for cleanup even if the mode changed during SSH.
             if action=='remove':self.state.pop('download_relay',None)
             else:
-                record['listen']=port
+                record['listen']=result['listen']
+                if config.get('probe'):
+                    rate=result.get('bytes_per_second')
+                    record['bytes_per_second']=rate if type(rate) is int and rate>0 else None
                 if self.company or not self.server or self.policy_id!=body.get('policy_id') or record['device'] not in self.state['devices']:
                     record['enabled']=False
                 self.state['download_relay']=record
@@ -320,7 +339,7 @@ class Mobile:
                     if sys.platform=='darwin' and (self.peer_bridge is None or self.peer_bridge.poll() is not None):
                         self.start_bridge()
                     record=self.state.get('download_relay')
-                    if (record and record['enabled'] and record['device'] in self.state['devices']
+                    if (record and record['enabled'] and record.get('auth')!='password' and record['device'] in self.state['devices']
                             and not self.company and time.monotonic()>=self.relay_next and not self.relay_busy.locked()):
                         self.relay_next=time.monotonic()+600
                         threading.Thread(target=self.maintain_relay,args=(self.policy_id,),daemon=True).start()
@@ -332,6 +351,7 @@ class Mobile:
         with self.lock:
             self.policy_id=uuid.uuid4().hex
             self.federation.reset()
+            self.relay_probe=None
             self.monitor_stop.set()
             self.server=None
             self.relay_next=0
@@ -681,6 +701,19 @@ class Mobile:
                     if post and re.fullmatch(r'/privacy-v1/(?:ingest|chats/[^/]{1,100}/messages|items/[a-f0-9]{32}/attachments)|/privacy-v2/chats/[^/]{1,100}/messages',parsed.path):
                         parsed=parsed._replace(path='/' + parsed.path.split('/',2)[2])
                     credential=self.headers.get('Authorization','').removeprefix('Bearer ')
+                    if not post and parsed.path=='/transfer/setup':
+                        with manager.lock:
+                            if (manager.company or not manager.relay_probe or self.server is not manager.server
+                                    or not secrets.compare_digest(manager.relay_probe,credential)):
+                                return self.send(403,{'error':'无效的请求'})
+                            manager.relay_probe=None
+                        data=bytes(256*1024)
+                        self.send_response(200)
+                        self.send_header('Content-Length',str(len(data)))
+                        self.send_header('Cache-Control','no-store')
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
                     if post:
                         length=int(self.headers.get('Content-Length','0'))
                         if not 0<length<=MAX_BODY:return self.send(413,{'error':'单次发送不能超过 16 MB'})
