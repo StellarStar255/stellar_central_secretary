@@ -473,4 +473,25 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 .frequent-term .term-pin.pinned{color:var(--green)}
 .term-pin.pinned svg{fill:currentColor}
 @media(hover:none){.frequent-term button+button:is(.term-pin,:last-child){width:23px}}
-#smart-relay{margin-block:12px;overflow-wrap:anywhere}#smart-relay summary{font-weight:600;cursor:pointer}#smart-relay fieldset{min-width:0;border:0;margin:0;padding:0}#smart-relay label{display:block;margin-block:10px}#smart-relay select,#relay-user,#relay-password,#relay-port{display:block;width:100%;max-width:100%;margin-top:4px}#relay-info{font-variant-numeric:tabular-nums}
+#settings-dialog .detail-actions a{max-width:100%;overflow-wrap:anywhere}
+#mobile-dialog .check{gap:9px;margin-block:6px;min-height:26px;color:var(--text);cursor:pointer}
+#mobile-dialog .check input{flex:none;width:16px;height:16px;padding:0;accent-color:var(--accent)}
+#mobile-dialog .detail-actions{margin-block:12px}
+#mobile-dialog .detail-actions button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#mobile-company{min-width:0}
+#smart-relay{margin-block:16px;padding:14px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+#smart-relay summary{font-weight:600;cursor:pointer}
+#smart-relay p{line-height:1.55;margin-block:8px}
+#smart-relay fieldset{min-width:0;border:0;margin:0;padding:0}
+#smart-relay label:not(.check){margin-block:10px}
+#smart-relay select,#relay-user,#relay-password,#relay-port{display:block;width:100%;min-width:0;max-width:100%;margin-top:4px}
+#smart-relay #relay-manage{border-top:1px solid var(--line)}
+#relay-manage .detail-actions{margin-block-end:0}
+#relay-info,#mobile-address{white-space:pre-line;font-variant-numeric:tabular-nums}
+#relay-speed{color:var(--text);font-weight:550}
+#smart-relay #relay-result{margin:12px 0 0}
+#relay-result:empty{display:none}
+@media(max-width:480px){
+  #mobile-dialog{padding:16px}
+  #smart-relay{padding:12px}
+}
