@@ -327,3 +327,5 @@
 "填写已转发到这台电脑手机连接端口的 Tailscale 地址。远程下载优先使用，清空后保存可停用。" = "Indiquez l’adresse et le port Tailscale redirigés vers la connexion mobile de cet ordinateur. Les téléchargements distants privilégient ce relais. Effacez et enregistrez pour le désactiver.";
 "100.x.x.x:port" = "100.x.x.x:port";
 "公司模式已停用远程连接和下载中继。" = "Le mode entreprise désactive les connexions à distance et le relais de téléchargement.";
+"智能下载加速" = "Téléchargement intelligent";
+"手动地址优先。留空时自动使用电脑同步的中继。" = "L’adresse manuelle est prioritaire. Laissez vide pour utiliser le relais de l’ordinateur.";

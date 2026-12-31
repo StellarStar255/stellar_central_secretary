@@ -62,7 +62,7 @@ if __name__=='__main__':
       connections['tls']+=1;self.tls_number=connections['tls']
     def send(self,status,value):
      if fixture_host!='127.0.0.1' and self.path=='/status' and status==200:
-      value={**value,'urls':[f'https://{fixture_host}:{port}']}
+      value={**value,'urls':[f'https://{fixture_host}:{port}'],'download_relay':connections.get('relay')}
      if restricted_status.is_set() and self.path=='/status' and status==200:
       value={**value,'company_routes':['lan'],'urls':[]}
      return super().send(status,value)
@@ -84,14 +84,23 @@ if __name__=='__main__':
        if fixture_host!='127.0.0.1' and local=='127.0.0.1' and not self.path.endswith('/preview'):
         connections['relayed_originals']=connections.get('relayed_originals',0)+1
       file_gate.wait(timeout=15)
-      if not self.path.endswith('/preview') and interrupt_original.is_set():
-       interrupt_original.clear()
-       with connection_changed:connections['interrupted']=connections.get('interrupted',0)+1
-       self.send_response(200);self.send_header('Content-Length','600000');self.end_headers()
-       self.wfile.write(b'x'*32768);self.wfile.flush()
-       self.close_connection=True
-       return
+      if self.headers.get('Range')=='bytes=32768-' and self.headers.get('If-Range'):
+       print('Resumed from verified fixture offset',flush=True)
+       with connection_changed:connections['resumed']=connections.get('resumed',0)+1
+     if self.path=='/transfer/probe':
+      print('Fixture speed probe',flush=True)
+      with connection_changed:connections['probes']=connections.get('probes',0)+1
+      if self.connection.getsockname()[0].removeprefix('::ffff:')==fixture_host:time.sleep(.55)
      super().do_GET()
+    def send_attachment(self,stream):
+     if not self.path.endswith('/preview') and interrupt_original.is_set():
+      interrupt_original.clear()
+      with connection_changed:connections['interrupted']=connections.get('interrupted',0)+1
+      self.wfile.write(stream.read(32768));self.wfile.flush()
+      time.sleep(.15)
+      self.close_connection=True
+      return
+     super().send_attachment(stream)
    return Counting
   mobile.handler=counted_handler
   mobile.enable(advertise=fixture_host=='127.0.0.1',bind='0.0.0.0');port=mobile.server.server_port

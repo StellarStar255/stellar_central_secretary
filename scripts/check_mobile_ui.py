@@ -31,6 +31,25 @@ with tempfile.TemporaryDirectory() as root:
    expect(page.locator('#mobile-pending')).to_contain_text(pending['code']);expect(page.locator('#mobile-pending')).to_contain_text('Fixture iPhone')
    page.locator('[data-approve]').click();expect(page.locator('#mobile-devices')).to_contain_text('Fixture iPhone')
    expect(page.locator('#mobile-devices')).to_contain_text('配对时间')
+   nodes=dict(desktop='100.64.5.2',hosts=[dict(ip='100.64.5.3',name='Relay fixture',recommended=True)],phones=[dict(ip='100.64.5.4',name='Phone fixture')])
+   with patch('secretary.download_relay.discover',return_value=nodes),patch('secretary.download_relay.deploy',return_value=40123) as deploy:
+    page.locator('#smart-relay summary').click()
+    page.locator('#relay-discover').click()
+    expect(page.locator('#relay-host')).to_have_value('100.64.5.3')
+    deploy.assert_not_called()
+    page.locator('#relay-user').fill('fixture')
+    page.locator('#relay-install').click()
+    expect(page.locator('#relay-info')).to_contain_text('100.64.5.3:40123')
+    assert manager.relay_config(pending['id'])=='100.64.5.3:40123'
+    page.locator('#relay-enabled').uncheck()
+    expect(page.locator('#relay-manage')).to_be_enabled()
+    assert manager.relay_config(pending['id']) is None
+    page.locator('#relay-repair').click()
+    expect(page.locator('#relay-manage')).to_be_enabled()
+    page.once('dialog',lambda dialog:dialog.accept())
+    page.locator('#relay-remove').click()
+    expect(page.locator('#relay-setup')).to_be_visible()
+    assert [call.args[0]['action'] for call in deploy.call_args_list]==['install','repair','remove']
    page.locator('[data-rename]').click();editor=page.locator('#mobile-device-editor');nickname=page.locator('#mobile-device-nickname')
    nickname.fill('试用版 <iPhone>');editor.locator('[type="submit"]').click()
    expect(page.locator('.mobile-device-name strong')).to_have_text('试用版 <iPhone>');expect(editor).not_to_be_visible()

@@ -80,6 +80,9 @@ class Mobile:
         self.servers=[]
         self.connections=set()
         self.normal_options={}
+        self.relay_busy=threading.Lock()
+        self.relay_error=''
+        self.relay_next=0
         service.archive.on_company_mode_changed=self.refresh_policy
         self.upload_progress={};self.upload_lock=threading.Lock()
         self.lock=threading.RLock();self.server=None;self.discovery=None;self.info=None;self.pending={};self.invite=None;self.error='';self.operations=threading.BoundedSemaphore(2);self.monitor_stop=threading.Event();self.published_ips=[]
@@ -234,6 +237,81 @@ class Mobile:
         self.discovery=Zeroconf(interfaces=ips,ip_version=IPVersion.V4Only)
         self.info=ServiceInfo(SERVICE_TYPE,'Stellar '+self.state['server_id'][:8]+'.'+SERVICE_TYPE,addresses=[socket.inet_aton(ip) for ip in ips],port=self.server.server_port,properties={'id':self.state['server_id'],'v':'1'},server='stellar-'+self.state['server_id']+'.local.')
         self.discovery.register_service(self.info);self.published_ips=list(ips)
+    def relay_config(self,device):
+        record=self.state.get('download_relay')
+        if (self.company or not self.server or not record or not record['enabled']
+                or record['device']!=device or device not in self.state['devices']
+                or record['port']!=self.server.server_port):
+            return None
+        return f"{record['host']}:{record['listen']}"
+
+    def manage_relay(self,body):
+        if not self.relay_busy.acquire(False):raise ValueError('电脑正忙，请稍后重试')
+        try:
+            return self._manage_relay(body)
+        finally:self.relay_busy.release()
+
+    def _manage_relay(self,body):
+        action=body.get('action')
+        def check():
+            if self.company or not self.server or body.get('policy_id')!=self.policy_id:
+                raise ValueError('连接授权已变化')
+        with self.lock:
+            check()
+            old=self.state.get('download_relay')
+            if not self.state['devices'] and action!='remove':raise ValueError('请先开启手机连接')
+            if action=='repair' and body.get('maintenance') and (not old or not old['enabled']):return self.status()
+            if action not in ('discover','install','repair','remove','toggle'):raise ValueError('无效的请求')
+            if action=='toggle' and old and type(body.get('enabled')) is bool:
+                if old['device'] not in self.state['devices']:raise ValueError('连接授权已变化')
+                old['enabled']=body['enabled']
+                self.relay_error=''
+                self.relay_next=0
+                self.save()
+                return self.status()
+            if action=='install':
+                if old or body.get('approved') is not True:raise ValueError('连接授权已变化')
+                record={k:body.get(k) for k in ('host','phone','device','user')}
+                if not all(isinstance(v,str) for v in record.values()):raise ValueError('无效的请求')
+                record.update(listen=0,enabled=True)
+            elif action!='discover':
+                if not old or action=='toggle' or (action=='remove' and body.get('approved') is not True):
+                    raise ValueError('连接授权已变化')
+                record=old.copy()
+            from . import download_relay
+        nodes=download_relay.discover(action=='discover' and body.get('recommend') is True)
+        with self.lock:
+            check()
+            if action=='discover':return nodes
+            if record['host'] not in [n['ip'] for n in nodes['hosts']]:raise ValueError('请先连接 Tailscale')
+            if action!='remove':
+                if record['device'] not in self.state['devices']:raise ValueError('连接授权已变化')
+                if action=='install' and record['phone'] not in [n['ip'] for n in nodes['phones']]:
+                    raise ValueError('请先连接 Tailscale')
+            record.update(desktop=nodes['desktop'],port=self.server.server_port)
+            config={k:record[k] for k in ('host','desktop','phone','user','listen','port')}
+            config.update(id=self.state['server_id'],pin=self.fingerprint,action=action)
+        port=download_relay.deploy(config)
+        with self.lock:
+            # Keep a receipt for cleanup even if the mode changed during SSH.
+            if action=='remove':self.state.pop('download_relay',None)
+            else:
+                record['listen']=port
+                if self.company or not self.server or self.policy_id!=body.get('policy_id') or record['device'] not in self.state['devices']:
+                    record['enabled']=False
+                self.state['download_relay']=record
+            self.relay_error=''
+            self.relay_next=time.monotonic()+600
+            self.save()
+            check()
+            return self.status()
+
+    def maintain_relay(self,policy):
+        try:self.manage_relay(dict(action='repair',policy_id=policy,maintenance=True))
+        except Exception:
+            with self.lock:
+                if policy==self.policy_id:self.relay_error='中继检查失败，已保留直连'
+
     def watch_network(self,stop):
         while not stop.wait(5):
             with self.lock:
@@ -241,6 +319,11 @@ class Mobile:
                 try:
                     if sys.platform=='darwin' and (self.peer_bridge is None or self.peer_bridge.poll() is not None):
                         self.start_bridge()
+                    record=self.state.get('download_relay')
+                    if (record and record['enabled'] and record['device'] in self.state['devices']
+                            and not self.company and time.monotonic()>=self.relay_next and not self.relay_busy.locked()):
+                        self.relay_next=time.monotonic()+600
+                        threading.Thread(target=self.maintain_relay,args=(self.policy_id,),daemon=True).start()
                     ips=addresses()
                     if ips!=self.published_ips or (self.discovery and hasattr(self.discovery,'poll') and self.discovery.poll() is not None):self.publish(ips)
                     self.error=''
@@ -251,6 +334,7 @@ class Mobile:
             self.federation.reset()
             self.monitor_stop.set()
             self.server=None
+            self.relay_next=0
             self.routes=frozenset()
             self.lan=None
             # Existing keep-alive sessions and long downloads must not survive
@@ -274,7 +358,8 @@ class Mobile:
             ips=self.advertised_addresses() if self.server else []
             error=self.error
             if self.company and self.lan and not ips:error='没有可用的局域网地址'
-            return {'policy_id':self.policy_id,'company_mode':self.company,'company_routes':sorted(self.routes),'nearby_supported':sys.platform=='darwin','nearby_active':self.peer_bridge is not None and self.peer_bridge.poll() is None,'enabled':self.server is not None,'server_id':self.state['server_id'],'name':socket.gethostname(),'port':self.server.server_port if self.server else None,'addresses':ips,'tailscale_candidates':[ip for ip in ips if tailscale_candidate(ipaddress.ip_address(ip))],'error':error,
+            relay=self.state.get('download_relay') if self.server and not self.company else None
+            return {'relay':relay,'relay_error':self.relay_error if relay else '','policy_id':self.policy_id,'company_mode':self.company,'company_routes':sorted(self.routes),'nearby_supported':sys.platform=='darwin','nearby_active':self.peer_bridge is not None and self.peer_bridge.poll() is None,'enabled':self.server is not None,'server_id':self.state['server_id'],'name':socket.gethostname(),'port':self.server.server_port if self.server else None,'addresses':ips,'tailscale_candidates':[ip for ip in ips if tailscale_candidate(ipaddress.ip_address(ip))],'error':error,
                 'pending':[{'id':key,'name':value['name'],'code':value['code']} for key,value in self.pending.items()],
                 'devices':[{'id':key,'name':value['name'],'created':value['created'],'nickname':value.get('nickname','')} for key,value in self.state['devices'].items()]}
     def invitation(self):
@@ -310,7 +395,11 @@ class Mobile:
         hashed=digest(credential)
         with self.lock:return next((key for key,value in self.state['devices'].items() if secrets.compare_digest(value['hash'],hashed)),None)
     def revoke(self,key):
-        with self.lock:self.state['devices'].pop(key,None);self.save()
+        with self.lock:
+            self.state['devices'].pop(key,None)
+            if self.state.get('download_relay',{}).get('device')==key:
+                self.state['download_relay']['enabled']=False
+            self.save()
         return self.status()
 
     def rename_device(self,body):
@@ -654,7 +743,15 @@ class Mobile:
                         with manager.lock:pending=any(value['expires']>time.time() and secrets.compare_digest(value['hash'],digest(credential)) for value in manager.pending.values())
                         return self.send(202 if pending else 403,{'approved':False,'error':'' if pending else '配对未获批准或已失效'})
                     if not (device or reader):return self.send(401,{'error':'设备未配对或已被移除，请重新扫码'})
-                    if not post and parsed.path=='/status':return self.send(200,{'connected':True,'server_id':manager.state['server_id'],'name':socket.gethostname(),'company_routes':sorted(manager.routes) if manager.company else None,'urls':[endpoint(ip,manager.server.server_port) for ip in manager.advertised_addresses()],'privacy_version':1,'capture_receipts':True,'reuse_active_chat':True,'chat_attachments':True,'multi_attachments':True,'upload_progress':True,'binary_attachments_v1':True})
+                    if not post and parsed.path=='/transfer/probe' and device and not manager.company:
+                        data=bytes(32768)
+                        self.send_response(200)
+                        self.send_header('Content-Length',str(len(data)))
+                        self.send_header('Cache-Control','no-store')
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                    if not post and parsed.path=='/status':return self.send(200,{'connected':True,'server_id':manager.state['server_id'],'name':socket.gethostname(),'company_routes':sorted(manager.routes) if manager.company else None,'download_relay':manager.relay_config(device),'smart_downloads':not manager.company,'urls':[endpoint(ip,manager.server.server_port) for ip in manager.advertised_addresses()],'privacy_version':1,'capture_receipts':True,'reuse_active_chat':True,'chat_attachments':True,'multi_attachments':True,'upload_progress':True,'binary_attachments_v1':True})
                     progress_match=re.fullmatch(r'/upload-progress/([a-f0-9]{32})',parsed.path)
                     if not post and progress_match:
                         with manager.upload_lock:progress=manager.upload_progress.get((device,progress_match[1]))
@@ -687,8 +784,34 @@ class Mobile:
                             data=mobile_preview.render(source,manager.root/'previews',key)
                             self.send_response(200);self.send_header('Content-Type','image/jpeg');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.send_attachment(io.BytesIO(data));return
                         from urllib.parse import quote
-                        self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Content-Length',str(size));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(file['name'],safe=''));self.end_headers()
-                        with source.open('rb') as stream:self.send_attachment(stream)
+                        with source.open('rb') as stream:
+                            stat=source.path.stat() if file_match[3]!='original' else os.fstat(stream.fileno())
+                            if file_match[3]=='original':size=stat.st_size
+                            etag='"'+digest(f'{file_match[0]}:{stat.st_ino}:{stat.st_mtime_ns}:{size}')+'"'
+                            requested=self.headers.get('Range')
+                            partial=bool(requested and self.headers.get('If-Range',etag)==etag)
+                            offset=0
+                            if partial:
+                                match=re.fullmatch(r'bytes=([0-9]{1,19})-',requested)
+                                if not match or int(match[1])>=size:
+                                    self.send_response(416)
+                                    self.send_header('Content-Range',f'bytes */{size}')
+                                    self.send_header('Content-Length','0')
+                                    self.end_headers()
+                                    return
+                                offset=int(match[1])
+                                stream.seek(offset)
+                            self.send_response(206 if partial else 200)
+                            self.send_header('ETag',etag)
+                            self.send_header('Accept-Ranges','bytes')
+                            if partial:self.send_header('Content-Range',f'bytes {offset}-{size-1}/{size}')
+                            self.send_header('Content-Type','application/octet-stream')
+                            self.send_header('Content-Length',str(size-offset))
+                            self.send_header('Cache-Control','no-store')
+                            self.send_header('X-Content-Type-Options','nosniff')
+                            self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(file['name'],safe=''))
+                            self.end_headers()
+                            self.send_attachment(stream)
                         return
                     edit_match=re.fullmatch(r'/items/([a-f0-9]{32})/(metadata|attachments)',parsed.path)
                     if post and edit_match:

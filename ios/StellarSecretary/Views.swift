@@ -1475,9 +1475,11 @@ private struct TagFlowLayout: Layout {
     }
 }
 private struct ZoomPreview: UIViewRepresentable {
+    var onZoom:()->Void
     let image: UIImage
 
     final class Canvas: UIScrollView, UIScrollViewDelegate {
+        var onZoom:(()->Void)?
         let photo = UIImageView()
         private var fittedSize = CGSize.zero
 
@@ -1512,6 +1514,7 @@ private struct ZoomPreview: UIViewRepresentable {
             let x = max(0,(bounds.width-photo.frame.width)/2)
             let y = max(0,(bounds.height-photo.frame.height)/2)
             contentInset = UIEdgeInsets(top:y,left:x,bottom:y,right:x)
+            if zoomScale>1.2 {onZoom?();onZoom=nil}
             accessibilityValue = "\(Int((zoomScale*100).rounded()))%"
         }
         @objc private func toggleZoom(_ tap: UITapGestureRecognizer) {
@@ -1523,10 +1526,11 @@ private struct ZoomPreview: UIViewRepresentable {
     }
     func makeUIView(context: Context) -> Canvas {
         let canvas = Canvas(frame:.zero)
+        canvas.onZoom=onZoom
         canvas.photo.image = image
         return canvas
     }
-    func updateUIView(_ view: Canvas, context: Context) {}
+    func updateUIView(_ view: Canvas, context: Context) {if view.photo.image !== image {view.photo.image=image}}
 }
 
 private struct InlineAttachmentImage: View {
@@ -1534,6 +1538,9 @@ private struct InlineAttachmentImage: View {
     let file:PhoneAttachment
     let workspace:String
     @State private var expanded=false
+    @State private var upgrading=false
+    @State private var zoomed=false
+    @State private var full:UIImage?
     @State private var image:UIImage?
     @State private var failed=false
     @State private var retry=0
@@ -1542,11 +1549,25 @@ private struct InlineAttachmentImage: View {
             if let image {
                 Image(uiImage:image).resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:280)
                     .clipShape(RoundedRectangle(cornerRadius:10)).accessibilityLabel("图片预览 · \(file.name)")
-                    .onTapGesture { expanded=true }
-                    .fullScreenCover(isPresented:$expanded) {
+                    .onTapGesture { zoomed=false;expanded=true }
+                    .fullScreenCover(isPresented:$expanded,onDismiss:{full=nil;zoomed=false}) {
                         ZStack(alignment:.topTrailing) {
                             Color.black.ignoresSafeArea()
-                            ZoomPreview(image:image)
+                            ZoomPreview(onZoom:{zoomed=true},image:full ?? image)
+                                .task(id:zoomed) {
+                                    guard zoomed,full==nil else {return}
+                                    defer {upgrading=false}
+                                    do {
+                                        try await Task.sleep(for:.milliseconds(350))
+                                        upgrading=true
+                                        let url=try await model.downloadAttachment(file.path,name:file.name,version:file.version,workspace:workspace,originalSize:file.originalSize) {_,_ in}
+                                        try Task.checkCancellation()
+                                        full=UIImage(contentsOfFile:url.path)
+                                    } catch { /* Keep the existing preview usable offline. */ }
+                                }
+                            if upgrading && full==nil && model.online {
+                                TransferStats().padding().frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom).allowsHitTesting(false)
+                            }
                             Button { expanded=false } label: {
                                 Image(systemName:"xmark.circle.fill").font(.title).foregroundStyle(.white,.gray)
                                     .padding()
@@ -1625,6 +1646,7 @@ struct DetailView: View {
                             ProgressView(value:Double(downloadDone),total:Double(max(downloadTotal,1)))
                             Text(ByteCountFormatter.string(fromByteCount:downloadDone,countStyle:.file)+" / "+ByteCountFormatter.string(fromByteCount:downloadTotal,countStyle:.file)).font(.caption).foregroundStyle(.secondary)
                         } else {ProgressView()}
+                        TransferStats()
                         Button("取消下载") {fileTask?.cancel()}
                     }
                 }
@@ -1776,11 +1798,26 @@ struct DetailView: View {
         }
     }
 }
+private struct TransferStats: View {
+    @EnvironmentObject var model:Companion
+    var body:some View {
+        HStack {
+            Text(LocalizedStringKey(model.downloadRoute))
+            if model.downloadRate>0 {
+                Text(ByteCountFormatter.string(fromByteCount:Int64(model.downloadRate),countStyle:.file)+"/s")
+                if let eta=model.downloadETA,eta>0 {Text("≈ "+String(eta)+" s")}
+            }
+        }.font(.caption.monospacedDigit()).padding(6).background(.regularMaterial,in:Capsule())
+    }
+}
+
 private struct DownloadRelaySettings: View {
+    @AppStorage private var disabled:Bool
     @AppStorage private var saved: String
     @State private var draft: String
     @FocusState private var editing: Bool
     init(id:String) {
+        _disabled=AppStorage(wrappedValue:false,"disableSmart."+id)
         let key = "downloadRelay."+id
         _saved = AppStorage(wrappedValue:"",key)
         _draft = State(initialValue:UserDefaults.standard.string(forKey:key) ?? "")
@@ -1788,9 +1825,10 @@ private struct DownloadRelaySettings: View {
     var body: some View {
         Section {
             DisclosureGroup("下载中继") {
+                Toggle("智能下载加速",isOn:Binding(get:{!disabled},set:{disabled = !$0}))
                 TextField("100.x.x.x:port",text:$draft).focused($editing)
                     .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("填写已转发到这台电脑手机连接端口的 Tailscale 地址。远程下载优先使用，清空后保存可停用。")
+                Text("手动地址优先。留空时自动使用电脑同步的中继。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("保存") { saved = draft;editing = false }.accessibilityIdentifier("relay-save")
                     .disabled(draft == saved || (!draft.isEmpty && PairInfo.downloadRelay(draft) == nil))

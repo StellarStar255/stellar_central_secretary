@@ -507,6 +507,36 @@ final class CompanionUITests: XCTestCase {
         XCTAssertFalse(notice.exists)
     }
 
+    @MainActor func testAutomaticDownloadRoute() throws {
+        guard try fixture("/connections")["relay"] as? String != nil else { throw XCTSkip("Needs Tailscale fixture") }
+        continueAfterFailure=false
+        let name=try XCTUnwrap(fixture("/prepare-original-export")["name"] as? String)
+        let app=XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]
+        app.launch()
+        clearSavedComputers(app)
+        _ = try fixture("/reset-export-downloads")
+        let pair=try fixture("/pair.json")
+        app.open(URL(string:try XCTUnwrap(pair["url"] as? String))!)
+        XCTAssertTrue(app.staticTexts["请在 Mac 上核对数字并允许配对"].waitForExistence(timeout:20))
+        _ = try fixture("/approve")
+        let search=app.tabBars.buttons["检索"]
+        XCTAssertTrue(search.waitForExistence(timeout:20))
+        search.tap()
+        let reference=app.buttons.containing(NSPredicate(format:"label CONTAINS 'Reference fixture'")).firstMatch
+        XCTAssertTrue(reference.waitForExistence(timeout:10))
+        reference.tap()
+        let original=app.buttons["打开原件 · "+name+".png"]
+        XCTAssertTrue(original.waitForExistence(timeout:10))
+        let before=try fixture("/connections")
+        original.tap()
+        XCTAssertTrue(app.buttons["original-save-photo"].waitForExistence(timeout:20))
+        let after=try fixture("/connections")
+        XCTAssertGreaterThanOrEqual(after["probes"] as? Int ?? 0,(before["probes"] as? Int ?? 0)+2)
+        XCTAssertEqual(after["relayed_originals"] as? Int,(before["relayed_originals"] as? Int ?? 0)+1)
+        XCTAssertEqual(try fixture("/verify-original-cache")["complete"] as? Bool,true)
+    }
+
     @MainActor func testInterruptedOriginalDownload() throws {
         continueAfterFailure = false
         let name = try XCTUnwrap(fixture("/prepare-original-export")["name"] as? String)
@@ -556,7 +586,8 @@ final class CompanionUITests: XCTestCase {
         XCTAssertTrue(canvas.waitForExistence(timeout:5))
         XCTAssertEqual(canvas.value as? String,"100%")
         app.buttons["preview-close"].tap()
-        XCTAssertEqual(try fixture("/connections")["files"] as? Int,initial["files"] as? Int)
+        XCTAssertEqual(try fixture("/verify-original-cache")["complete"] as? Bool,true)
+        XCTAssertEqual(try fixture("/truncate-original-cache")["complete"] as? Bool,false)
         _ = try fixture("/reject-next-tls")
         app.buttons["打开原件 · "+name+".txt"].tap()
         XCTAssertTrue(app.buttons["original-save-files"].waitForExistence(timeout:15),app.debugDescription)
@@ -568,6 +599,7 @@ final class CompanionUITests: XCTestCase {
         let save = app.buttons["original-save-photo"]
         XCTAssertTrue(save.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertEqual(try fixture("/connections")["interrupted"] as? Int,before+1)
+        XCTAssertEqual(try fixture("/connections")["resumed"] as? Int,(initial["resumed"] as? Int ?? 0)+1)
         XCTAssertEqual(try fixture("/verify-original-cache")["complete"] as? Bool,true)
         let final = try fixture("/connections")
         XCTAssertGreaterThanOrEqual(final["direct_originals"] as? Int ?? 0,(initial["direct_originals"] as? Int ?? 0)+2)

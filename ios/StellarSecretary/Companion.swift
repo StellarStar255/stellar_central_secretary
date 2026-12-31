@@ -69,6 +69,22 @@ class PinnedSession: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
+private final class RouteProbe: PinnedSession, @unchecked Sendable {
+    private let lock=NSLock()
+    private var measured:DownloadScore?
+    func urlSession(_ session:URLSession,task:URLSessionTask,didFinishCollecting metrics:URLSessionTaskMetrics) {
+        guard let transaction=metrics.transactionMetrics.last,let first=transaction.responseStartDate,
+              let end=transaction.responseEndDate else {return}
+        lock.lock();defer {lock.unlock()}
+        measured=DownloadScore(latency:max(0,first.timeIntervalSince(metrics.taskInterval.start)),
+                                rate:32768/max(0.001,end.timeIntervalSince(first)))
+    }
+    func score(duration:Double)->DownloadScore {
+        lock.lock();defer {lock.unlock()}
+        return measured ?? DownloadScore(latency:duration,rate:32768/max(0.001,duration))
+    }
+}
+
 private final class AttachmentSendProgress: PinnedSession, @unchecked Sendable {
     let report: @Sendable (Int64, Int64) -> Void
     init(fingerprint: String, report: @escaping @Sendable (Int64, Int64) -> Void) {
@@ -83,46 +99,94 @@ private final class AttachmentSendProgress: PinnedSession, @unchecked Sendable {
 
 // A dedicated pinned download reports bytes and supports cancellation without
 // invalidating the session used by library queries or editing.
-private final class AttachmentTransfer: PinnedSession, URLSessionDownloadDelegate, @unchecked Sendable {
+private final class AttachmentTransfer: PinnedSession, URLSessionDataDelegate, @unchecked Sendable {
     private let lock=NSLock()
     private var continuation:CheckedContinuation<URL,Error>?
-    private var task:URLSessionDownloadTask?
+    private var task:URLSessionDataTask?
     private var transferSession:URLSession?
     private var cancelled=false
     private let destination:URL
     private let originalSize:Int64?
     private let progress:@Sendable(Int64,Int64)->Void
-    init(pin:String,destination:URL,originalSize:Int64?,progress:@escaping @Sendable(Int64,Int64)->Void) {
+    private var handle:FileHandle?
+    private var count:Int64=0
+    private var total:Int64=0
+    private var tag:String?
+    private var failure:Error?
+    private let maySwitch:Bool
+    private var window=Date()
+    private var windowBytes:Int64=0
+    init(pin:String,destination:URL,originalSize:Int64?,maySwitch:Bool,progress:@escaping @Sendable(Int64,Int64)->Void) {
         self.originalSize=originalSize
-        self.destination=destination;self.progress=progress;super.init(pin)
+        self.destination=destination;self.progress=progress;self.maySwitch=maySwitch;super.init(pin)
     }
+    private var validator:URL {destination.deletingLastPathComponent().appendingPathComponent("resume-"+destination.lastPathComponent)}
     func run(_ request:URLRequest) async throws -> URL {
-        try await withTaskCancellationHandler(operation:{try await withCheckedThrowingContinuation {continuation in
+        var request=request
+        if let bytes=try? destination.resourceValues(forKeys:[.fileSizeKey]).fileSize,bytes>0,
+           let etag=try? String(contentsOf:validator,encoding:.utf8),etag.hasPrefix("\""),etag.hasSuffix("\""),
+           let originalSize,Int64(bytes)<originalSize {
+            count=Int64(bytes);tag=etag
+            request.setValue("bytes=\(bytes)-",forHTTPHeaderField:"Range")
+            request.setValue(etag,forHTTPHeaderField:"If-Range")
+        }
+        let prepared=request
+        return try await withTaskCancellationHandler(operation:{try await withCheckedThrowingContinuation {continuation in
             self.lock.lock()
             if self.cancelled {self.lock.unlock();continuation.resume(throwing:CancellationError());return}
             self.continuation=continuation
             let config=URLSessionConfiguration.ephemeral;config.connectionProxyDictionary=[:];config.timeoutIntervalForResource=900
             let session=URLSession(configuration:config,delegate:self,delegateQueue:nil)
-            self.transferSession=session;let task=session.downloadTask(with:request);self.task=task
+            self.transferSession=session;let task=session.dataTask(with:prepared);self.task=task
             self.lock.unlock();task.resume()
         }},onCancel:{self.lock.lock();self.cancelled=true;let task=self.task;self.lock.unlock();task?.cancel()})
     }
-    private func finish(_ result:Result<URL,Error>) {
-        lock.lock();let continuation=self.continuation;self.continuation=nil;let session=transferSession;transferSession=nil;task=nil;lock.unlock()
-        continuation?.resume(with:result);session?.finishTasksAndInvalidate()
-    }
-    func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didWriteData bytesWritten:Int64,totalBytesWritten:Int64,totalBytesExpectedToWrite:Int64) {
-        progress(totalBytesWritten,totalBytesExpectedToWrite)
-    }
-    func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didFinishDownloadingTo location:URL) {
+    func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive response:URLResponse,
+                    completionHandler:@escaping (URLSession.ResponseDisposition)->Void) {
         do {
-            try AttachmentRead.validate(location,response:downloadTask.response,originalSize:originalSize)
-            try FileManager.default.moveItem(at:location,to:destination)
-            try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:destination.path)
-            finish(.success(destination))
-        } catch {finish(.failure(error))}
+            guard let http=response as? HTTPURLResponse else {throw URLError(.badServerResponse)}
+            let etag=http.value(forHTTPHeaderField:"ETag")
+            total=try AttachmentRead.responseSize(http,offset:count,tag:tag,expected:originalSize)
+            if http.statusCode==200 {
+                count=0
+                try? FileManager.default.removeItem(at:validator)
+                try Data().write(to:destination,options:.completeFileProtectionUntilFirstUserAuthentication)
+                if let etag {try etag.write(to:validator,atomically:true,encoding:.utf8)}
+            }
+            handle=try FileHandle(forWritingTo:destination)
+            try handle?.seek(toOffset:UInt64(count))
+            progress(count,total)
+            window=Date()
+            completionHandler(.allow)
+        } catch {failure=error;completionHandler(.cancel)}
     }
-    func urlSession(_ session:URLSession,task:URLSessionTask,didCompleteWithError error:Error?) {if let error {finish(.failure(error))}}
+    func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive data:Data) {
+        do {
+            guard let handle,count+Int64(data.count)<=total else {throw URLError(.badServerResponse)}
+            try handle.write(contentsOf:data)
+            count+=Int64(data.count);windowBytes+=Int64(data.count)
+            progress(count,total)
+            let elapsed=Date().timeIntervalSince(window)
+            if maySwitch && elapsed>4 {
+                if Double(windowBytes)/elapsed<32768 && total-count>65536 {throw URLError(.timedOut)}
+                windowBytes=0;window=Date()
+            }
+        } catch {failure=error;dataTask.cancel()}
+    }
+    func urlSession(_ session:URLSession,task:URLSessionTask,didCompleteWithError error:Error?) {
+        lock.lock();let continuation=self.continuation;self.continuation=nil;transferSession=nil;self.task=nil;lock.unlock()
+        defer {session.finishTasksAndInvalidate()}
+        do {
+            try handle?.close()
+            if let error=failure ?? error {throw error}
+            let length=(try FileManager.default.attributesOfItem(atPath:destination.path)[.size] as? NSNumber)?.int64Value
+            guard handle != nil,count==total,length==total else {
+                pairingDiagnostic("download-length-mismatch")
+                throw URLError(.networkConnectionLost)
+            }
+            continuation?.resume(returning:destination)
+        } catch {pairingDiagnostic("download-failed",error:error);continuation?.resume(throwing:error)}
+    }
 }
 struct RecordAppendKey: Hashable {
     let workspace: String
@@ -225,12 +289,80 @@ struct RecordAppend {
     private var resumePolicy = ConnectionResumePolicy()
     private let pathMonitor = NWPathMonitor()
     private var receivedInitialPath = false
+    private var smartDesktop:String?
+    private var syncedRelay:String?
+    private var routeScores:[String:DownloadScore]=[:]
+    private var routeEpoch=UUID()
+    @Published private(set) var downloadRoute=""
+    @Published private(set) var downloadRate:Double=0
+    @Published private(set) var downloadETA:Int?
+    private func routeName(_ endpoint:String,_ pair:PairedMac,_ relay:String?)->String {
+        if endpoint==relay {return "下载中继"}
+        if PairInfo.isTailscale(endpoint) {return "Tailscale"}
+        if endpoint.hasPrefix("https://127.0.0.1:") {return pair.transport=="bluetooth" && endpoint==sessionEndpoint ? "蓝牙中继":"附近 Wi-Fi 中继"}
+        return "网络直连"
+    }
+
+    private func bestDownloads(_ pair:PairedMac,_ relay:String?,_ size:Int64) async -> [String] {
+        let main=sessionEndpoint
+        let epoch=routeEpoch
+        pairingDiagnostic("route-ranking")
+        var candidates=[main]
+        if let relay,PairInfo.isTailscale(main) {candidates.append(relay)}
+        let direct=pair.info.connectionURLs.filter { !($0.hasPrefix("https://127.")) }
+        if let local=direct.first(where:PairInfo.privateLAN) {candidates.append(local)}
+        if let tail=direct.first(where:PairInfo.isTailscale) {candidates.append(tail)}
+        if let cached=routeScores.first(where:{$0.key.hasPrefix("https://127.") && $0.value.fresh && $0.value.rate>0}) {
+            candidates.append(cached.key)
+        } else if let wifi=wifiRelay, pair.info.permits("wifi"),pair.transport != "wifi",
+           let address=try? await wifi.verifiedEndpoint(fingerprint:pair.info.fingerprint,timeout:0.25) {
+            candidates.append(address)
+        }
+        var seen=Set<String>()
+        candidates=candidates.filter {!$0.isEmpty && seen.insert($0).inserted}
+        guard candidates.count>1,epoch==routeEpoch,paired?.info.company_routes==nil else {pairingDiagnostic("route-single");return [main]}
+        let pending=candidates.filter {routeScores[$0]?.fresh != true}
+        if !pending.isEmpty {
+            let pin=pair.info.fingerprint
+            let credential=pair.credential
+            await withTaskGroup(of:(String,DownloadScore?).self) { group in
+                for endpoint in pending {
+                    group.addTask {
+                        guard let url=URL(string:endpoint+"/transfer/probe") else {return (endpoint,nil)}
+                        var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:1.6)
+                        request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+                        let start=ProcessInfo.processInfo.systemUptime
+                        do {
+                            let meter=RouteProbe(pin)
+                            let config=URLSessionConfiguration.ephemeral
+                            config.connectionProxyDictionary=[:]
+                            config.timeoutIntervalForResource=2
+                            let session=URLSession(configuration:config,delegate:meter,delegateQueue:nil)
+                            defer {session.invalidateAndCancel()}
+                            let (data,response)=try await session.data(for:request)
+                            guard (response as? HTTPURLResponse)?.statusCode==200,data.count==32768 else {return (endpoint,nil)}
+                            let duration=ProcessInfo.processInfo.systemUptime-start
+                            return (endpoint,meter.score(duration:duration))
+                        } catch {pairingDiagnostic("route-probe-failed",error:error);return (endpoint,nil)}
+                    }
+                }
+                for await (address,score) in group where epoch==routeEpoch {
+                    routeScores[address]=score ?? .unavailable
+                }
+            }
+        }
+        if epoch != routeEpoch {return [sessionEndpoint]}
+        let viable=candidates.filter { $0==main || (routeScores[$0]?.rate ?? 0)>0 }
+        return viable.sorted { (routeScores[$0]?.cost(size) ?? .infinity) < (routeScores[$1]?.cost(size) ?? .infinity) }
+    }
+
     private var routeRefreshPending = false
     private var inBackground = false
 
     deinit { pathMonitor.cancel() }
 
     private func networkChanged() async {
+        routeScores.removeAll();routeEpoch=UUID()
         guard receivedInitialPath else { receivedInitialPath=true;return }
         guard let pair=paired, pair.info.connectionURLs.contains(where:PairInfo.isTailscale) else { return }
         routeRefreshPending=true
@@ -383,6 +515,7 @@ struct RecordAppend {
         do {
             var next=computers;next.remove(id);try CredentialStore.save(next);computers=next
             UserDefaults.standard.removeObject(forKey:"downloadRelay."+id)
+            UserDefaults.standard.removeObject(forKey:"disableSmart."+id)
             recordAppends = recordAppends.filter { $0.key.workspace != id }
             if paired?.id==id {activateComputer(nil)}
         } catch {self.error="无法移除配对，请稍后重试"}
@@ -620,6 +753,7 @@ struct RecordAppend {
     }
     func enteredBackground() {inBackground=true;resumePolicy.enteredBackground()}
     private func rebuildConnectionTransport() {
+        smartDesktop=nil;syncedRelay=nil;routeScores.removeAll();routeEpoch=UUID()
         // Invalidate the previous attempt before cancelling it. A completion
         // delivered after foregrounding must not overwrite the new connection.
         connectionGeneration = UUID();connectionTask?.cancel();connectionTask = nil;connecting = false
@@ -723,7 +857,13 @@ struct RecordAppend {
                 session=pinnedSession(pair);sessionEndpoint=endpoint
             }
             let grants = value["company_routes"] as? [String]
+            let remote = grants == nil ? PairInfo.downloadRelay(value["download_relay"] as? String ?? "") : nil
+            if grants != pair.info.company_routes || remote != syncedRelay || smartDesktop != pair.id {
+                routeScores.removeAll();routeEpoch=UUID()
+            }
             if grants != pair.info.company_routes { relayServerID = "" }
+            syncedRelay=remote
+            smartDesktop=grants==nil && value["smart_downloads"] as? Bool==true ? pair.id:nil
             pair.info.company_routes = grants
             if pair.info.company_routes != nil {
                 browser.stop();discovering=false;discoveredURLs.removeAll()
@@ -1340,24 +1480,41 @@ struct RecordAppend {
                   paired?.credential == pair.credential, paired?.info.company_routes == pair.info.company_routes else { throw CancellationError() }
         }
         do {
-            let relay = pair.info.company_routes == nil
+            let enabled = !UserDefaults.standard.bool(forKey:"disableSmart."+pair.id)
+            let manual = enabled && pair.info.company_routes == nil
                 ? PairInfo.downloadRelay(UserDefaults.standard.string(forKey:"downloadRelay."+pair.id) ?? "") : nil
+            let smart=enabled && pair.info.company_routes == nil && smartDesktop==pair.id
+            let relay=manual ?? (smart ? syncedRelay:nil)
+            var ranked:[String]=[]
+            let rankEpoch=routeEpoch
+            if smart && manual == nil && (originalSize ?? 0)<65536,let relay,PairInfo.isTailscale(sessionEndpoint),
+               let score=routeScores[relay],score.fresh,score.rate>0,
+               score.cost(originalSize ?? 32768) < (routeScores[sessionEndpoint]?.cost(originalSize ?? 32768) ?? .infinity) {
+                ranked=[relay,sessionEndpoint]
+            }
+            if smart && manual == nil && (originalSize ?? 0)>=65536 {
+                ranked=await bestDownloads(pair,relay,originalSize ?? 0)
+                try checkWorkspace()
+            }
             var alternate: String?
-            if pair.transport == "bluetooth", originalSize.map({ $0 >= 65536 }) ?? false {
+            if enabled && ranked.isEmpty && pair.transport == "bluetooth", originalSize.map({ $0 >= 65536 }) ?? false {
                 prepareAttachmentTransfer()
                 alternate = await fasterAttachmentEndpoint(pair,timeout:2)
             }
             try checkWorkspace()
-            if let relay, PairInfo.isTailscale(alternate ?? sessionEndpoint), relay != (alternate ?? sessionEndpoint) {
+            if ranked.isEmpty, let relay=manual, PairInfo.isTailscale(alternate ?? sessionEndpoint), relay != (alternate ?? sessionEndpoint) {
                 // Only prefer an explicitly configured route after a credential-free pinned probe.
                 if let verified = try? await PairingTLSProbe.verified(relay,fingerprint:pair.info.fingerprint,timeout:2) {
                     alternate = verified
                 }
             }
+            let primary=ranked.first ?? alternate ?? sessionEndpoint
             try await AttachmentRead.retryOnce { retry in
                 try checkWorkspace()
-                var endpoint = retry ? sessionEndpoint : (alternate ?? sessionEndpoint)
-                if (retry && alternate == nil) || endpoint.isEmpty {
+                if retry && rankEpoch==routeEpoch {routeScores[primary] = .unavailable}
+                var endpoint = retry ? (ranked.dropFirst().first ?? sessionEndpoint) : primary
+                if rankEpoch != routeEpoch {endpoint=sessionEndpoint}
+                if (retry && (endpoint == primary || rankEpoch != routeEpoch)) || endpoint.isEmpty {
                     progress(0,0)
                     // The main connection may have roamed while this download was active.
                     // Probe without credentials and leave chat and upload sessions untouched.
@@ -1369,9 +1526,28 @@ struct RecordAppend {
                 guard let url = URL(string:endpoint+path), url.scheme == "https" else { throw URLError(.badURL) }
                 var request = URLRequest(url:url)
                 request.setValue("Bearer "+pair.credential,forHTTPHeaderField:"Authorization")
-                request.timeoutInterval = 120
-                let transfer = AttachmentTransfer(pin:pair.info.fingerprint,destination:incoming,originalSize:originalSize,progress:progress)
+                let canSwitch = !retry && (ranked.count>1 || endpoint != sessionEndpoint)
+                request.timeoutInterval = canSwitch ? 8:120
+                let route=endpoint
+                let began=Date()
+                let report=originalSize != nil
+                if report {downloadRoute=routeName(route,pair,relay);downloadRate=0;downloadETA=nil}
+                let sent=(try? incoming.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0
+                let transfer = AttachmentTransfer(pin:pair.info.fingerprint,destination:incoming,originalSize:originalSize,maySwitch:canSwitch) { [weak self] done,total in
+                    progress(done,total)
+                    guard report else {return}
+                    let speed=Double(max(0,done-Int64(sent)))/max(Date().timeIntervalSince(began),0.05)
+                    Task { @MainActor in
+                        guard self?.workspaceID==workspace else {return}
+                        self?.downloadRate=speed
+                        self?.downloadETA=speed>0 ? Int(ceil(Double(total-done)/speed)):nil
+                    }
+                }
                 _ = try await transfer.run(request)
+                if let size=originalSize,size>=65536,size>Int64(sent),smart,rankEpoch==routeEpoch {
+                    let elapsed=max(Date().timeIntervalSince(began),0.01)
+                    routeScores[route]=DownloadScore(latency:0,rate:Double(size-Int64(sent))/elapsed)
+                }
             }
             try checkWorkspace()
             try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)

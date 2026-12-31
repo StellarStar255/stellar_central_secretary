@@ -410,6 +410,9 @@ class MobileTest(unittest.TestCase):
   request=urllib.request.Request(self.base+download,headers={'Authorization':'Bearer '+self.credential})
   with self.http.open(request,timeout=5) as response:
    self.assertEqual(response.read(),raw);self.assertIn('attachment',response.headers['Content-Disposition'])
+  request.add_header('Range','bytes=7-')
+  with self.http.open(request,timeout=5) as response:
+   self.assertEqual(response.status,206);self.assertEqual(response.read(),raw[7:])
   other,_=self.s.archive.add('Other parent','Not the owner')
   self.assertEqual(self.request(download.replace(ident,other),credential=self.credential)[0],400)
   self.assertNotIn(str(self.s.archive.root),json.dumps(value))
@@ -449,6 +452,22 @@ class MobileTest(unittest.TestCase):
   def download(path):
    request=urllib.request.Request(self.base+path,headers={'Authorization':'Bearer '+self.credential})
    with self.http.open(request,timeout=10) as response:return response.read(),response.headers['Content-Type']
+  def ranged(value,etag=None):
+   headers={'Authorization':'Bearer '+self.credential,'Range':value}
+   if etag:headers['If-Range']=etag
+   return self.http.open(urllib.request.Request(self.base+file['path'],headers=headers),timeout=10)
+  with ranged('bytes=32768-') as response:
+   self.assertEqual(response.status,206)
+   self.assertEqual(response.read(),raw[32768:])
+   tag=response.headers['ETag']
+  with ranged('bytes=65536-',tag) as response:self.assertEqual(response.read(),raw[65536:])
+  with ranged('bytes=32768-','"old"') as response:
+   self.assertEqual(response.status,200)
+   self.assertEqual(response.read(),raw)
+  with self.assertRaises(urllib.error.HTTPError) as error:ranged('bytes=9999999999-')
+  self.assertEqual(error.exception.code,416)
+  self.assertEqual(self.request('/transfer/probe')[0],401)
+  self.assertEqual(len(download('/transfer/probe')[0]),32768)
   preview,media=download(file['preview_path'])
   self.assertEqual(media,'image/jpeg');self.assertLessEqual(len(preview),96*1024);self.assertLess(len(preview),len(raw)//5)
   with Image.open(io.BytesIO(preview)) as image:self.assertLessEqual(max(image.size),1280)

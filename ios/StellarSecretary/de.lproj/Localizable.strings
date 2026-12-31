@@ -327,3 +327,5 @@
 "填写已转发到这台电脑手机连接端口的 Tailscale 地址。远程下载优先使用，清空后保存可停用。" = "Tailscale-Adresse und Port für die Weiterleitung zum Handyanschluss dieses Computers eingeben. Remote-Downloads bevorzugen diese Route. Zum Deaktivieren leeren und speichern.";
 "100.x.x.x:port" = "100.x.x.x:port";
 "公司模式已停用远程连接和下载中继。" = "Der Firmenmodus deaktiviert Fernverbindungen und das Download-Relay.";
+"智能下载加速" = "Intelligenter Download";
+"手动地址优先。留空时自动使用电脑同步的中继。" = "Manuelle Adresse hat Vorrang. Ohne Eingabe wird das Relay vom Computer verwendet.";

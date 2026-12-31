@@ -78,11 +78,18 @@ Cached transcripts appear immediately, including offline. The phone protects and
 
 ## Image previews and download routes
 
-Tap an inline preview to open it full screen. Pinch to zoom, drag to pan and double-tap to zoom or reset. This uses the existing preview pixels. Open the original for full resolution.
+Tap a preview for full screen. Pinch or double-tap to zoom and drag to pan. Zooming past 120% starts loading the original after a short delay. The current preview stays visible if the original is unavailable. Originals use the same versioned cache as **Open original**.
 
-For a paired computer, **Connection → Download relay** accepts a Tailscale IP and port (IPv6 in brackets). Configure a separate TCP listener on the relay host that accepts only the phone and forwards to the desktop’s Secretary phone port. A Smart Terminal listener points to the terminal and cannot serve both apps. The relay must forward TLS unchanged. Clear the field and save to disable it. Removing the pairing clears the saved address but does not remove the server listener.
+### First setup
 
-When the selected route is Tailscale, uncached downloads prefer a configured relay after verifying the paired certificate. A failed probe keeps the current route. A transport interruption retries once over the main connection. Local network downloads stay local. On Bluetooth, originals of at least 64 KiB first allow two seconds for nearby Wi-Fi or a verified direct connection.
+1. Pair an updated iPhone. Keep the desktop, iPhone and Linux relay on Tailscale. The desktop needs the Tailscale CLI and OpenSSH. First verify the host key in your system terminal and configure noninteractive key login for the host’s Tailscale IPv4 address. Use a regular Linux account with Python 3.10+ at `/usr/bin/python3` and an active systemd user manager.
+2. In **Phone connection → Smart download acceleration**, select **Find devices**. The optional Smart Terminal checkbox compares local saved relay addresses with online Linux hosts. Its terminal port and credentials are not reused. Select the host, the iPhone’s Tailscale address and corresponding paired device. Only one managed relay/phone combination is supported per desktop.
+3. Enter the SSH username and select **Authorize installation and enable**. Allow the phone to reach the assigned port and the Linux host to reach the desktop phone port under your network policy. The relay must reach the pinned desktop certificate before installation. The service runs under the chosen Linux account and needs its user manager to stay active after logout. The installer does not change firewall rules or enable lingering.
+4. Reconnect the iPhone to sync the relay. Under **Connection → Download relay**, leave the address empty for automatic selection. A manually saved Tailscale endpoint takes precedence. The smart download toggle disables automatic selection and the manual override for this computer.
+
+With an authorized relay and an active Tailscale connection, the phone can compare the relay with its direct route. Originals of 64 KiB or more compare available routes using 32 KiB synthetic probes, timing and actual transfers. Results expire after two minutes, sooner after a failure or network change. Probes and downloads can use cellular data. A stalled or interrupted transfer can retry once and resume with a matching ETag. Closing the download discards incomplete data. Company mode blocks remote setup, maintenance and remote speed probes.
+
+The desktop checks the authorized service every ten minutes while enabled. Use **Check and repair** to run this immediately. To change hosts, use **Uninstall relay** before installing elsewhere. Disabling maintenance, switching modes, revoking a pairing or closing the desktop does not uninstall the remote service. The relay forwards pinned TLS and only accepts the selected source address. It can observe transfer timing and sizes.
 
 ## Validation
 

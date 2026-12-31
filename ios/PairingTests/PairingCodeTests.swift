@@ -82,6 +82,30 @@ final class PairingCodeTests: XCTestCase {
         }
     }
 
+    func testSmartRouteRankingAndExpiry() {
+        let local=DownloadScore(latency:0.02,rate:100000)
+        let relay=DownloadScore(latency:0.4,rate:900000)
+        XCTAssertLessThan(local.cost(4000),relay.cost(4000))
+        XCTAssertGreaterThan(local.cost(1000000),relay.cost(1000000))
+        XCTAssertGreaterThan(DownloadScore.unavailable.cost(10),relay.cost(10))
+        var old=relay
+        old.at=Date().addingTimeInterval(-130)
+        XCTAssertFalse(old.fresh)
+    }
+
+    func testResumeValidatesRangeAndOriginal() throws {
+        let url=try XCTUnwrap(URL(string:"https://archive.example.invalid/item"))
+        func response(_ range:String,_ tag:String) throws -> HTTPURLResponse {
+            try XCTUnwrap(HTTPURLResponse(url:url,statusCode:206,httpVersion:"HTTP/1.1",
+                headerFields:["Content-Length":"6","ETag":tag,"Content-Range":range]))
+        }
+        let good=try response("bytes 4-9/10","a")
+        XCTAssertEqual(try AttachmentRead.responseSize(good,offset:4,tag:"a",expected:10),10)
+        XCTAssertThrowsError(try AttachmentRead.responseSize(good,offset:4,tag:"b",expected:10))
+        XCTAssertThrowsError(try AttachmentRead.responseSize(good,offset:3,tag:"a",expected:10))
+        XCTAssertThrowsError(try AttachmentRead.responseSize(response("bytes 0-5/10","a"),offset:4,tag:"a",expected:10))
+    }
+
     func testDownloadRelayRequiresTailnetHostAndExplicitPort() {
         XCTAssertEqual(PairInfo.downloadRelay("100.64.0.7:43123"),"https://100.64.0.7:43123")
         XCTAssertEqual(PairInfo.downloadRelay("[fd7a:115c:a1e0::7]:7777"),"https://[fd7a:115c:a1e0::7]:7777")

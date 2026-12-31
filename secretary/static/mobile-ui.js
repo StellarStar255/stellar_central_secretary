@@ -15,7 +15,48 @@
   editingId=device.id;const editor=$('#mobile-device-editor'),input=$('#mobile-device-nickname');
   input.value=device.nickname||'';$('#mobile-device-edit-error').textContent='';editor.hidden=false;input.focus();input.select();
  }
+ function choices(select,rows){
+  const before=select.value;
+  if(select.options.length===rows.length && rows.every(([value,label],i)=>select.options[i].value===value&&select.options[i].text===label))return;
+  select.replaceChildren(...rows.map(([value,label])=>new Option(label,value)));
+  if(rows.some(([v])=>v===before))select.value=before;
+ }
+ function relayState(data){
+  const box=$('#smart-relay'),record=data.relay;
+  box.hidden=!data.enabled||data.company_mode||(!data.devices.length&&!record);
+  if(box.dataset.policy!==data.policy_id||box.hidden){
+   box.open=false;$('#relay-fields').hidden=true;$('#relay-result').textContent='';
+   $('#relay-user').value='';$('#relay-host').replaceChildren();$('#relay-phone').replaceChildren();
+  }
+  box.dataset.policy=data.policy_id;
+  $('#relay-setup').hidden=!!record;$('#relay-manage').hidden=!record;
+  $('#relay-info').textContent=record?record.user+'@'+record.host+':'+record.listen+' · '+record.phone+' → '+record.desktop+':'+record.port:'';
+  $('#relay-enabled').checked=!!record?.enabled;
+  $('#relay-enabled').disabled=$('#relay-repair').disabled=!!record&&!data.devices.some(device=>device.id===record.device);
+  choices($('#relay-device'),data.devices.map(d=>[d.id,d.nickname||d.name]));
+  if(data.relay_error)$('#relay-result').textContent=t(data.relay_error);
+ }
+ function relayAction(operation,fields={}){
+  return action(async()=>{
+   const box=$('#smart-relay'),result=$('#relay-result');
+   const policy_id=box.dataset.policy;
+   const groups=box.querySelectorAll('fieldset');groups.forEach(f=>f.disabled=true);
+   result.textContent=t('正在处理…');
+   try{
+    const data=await api('/api/mobile/relay',{action:operation,policy_id,...fields});
+    if(operation==='discover'){
+     choices($('#relay-host'),data.hosts.map(n=>[n.ip,(n.recommended?'★ Smart Terminal · ':'')+n.name+' · '+n.ip]));
+     choices($('#relay-phone'),data.phones.map(n=>[n.ip,n.name+' · '+n.ip]));
+     $('#relay-fields').hidden=!data.hosts.length||!data.phones.length;
+     result.textContent=$('#relay-fields').hidden?t('请让 Linux 主机和手机同时连接 Tailscale'):'';
+    }else{render(data);result.textContent=t('设置已保存')}
+   }catch(error){
+    render(await api('/api/mobile'));result.textContent=StellarI18n.message(error.message);
+   }finally{groups.forEach(f=>f.disabled=false)}
+  });
+ }
  function render(data){
+  relayState(data);
   const company=$('#mobile-company');
   company.hidden=!data.company_mode;$('#mobile-normal-hint').hidden=data.company_mode;
   company.dataset.policy=data.policy_id;
@@ -39,6 +80,11 @@
  async function invite(){render(await api('/api/mobile'));const result=await api('/api/mobile/invite',{});inviteEndpoint=endpoint;expiry=result.expires;$('#mobile-qr').src=result.qr;$('#mobile-qr').hidden=false;$('#mobile-qr-expiry').textContent=t('用手机配套 App 扫码，二维码 5 分钟内有效。')}
  function bind(options){({api}=options);$('#mobile-open').onclick=()=>action(async()=>{$('#mobile-dialog').showModal();render(await api('/api/mobile'))});$('#mobile-enable').onclick=()=>action(async()=>{render(await api('/api/mobile/enable',{}));await invite()});$('#mobile-disable').onclick=()=>action(async()=>{render(await api('/api/mobile/disable',{}));expiry=0});$('#mobile-invite').onclick=()=>action(invite);
   const company=$('#mobile-company');
+  $('#relay-discover').onclick=()=>relayAction('discover',{recommend:$('#relay-recommend').checked});
+  $('#relay-install').onclick=()=>relayAction('install',{approved:true,user:$('#relay-user').value.trim(),host:$('#relay-host').value,phone:$('#relay-phone').value,device:$('#relay-device').value});
+  $('#relay-enabled').onchange=e=>relayAction('toggle',{enabled:e.target.checked});
+  $('#relay-repair').onclick=()=>relayAction('repair');
+  $('#relay-remove').onclick=()=>{if(confirm(t('卸载中继')+'?'))relayAction('remove',{approved:true})};
   $('#company-mobile-open').onclick=()=>$('#mobile-open').click();
   company.onchange=event=>{
    if(working){event.target.checked=!event.target.checked;return}

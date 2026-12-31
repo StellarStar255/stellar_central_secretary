@@ -1845,6 +1845,7 @@ def handler(service):
                         raise ValueError('无效的请求')
                     return self.send(200,service.close_capture_browsers(profile=body['profile']))
                 if path=='/api/browser/close':return self.send(200,service.close_capture_browsers())
+                if path=='/api/mobile/relay':return self.send(200,service.mobile.manage_relay(body))
                 if path=='/api/mobile/company-routes':return self.send(200,service.mobile.set_company_routes(body.get('routes'),body.get('policy_id')))
                 if path=='/api/mobile/enable':return self.send(200,service.mobile.enable())
                 if path=='/api/mobile/disable':service.mobile.stop(disable=True);return self.send(200,service.mobile.status())

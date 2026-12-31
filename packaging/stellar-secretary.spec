@@ -12,7 +12,7 @@ QT_DESKTOP = WINDOWS or sys.platform.startswith('linux')
 APP = 'Stellar Secretary'
 driver = Path(__import__('playwright').__file__).parent / 'driver'
 node = driver / ('node.exe' if sys.platform == 'win32' else 'node')
-datas = [(str(ROOT/'secretary/static'), 'secretary/static'),
+datas = [(str(ROOT/'relay/secretary_forward.py'),'relay'), (str(ROOT/'secretary/static'), 'secretary/static'),
          (str(ROOT/'browser-extension'), 'browser-extension'), (str(ROOT/'LICENSE'), '.'),
          (str(ROOT/'packaging/THIRD_PARTY_NOTICES.md'),'.')]
 datas += collect_data_files('pypdfium2_raw') + collect_data_files('pypdfium2') + copy_metadata('pypdfium2')

@@ -260,3 +260,24 @@ actor GroupAuthorization {
     func revision(_ id:String) -> Int { revisions[id, default:0] }
     func reject(_ id:String) { revisions[id, default:0] += 1 }
 }
+
+struct DownloadScore {
+    let latency:Double
+    let rate:Double
+    var at=Date()
+    static var unavailable:Self {Self(latency:10,rate:0)}
+    var fresh:Bool {Date().timeIntervalSince(at)<(rate>0 ? 120:15)}
+    func cost(_ size:Int64)->Double {rate>0 ? latency+Double(size)/rate : .infinity}
+}
+
+extension AttachmentRead {
+    static func responseSize(_ http:HTTPURLResponse,offset:Int64,tag:String?,expected:Int64?) throws -> Int64 {
+        let length=http.expectedContentLength
+        if http.statusCode==206,let expected,let tag,offset>0,expected>offset,
+           http.value(forHTTPHeaderField:"ETag")==tag,length==expected-offset,
+           http.value(forHTTPHeaderField:"Content-Range")=="bytes \(offset)-\(expected-1)/\(expected)" {return expected}
+        guard http.statusCode==200,length>=0 else {throw URLError(.badServerResponse)}
+        if let expected,expected != length {throw URLError(.networkConnectionLost)}
+        return length
+    }
+}
