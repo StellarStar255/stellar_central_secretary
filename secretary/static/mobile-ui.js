@@ -21,26 +21,37 @@
   select.replaceChildren(...rows.map(([value,label])=>new Option(label,value)));
   if(rows.some(([v])=>v===before))select.value=before;
  }
- let hosts=[],currentRelay='';
+ let hosts=[],currentRelay='',relayMessage='';
+ function relayFeedback(message=''){
+  relayMessage=message;
+  showRelayResult();
+ }
+ function showRelayResult(error){
+  const result=$('#relay-result'),text=error?t(error):StellarI18n.message(relayMessage);
+  if(result.textContent!==text)result.textContent=text;
+ }
  function authMode(mode){
   $('#relay-password').value='';
   $('#relay-auth').value=mode;
   $('#relay-password-row').hidden=mode!=='password';
-  $('#relay-help').textContent=t(mode==='password'?'密码仅用于本次操作，不保存。修复或卸载时需重新输入。':'使用系统 SSH 配置，每十分钟自动检查和修复。');
+  authHelp();
+ }
+ function authHelp(){
+  $('#relay-help').textContent=t($('#relay-auth').value==='password'?'密码仅用于本次操作，不保存。修复或卸载时需重新输入。':'使用系统 SSH 配置，每十分钟自动检查和修复。');
  }
  function selectedHost(){
   const host=hosts.find(h=>h.ip===$('#relay-host').value);
   $('#relay-user').value=host?.user||'';
   $('#relay-port').value=host?.ssh_port||22;
   $('#relay-password').value='';
-  $('#relay-result').textContent='';
+  relayFeedback();
  }
  function relayState(data){
   const box=$('#smart-relay'),record=data.relay;
   box.hidden=!data.enabled||data.company_mode||(!data.devices.length&&!record);
   if(box.dataset.policy!==data.policy_id||box.hidden){
    hosts=[];currentRelay='';authMode('key');
-   box.open=false;$('#relay-fields').hidden=true;$('#relay-result').textContent='';
+   box.open=false;$('#relay-fields').hidden=true;relayFeedback();
    $('#relay-user').value='';$('#relay-host').replaceChildren();$('#relay-phone').replaceChildren();
   }
   box.dataset.policy=data.policy_id;
@@ -55,11 +66,12 @@
   $('#relay-enabled').checked=!!record?.enabled;
   $('#relay-enabled').disabled=$('#relay-repair').disabled=!!record&&!data.devices.some(device=>device.id===record.device);
   choices($('#relay-device'),data.devices.map(d=>[d.id,d.nickname||d.name]));
-  if(data.relay_error)$('#relay-result').textContent=t(data.relay_error);
+  authHelp();
+  showRelayResult(data.relay_error);
  }
  function relayAction(operation,fields={}){
   return action(async()=>{
-   const box=$('#smart-relay'),result=$('#relay-result');
+   const box=$('#smart-relay');
    const policy_id=box.dataset.policy;
    const groups=box.querySelectorAll('fieldset');groups.forEach(f=>f.disabled=true);
    if(['install','remove','repair'].includes(operation)){
@@ -67,10 +79,10 @@
     if(fields.auth==='password'){
      fields.password=$('#relay-password').value;
      $('#relay-password').value='';
-     if(!fields.password){result.textContent=t('请输入 SSH 密码');groups.forEach(f=>f.disabled=false);$('#relay-password').focus();return}
+     if(!fields.password){relayFeedback('请输入 SSH 密码');groups.forEach(f=>f.disabled=false);$('#relay-password').focus();return}
     }
    }
-   result.textContent=t('正在处理…');
+   relayFeedback('正在处理…');
    try{
     const data=await api('/api/mobile/relay',{action:operation,policy_id,...fields});
     if(operation==='discover'){
@@ -80,13 +92,13 @@
      choices($('#relay-phone'),data.phones.map(n=>[n.ip,n.name+' · '+n.ip]));
      $('#relay-fields').hidden=!data.hosts.length||!data.phones.length;
      $('#relay-auth-panel').hidden=$('#relay-fields').hidden;
-     result.textContent=$('#relay-fields').hidden?t('请让 Linux 主机和手机同时连接 Tailscale'):'';
+     relayFeedback($('#relay-fields').hidden?'请让 Linux 主机和手机同时连接 Tailscale':'');
     }else{
      if(operation==='remove')$('#relay-fields').hidden=true;
-     render(data);result.textContent=t(operation==='install'?'中继已启用，手机重新连接后自动同步':'设置已保存')
+     render(data);relayFeedback(operation==='install'?'中继已启用，手机重新连接后自动同步':'设置已保存')
     }
    }catch(error){
-    render(await api('/api/mobile'));result.textContent=StellarI18n.message(error.message);
+    render(await api('/api/mobile'));relayFeedback(error.originalMessage||error.message);
     if(error.originalMessage==='SSH 密钥登录失败，请检查用户名或改用密码')authMode('password');
    }finally{groups.forEach(f=>f.disabled=false)}
   });
@@ -108,8 +120,9 @@
   const markup=data.devices.map(deviceRow).join('')||`<p>${esc(t('尚未配对手机'))}</p>`;
   if(markup!==deviceMarkup){$('#mobile-devices').innerHTML=markup;deviceMarkup=markup}
   $('#mobile-devices').querySelectorAll('[data-rename]').forEach(b=>b.onclick=()=>editDevice(data.devices.find(d=>d.id===b.dataset.rename)));
-  $('#mobile-pending').querySelectorAll('[data-approve],[data-reject]').forEach(b=>b.onclick=()=>action(async()=>{render(await api('/api/mobile/decide',{id:b.dataset.approve||b.dataset.reject,approve:!!b.dataset.approve}));$('#mobile-qr').hidden=true}));
+  $('#mobile-pending').querySelectorAll('[data-approve],[data-reject]').forEach(b=>b.onclick=()=>action(async()=>{render(await api('/api/mobile/decide',{id:b.dataset.approve||b.dataset.reject,approve:!!b.dataset.approve}));$('#mobile-qr').hidden=true;expiry=0;$('#mobile-qr-expiry').textContent=''}));
   $('#mobile-devices').querySelectorAll('[data-revoke]').forEach(b=>b.onclick=()=>action(async()=>render(await api('/api/mobile/revoke',{id:b.dataset.revoke}))));
+  if(data.enabled&&expiry>=Date.now()/1000&&!$('#mobile-qr').hidden)$('#mobile-qr-expiry').textContent=t('用手机配套 App 扫码，二维码 5 分钟内有效。');
   if(!data.enabled||expiry<Date.now()/1000){$('#mobile-qr').hidden=true;$('#mobile-qr-expiry').textContent=expiry&&data.enabled?t('二维码已失效，请刷新'):''}
  }
  async function action(fn){if(working)return;working=true;$('#mobile-warning').textContent='';try{await fn()}catch(e){$('#mobile-warning').textContent=StellarI18n.message(e.message)}finally{working=false}}

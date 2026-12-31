@@ -46,6 +46,7 @@ with tempfile.TemporaryDirectory() as root:
    expect(page.locator('#mobile-pending')).to_contain_text(pending['code']);expect(page.locator('#mobile-pending')).to_contain_text('Fixture iPhone')
    page.locator('[data-approve]').click();expect(page.locator('#mobile-devices')).to_contain_text('Fixture iPhone')
    expect(page.locator('#mobile-devices')).to_contain_text('配对时间')
+   expect(page.locator('#mobile-qr-expiry')).to_be_empty()
    nodes=dict(desktop='100.64.5.2',hosts=[dict(ip='100.64.5.3',name='Relay fixture',recommended=True,user='sample',ssh_port=2200,alias='fixture')],phones=[dict(ip='100.64.5.4',name='Phone fixture')])
    with patch('secretary.download_relay.discover',return_value=nodes),patch('secretary.download_relay.deploy',return_value={"listen":40123,"bytes_per_second":2097152}) as deploy:
     page.locator('#smart-relay summary').click()
@@ -69,6 +70,33 @@ with tempfile.TemporaryDirectory() as root:
      page.set_viewport_size({'width':width,'height':900})
      check_checkbox(page.locator('#relay-enabled'))
      assert page.locator('#mobile-dialog').evaluate('el => el.scrollWidth <= el.clientWidth')
+    # Reopening in another language must refresh dynamic messages without resetting authentication.
+    for language in ('en','de','zh'):
+     page.locator('#mobile-dialog .dialog-head button').click()
+     page.locator('#ui-language').select_option(language)
+     page.wait_for_function('lang=>StellarI18n.language===lang',arg=language)
+     page.set_viewport_size({'width':320,'height':840})
+     if language=='en':
+      page.locator('#ui-font-size').press('End')
+      page.locator('#memory-setup summary').click()
+     expect(page.locator('#ui-font-size')).to_have_value('24')
+     expect(page.locator('#memory-config')).to_be_visible()
+     assert page.locator('.settings-scroll').evaluate('el=>el.scrollWidth<=el.clientWidth'),language
+     page.locator('#mobile-open').click()
+     if language=='en':
+      expect(page.locator('#relay-help')).to_contain_text('Used once')
+      expect(page.locator('#relay-result')).to_contain_text('Relay enabled')
+     if language=='zh':
+      expect(page.locator('#relay-result')).to_contain_text('中继已启用')
+     expect(page.locator('#relay-auth')).to_have_value('password')
+     check_checkbox(page.locator('#relay-enabled'))
+     assert page.locator('#mobile-dialog').evaluate('el=>el.scrollWidth<=el.clientWidth'),language
+     if language=='zh':
+      page.locator('#mobile-dialog .dialog-head button').click()
+      page.locator('#ui-font-size-reset').click()
+      expect(page.locator('#ui-font-size')).to_have_value('14')
+      page.locator('#mobile-open').click()
+     page.set_viewport_size({'width':1280,'height':900})
     page.locator('#relay-enabled').uncheck()
     expect(page.locator('#relay-manage')).to_be_enabled()
     assert manager.relay_config(pending['id']) is None

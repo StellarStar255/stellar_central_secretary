@@ -64,6 +64,10 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 .answer-evidence{margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;font-size:.857143rem;overflow-wrap:anywhere}.answer-evidence summary{cursor:pointer;width:fit-content}.answer-evidence p,.answer-evidence section{margin:8px 0}.answer-evidence ul{margin:4px 0;padding-inline-start:20px}.answer-evidence blockquote{margin:4px 0 6px;padding-inline-start:8px;border-inline-start:2px solid var(--line);white-space:pre-wrap}
 
 /* Give the scroll area a definite viewport instead of relying on dialog intrinsic sizing. */
+#settings-dialog,#mobile-dialog{overflow-wrap:anywhere}
+#settings-dialog .dialog-head button,#mobile-dialog .dialog-head button{flex:none}
+.settings-scroll input,.settings-scroll textarea{max-width:100%;min-width:0}
+.settings-scroll button,.settings-actions button,#mobile-dialog button{max-width:100%;overflow-wrap:anywhere}
 #settings-dialog{height:88vh;padding:0;overflow:hidden}
 #settings-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 #settings-dialog>.dialog-head{margin:0;padding:16px 26px;border-bottom:1px solid var(--line)}
@@ -477,7 +481,7 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 #mobile-dialog .check{gap:9px;margin-block:6px;min-height:26px;color:var(--text);cursor:pointer}
 #mobile-dialog .check input{flex:none;width:16px;height:16px;padding:0;accent-color:var(--accent)}
 #mobile-dialog .detail-actions{margin-block:12px}
-#mobile-dialog .detail-actions button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#mobile-dialog .detail-actions button{white-space:normal}
 #mobile-company{min-width:0}
 #smart-relay{margin-block:16px;padding:14px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
 #smart-relay summary{font-weight:600;cursor:pointer}
