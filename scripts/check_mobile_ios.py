@@ -205,6 +205,17 @@ if __name__=='__main__':
      relay_unavailable.set();fail_handshake.set();value={'ok':True}
     elif self.path=='/interrupt-original':
      relay_unavailable.clear();interrupt_original.set();value={'ok':True}
+    elif self.path=='/reset-export-downloads':
+     # Xcode repetitions keep the app container and the same synthetic library.
+     # Only evict files from this run, never the entire attachment cache.
+     container=Path(subprocess.check_output(['xcrun','simctl','get_app_container',sys.argv[1],'io.github.stellarstar255.secretary.companion','data'],env=env,text=True).strip())
+     cache=container/'Library/Caches/phone-attachments'
+     for suffix in ('.png','.txt','.png.preview.jpg'):
+      for file in cache.glob('*/'+export_fixture['name']+suffix):
+       assert file.resolve().is_relative_to(container.resolve()) and not file.is_symlink()
+       file.unlink()
+     relay_unavailable.clear();fail_handshake.clear();interrupt_original.clear()
+     value={'ok':True}
     elif self.path in ('/verify-original-cache','/truncate-original-cache'):
      container=Path(subprocess.check_output(['xcrun','simctl','get_app_container',sys.argv[1],'io.github.stellarstar255.secretary.companion','data'],env=env,text=True).strip())
      cache=container/'Library/Caches/phone-attachments'

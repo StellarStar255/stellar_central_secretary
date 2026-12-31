@@ -487,6 +487,7 @@ final class CompanionUITests: XCTestCase {
         app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]
         app.launch()
         clearSavedComputers(app)
+        XCTAssertEqual(try fixture("/reset-export-downloads")["ok"] as? Bool,true)
         let pair = try fixture("/pair.json")
         app.open(URL(string:try XCTUnwrap(pair["url"] as? String))!)
         XCTAssertTrue(app.staticTexts["请在 Mac 上核对数字并允许配对"].waitForExistence(timeout:20))
@@ -521,6 +522,12 @@ final class CompanionUITests: XCTestCase {
         canvas.swipeLeft()
         canvas.doubleTap()
         XCTAssertEqual(canvas.value as? String,"100%")
+        canvas.doubleTap()
+        XCTAssertTrue(try XCTUnwrap(canvas.value as? String) != "100%")
+        app.buttons["preview-close"].tap()
+        app.images["图片预览 · "+name+".png"].tap()
+        XCTAssertTrue(canvas.waitForExistence(timeout:5))
+        XCTAssertEqual(canvas.value as? String,"100%")
         app.buttons["preview-close"].tap()
         XCTAssertEqual(try fixture("/connections")["files"] as? Int,initial["files"] as? Int)
         _ = try fixture("/reject-next-tls")
@@ -547,7 +554,9 @@ final class CompanionUITests: XCTestCase {
         original.tap()
         XCTAssertTrue(save.waitForExistence(timeout:10))
         if relay != nil {
-            XCTAssertGreaterThanOrEqual(try fixture("/connections")["relayed_originals"] as? Int ?? 0,2)
+            let recovered = try fixture("/connections")
+            XCTAssertGreaterThanOrEqual(final["relayed_originals"] as? Int ?? 0,(initial["relayed_originals"] as? Int ?? 0)+1)
+            XCTAssertEqual(recovered["relayed_originals"] as? Int,(final["relayed_originals"] as? Int ?? 0)+1)
         }
         XCTAssertEqual(try fixture("/verify-original-cache")["complete"] as? Bool,true)
     }
