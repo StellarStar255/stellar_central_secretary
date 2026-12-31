@@ -1462,6 +1462,8 @@ function bindLibrarySearchHistory(){
  const normalize=value=>value.trim().replace(/\s+/g,' ').toLowerCase();
  let recent=[],active=-1,draft=false,submit=false,lastResult='',showingAll=false,editing=false;
  let resultTitles=[];
+ const sidebar=$('#sidebar-searches'),sideTerms=$('#sidebar-frequent'),more=$('#sidebar-search-more');
+ const allDialog=$('#frequent-dialog'),allTerms=$('#frequent-all');
  const strip=$('#library-frequent'),usageKey=storage+'-usage',windowMs=30*86400000;
  // The original list has no timestamps. Keep it readable by older clients.
  function readUsage(){
@@ -1471,7 +1473,7 @@ function bindLibrarySearchHistory(){
    if(Array.isArray(saved))for(const row of saved){
     if(typeof row?.value!=='string'||!row.value.trim()||row.value.length>300||!Array.isArray(row.times))continue;
     const times=row.times.filter(time=>Number.isFinite(time)&&time>now-windowMs&&time<=now);
-    if(times.length)usage.set(normalize(row.value),{value:row.value,times,position:row.position});
+    if(times.length||row.pinned===true)usage.set(normalize(row.value),{value:row.value,times,position:row.position,pinned:row.pinned===true});
    }
   }catch{}
   return usage;
@@ -1489,12 +1491,13 @@ function bindLibrarySearchHistory(){
   const usage=readUsage(),rows=[...usage.values()];
   // Older versions stored insertion order but displayed frequency and recency.
   const migrate=rows.length>0&&rows[0].position===undefined;
-  if(migrate)rows.sort((a,b)=>b.times.length-a.times.length||b.times.at(-1)-a.times.at(-1));
+  if(migrate)rows.sort((a,b)=>b.times.length-a.times.length||(b.times.at(-1)||0)-(a.times.at(-1)||0));
+  rows.sort((a,b)=>Number(b.pinned)-Number(a.pinned));
   let moved=false;
   for(let i=1;i<rows.length;i++){
    const row=rows[i];
    let j=i;
-   while(j>0&&row.times.length>=rows[j-1].times.length+3){
+   while(j>0&&!rows[j-1].pinned&&row.times.length>=rows[j-1].times.length+3){
     rows[j]=rows[j-1];
     moved=true;
     j--;
@@ -1516,33 +1519,83 @@ function bindLibrarySearchHistory(){
   for(const button of strip.querySelectorAll('[aria-pressed]'))
    button.setAttribute('aria-pressed',String(normalize(button.textContent)===query));
  }
- let nextExpiry=0;
+ function fitSidebar(){
+  if(!sidebar.clientWidth)return;
+  const available=sidebar.clientHeight-sidebar.querySelector('.sidebar-label').offsetHeight;
+  const lines=Math.max(0,Math.min(3,Math.floor((available+6)/32)));
+  sidebar.classList.toggle('no-room',lines===0);
+  sideTerms.style.height=Math.max(0,lines*32-6)+'px';
+  const top=sideTerms.firstElementChild?.offsetTop;
+  let overflow=false;
+  for(const chip of sideTerms.children){
+   chip.inert=chip.offsetTop-top>=lines*32;
+   overflow ||= chip.inert;
+  }
+  more.hidden=!overflow&&currentTerms.length<=sideTerms.childElementCount;
+ }
+ const sideObserver=new ResizeObserver(fitSidebar);
+ sideObserver.observe(sidebar);
+ sideObserver.observe(sidebar.querySelector('.sidebar-label'));
+ let currentTerms=[];
+ function renderAll(){allTerms.replaceChildren(...currentTerms.map(row=>chipFor(row,false)))}
+ more.onclick=()=>{renderAll();allDialog.showModal()};
+ allDialog.addEventListener('close',()=>allTerms.replaceChildren());
+
+ function togglePin(value){
+  const usage=readUsage(),row=usage.get(normalize(value));
+  if(!row)return;
+  row.pinned=!row.pinned;
+  if(!row.pinned&&!row.times.length)usage.delete(normalize(value));
+  saveUsage([...usage.values()]);
+  renderTerms(usage);
+ }
+ function chipFor({value,times,pinned},inLibrary){
+  const chip=document.createElement('span'),button=document.createElement('button');
+  const pin=document.createElement('button'),del=document.createElement('button');
+  chip.className='frequent-term';
+  button.type=pin.type=del.type='button';
+  button.textContent=value;
+  button.dir='auto';
+  if(inLibrary)button.setAttribute('aria-pressed','false');
+  button.title=value+'\n'+t('近30天搜索次数')+' · '+times.length;
+  if(times.length)button.title+='\n'+t('上次搜索')+' · '+new Date(times.at(-1)).toLocaleString(document.documentElement.lang);
+  button.onclick=()=>{
+   if(inLibrary){choose(normalize(input.value)===normalize(value)?'':value);return}
+   if(allDialog.open)allDialog.close();
+   openLibrary(value).catch(e=>toast(e.message));
+  };
+  pin.className='term-pin';
+  pin.classList.toggle('pinned',Boolean(pinned));
+  pin.title=t(pinned?'取消置顶':'置顶')+' · '+value;
+  pin.setAttribute('aria-label',pin.title);
+  pin.innerHTML='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M15 3l6 6-2 1-4 4v4l-9-9h4l4-4zM10.5 13.5L4 20"/></svg>';
+  pin.onclick=()=>togglePin(value);
+  del.textContent='×';
+  del.title=t('删除搜索记录')+' · '+value;
+  del.setAttribute('aria-label',del.title);
+  del.onclick=()=>remove(value,false);
+  chip.append(button,pin,del);
+  return chip;
+ }
+ let expiryTimer;
  function renderTerms(usage){
-  nextExpiry=Infinity;
-  for(const {times} of usage.values())nextExpiry=Math.min(nextExpiry,times[0]+windowMs);
+  clearTimeout(expiryTimer);
+  let next=Infinity;
+  for(const {times} of usage.values())if(times.length)next=Math.min(next,times[0]+windowMs);
+  if(Number.isFinite(next))expiryTimer=setTimeout(()=>renderTerms(readUsage()),Math.min(2147483647,Math.max(1,next-Date.now()+1)));
   const order=new Set(visibleOrder.filter(key=>usage.has(key)));
   for(const key of usage.keys())order.add(key);
   visibleOrder=[...order];
-  const rows=visibleOrder.slice(0,50).map(key=>usage.get(key));
-  strip.hidden=!rows.length;
-  strip.replaceChildren();
-  for(const {value,times} of rows){
-   const chip=document.createElement('span'),button=document.createElement('button'),del=document.createElement('button');
-   chip.className='frequent-term';
-   button.type=del.type='button';
-   button.textContent=value;
-   button.setAttribute('aria-pressed','false');
-   button.title=value+'\n'+t('近30天搜索次数')+' · '+times.length+'\n'+t('上次搜索')+' · '+new Date(times.at(-1)).toLocaleString(document.documentElement.lang);
-   button.onclick=()=>choose(normalize(input.value)===normalize(value)?'':value);
-   del.textContent='×';
-   del.title=t('删除搜索记录')+' · '+value;
-   del.setAttribute('aria-label',del.title);
-   del.onclick=()=>remove(value,false);
-   chip.append(button,del);
-   strip.append(chip);
-  }
+  const rows=visibleOrder.map(key=>usage.get(key)).sort((a,b)=>Number(b.pinned)-Number(a.pinned));
+  sidebar.hidden=strip.hidden=!rows.length;
+  if(!rows.length&&allDialog.open)allDialog.close();
+  strip.replaceChildren(...rows.slice(0,50).map(row=>chipFor(row,true)));
+  sideTerms.replaceChildren(...rows.slice(0,50).map(row=>chipFor(row,false)));
+  currentTerms=rows;
+  if(allDialog.open)renderAll();
   highlight();
   fitTerms();
+  fitSidebar();
  }
  // Keep the current target stable while the search box loses focus.
  strip.addEventListener('pointerdown',event=>event.preventDefault());
@@ -1566,7 +1619,7 @@ function bindLibrarySearchHistory(){
   const usage=readUsage(),key=normalize(value);
   const times=usage.get(key)?.times||[];
   times.push(Date.now());
-  usage.set(key,{value,times});
+  usage.set(key,{value,times,pinned:usage.get(key)?.pinned===true});
   persist(usage);
  }
  function commit(){if(draft&&input.value.trim()===lastResult)remember(lastResult)}
@@ -1604,7 +1657,7 @@ function bindLibrarySearchHistory(){
   const usage=readUsage();
   usage.delete(key);
   // Keep the clear action reachable even after removing the last recent entry.
-  if(!recent.length&&usage.size)recent=[...usage.values()].sort((a,b)=>b.times.at(-1)-a.times.at(-1)).slice(0,20).map(row=>row.value);
+  if(!recent.length&&usage.size)recent=[...usage.values()].sort((a,b)=>(b.times.at(-1)||0)-(a.times.at(-1)||0)).slice(0,20).map(row=>row.value);
   persist(usage);
   if(!inMenu){dismiss();return}
   show(showingAll);
@@ -1694,7 +1747,7 @@ function bindLibrarySearchHistory(){
   event.preventDefault();event.stopPropagation();input.focus();dismiss();
  });
  field.addEventListener('focusout',event=>{if(!field.contains(event.relatedTarget))dismiss()});
- $('#library-dialog').addEventListener('close',()=>{librarySearchComposing=false;commit();dismiss();nextExpiry=0});
+ $('#library-dialog').addEventListener('close',()=>{librarySearchComposing=false;commit();dismiss()});
  input.addEventListener('keydown',event=>{
   if(librarySearchComposing||event.isComposing||event.keyCode===229){event.stopPropagation();return}
   if(event.metaKey||event.ctrlKey||event.altKey)return;
@@ -1715,7 +1768,8 @@ function bindLibrarySearchHistory(){
   }else return;
   event.preventDefault();event.stopPropagation();
  });
- return {openTerms,invalidateTitles(query){
+ openTerms();
+ return {openTerms,refresh:()=>renderTerms(readUsage()),choose,invalidateTitles(query){
   if(!resultTitles.length)return;
   resultTitles=[];
   if(editing&&!menu.hidden&&query===lastResult)show();
@@ -1723,8 +1777,7 @@ function bindLibrarySearchHistory(){
   const titles=items.map(item=>item.title).filter(Boolean);
   const changed=query!==lastResult||titles.length!==resultTitles.length||titles.some((value,index)=>value!==resultTitles[index]);
   lastResult=query;resultTitles=titles;
-  if(Date.now()>=nextExpiry)renderTerms(readUsage());
-  else highlight();
+  highlight();
   if(changed&&editing&&active<0&&document.activeElement===input&&input.value.trim()===query)show();
   if(submit||document.activeElement!==input)commit();
  }};
@@ -1845,7 +1898,21 @@ $('#library-clear-filters').onclick=$('#library-clear-result-filters').onclick=(
  $('#result-count').focus({preventScroll:true});
  void renderLibrary().catch(error=>toast(error.message));
 };
-async function openLibrary(){document.body.classList.remove('mobile-sidebar');showLibraryView(false);$('#library-dialog').showModal();librarySearchHistory?.openTerms();await renderLibrary();$('#search').focus()}
+async function openLibrary(term){
+ document.body.classList.remove('mobile-sidebar');
+ showLibraryView(false);
+ $('#library-dialog').showModal();
+ librarySearchHistory?.openTerms();
+ if(typeof term==='string'){
+  for(const select of Object.values(libraryFacets))select.value='';
+  setLibraryTag('');
+  libraryOffset=0;
+  librarySearchHistory.choose(term);
+  return;
+ }
+ await renderLibrary();
+ $('#search').focus();
+}
 async function toggleLibrary(){
  const dialog=$('#library-dialog');
  if(dialog.open){
@@ -2532,6 +2599,7 @@ async function applyUILanguage(language){
  if(changed&&!$('#settings-save').disabled)$('#settings-save').textContent=t('保存设置');
  updateInputMode();if($('#settings-dialog').open)void globalThis.StellarSemantic?.refresh();
  $('#interface-toggle').textContent=(globalThis.__stellarDesktop===true||(globalThis.location?.search||'').includes('desktop=1'))?t('切到网页模式'):t('切到桌面模式');
+ if(changed)librarySearchHistory?.refresh();
  if(changed){renderAttachments();if(sending)$('#composer-status').textContent=t('正在处理…');if(latestStatus){$('#backend-status').textContent=latestStatus.settings.backend==='api'?t(latestStatus.model_api?.configured?'API 配置已保存，可测试连接':'请先配置模型 API'):Object.entries(latestStatus.backends).map(([key,value])=>key+': '+t(value?'已找到 CLI（登录状态需调用验证）':'未找到')).join(' · ');$('#data-dir').textContent=latestStatus.data_dir}if(lastUpdateState)renderUpdate(lastUpdateState);renderModelReadiness(latestStatus);globalThis.StellarLibraryPreview?.refresh();if($('#tasks-dialog').open)void globalThis.StellarTasks?.refresh();renderSidebar();renderChat(false);updateModelLabel();if($('#library-dialog').open)await renderLibrary();if($('#detail-dialog').open&&!$('#detail-edit')&&(!$('#title-editor')||$('#title-editor').hidden)&&(!$('#tag-editor')||$('#tag-editor').hidden)&&!StellarNotes.isDirty(selectedId)&&!globalThis.StellarAttachmentOrder?.isBusy(selectedId))await detail(selectedId);}
 }
 let fontSizeRevision=0,fontSizeChanging=false,fontSaveQueue=Promise.resolve();

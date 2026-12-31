@@ -85,11 +85,11 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 .frequent-term[inert]{visibility:hidden}
 .frequent-term:hover,.frequent-term:focus-within{background:var(--hover)}
 .frequent-term:has([aria-pressed=true]){color:var(--green);border-color:currentColor;background:var(--hover)}
-.frequent-term button{padding:0;padding-inline-start:16px;font-size:.84rem;font-weight:400;height:24px;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;background:transparent;color:inherit}
+.frequent-term button{padding:0;font-size:.84rem;font-weight:400;height:24px;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;background:transparent;color:inherit}
 .frequent-term button:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
 .frequent-term button+button{flex:none;width:16px;padding:0;padding-inline-end:3px;font-size:1rem;color:var(--muted)}
 .frequent-term button+button:hover{color:var(--text)}
-@media(hover:hover){.frequent-term:not(:hover):not(:focus-within) button+button{opacity:0}}
+@media(hover:hover){.frequent-term:not(:hover):not(:focus-within) button+button:not(.pinned){opacity:0}}
 #library-result-filters{font-size:.85rem}
 #library-clear-result-filters{padding:3px 8px}
 #backup-history-dialog{width:min(720px,94vw);max-height:80vh;overflow:hidden}
@@ -457,3 +457,19 @@ dialog{overscroll-behavior:contain}.dialog-head{display:flex;justify-content:spa
 #group-info,#group-search article>p{color:var(--muted);font-size:.92rem}
 #group-ai>div button{display:block}
 @media(max-width:620px){#library-dialog .library-heading{grid-template-columns:1fr auto auto 34px}#library-dialog .library-heading .icon-button{grid-column:4}#group-open{grid-column:2}#library-dialog .library-view-switch{grid-column:3}}
+
+/* Fill only the unused space between the archive and settings. */
+#sidebar-searches{flex:1 1 0;min-height:0;overflow:hidden;padding-inline:12px}
+#sidebar-searches.no-room{visibility:hidden}
+#sidebar-searches .sidebar-label{align-items:center;padding:12px 0 6px;min-height:38px;line-height:20px}
+#sidebar-search-more{color:inherit;padding:0 4px;height:20px;border-radius:5px;line-height:1;letter-spacing:1px}
+#sidebar-search-more:hover,#sidebar-search-more:focus-visible{background:var(--hover);color:var(--text)}
+#sidebar-frequent,#frequent-all{display:flex;align-content:flex-start;flex-wrap:wrap;gap:6px}
+#sidebar-frequent{overflow:hidden}
+#sidebar-frequent .frequent-term{max-width:100%;color:var(--muted)}
+#sidebar-frequent .frequent-term:hover,#sidebar-frequent .frequent-term:focus-within{color:var(--green);border-color:currentColor}
+.frequent-term button+button.term-pin{order:-1;display:grid;place-items:center;padding:0;padding-inline-start:2px;width:19px}
+.frequent-term button+button:last-child{width:19px}
+.frequent-term .term-pin.pinned{color:var(--green)}
+.term-pin.pinned svg{fill:currentColor}
+@media(hover:none){.frequent-term button+button:is(.term-pin,:last-child){width:23px}}

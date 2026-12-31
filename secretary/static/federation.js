@@ -309,6 +309,7 @@ globalThis.StellarFederation = {
     document.getElementById('group-open').onclick = async () => {
       try {
         const s = await call('status');
+        el('h2').textContent=document.getElementById('group-open').textContent;
         dialog.showModal();
         render(s);
         timer = setInterval(async () => {
