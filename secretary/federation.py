@@ -16,7 +16,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlsplit
 
-from . import additions, ai, company_ai, mobile_privacy, pdf_reading
+from . import additions, ai, company_ai, company_network, mobile_privacy, pdf_reading
 
 ID = r"[a-f0-9]{32}"
 FILE = re.compile(rf"/items/({ID})/files/(base|{ID})/(original|{ID})")
@@ -59,14 +59,23 @@ def valid_endpoint(raw):
     return u
 
 
-def connect(peer):
+def connect(peer, policy=None):
     # Pin the leaf before sending even the request path. No redirects or proxies.
     def probe(raw):
         u = valid_endpoint(raw)
+        source = None
+        if policy:
+            group, generation = policy
+            with group.lock:
+                check(group.generation == generation, "连接授权已变化")
+                if group.mobile.company:
+                    interface = group.mobile.lan
+                    check(company_network.allows(interface, u.hostname), "公司模式禁止远程连接")
+                    source = (str(interface.ip), 0)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
-        c = http.client.HTTPSConnection(u.hostname, u.port, timeout=4, context=context)
+        c = http.client.HTTPSConnection(u.hostname, u.port, timeout=4, context=context, source_address=source)
         try:
             c.connect()
             check(
@@ -98,9 +107,15 @@ def connect(peer):
     raise ConnectionError("无法验证电脑连接")
 
 
-def remote(peer, path, payload=None, output=None):
-    c = connect(peer)
+def remote(peer, path, payload=None, output=None, policy=None):
+    c = connect(peer, policy)
+    sock = c.sock
     try:
+        if policy:
+            group, generation = policy
+            with group.lock:
+                check(group.generation == generation, "连接授权已变化")
+                group.connections.add(sock)
         data = None if payload is None else json.dumps(payload).encode()
         c.request(
             "GET" if data is None else "POST",
@@ -123,6 +138,9 @@ def remote(peer, path, payload=None, output=None):
         check(len(raw) <= 4 * 1024 * 1024, "返回数据过大")
         return json.loads(raw)
     finally:
+        if policy:
+            with group.lock:
+                group.connections.discard(sock)
         c.close()
 
 
@@ -243,6 +261,8 @@ class Federation:
         self.pending = {}
         self.joining = {}
         self.cache = OrderedDict()
+        self.generation = 0
+        self.connections = set()
         self.sequence = 0
         self.busy = threading.BoundedSemaphore(3)
 
@@ -268,7 +288,27 @@ class Federation:
             ):
                 del self.cache[entry]
 
+    def request(self, peer, path, payload=None, output=None):
+        with self.lock:
+            generation = self.generation
+            if self.mobile.company:
+                urls = [url for url in peer["urls"]
+                        if company_network.allows(self.mobile.lan, valid_endpoint(url).hostname)]
+                check(urls, "公司模式禁止远程连接")
+                peer = dict(peer, urls=urls)
+        result = remote(peer, path, payload, output, (self, generation))
+        with self.lock:
+            check(self.generation == generation, "连接授权已变化")
+        return result
+
     def reset(self):
+        self.generation += 1
+        for connection in self.connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        self.connections.clear()
         self.pending.clear()
         self.invite = None
         self.joining.clear()
@@ -284,7 +324,7 @@ class Federation:
                 group=g.get("id", ""),
                 name=g.get("name", ""),
                 local=socket.gethostname(),
-                enabled=self.mobile.server is not None,
+                enabled=self.mobile.server is not None and (not self.mobile.company or self.mobile.lan is not None),
                 peers=[
                     dict(id=k, name=v["name"]) for k, v in g.get("peers", {}).items()
                 ],
@@ -305,10 +345,10 @@ class Federation:
             check(self.group and m.server, "请先创建组，并在设置中开启手机连接")
             urls = [
                 endpoint(ip, m.server.server_port)
-                for ip in addresses(True)
+                for ip in (m.advertised_addresses() if m.company else addresses(True))
                 if any(ipaddress.ip_address(ip) in net for net in NETWORKS)
             ]
-            check(urls, "没有可用的局域网或 Tailscale 地址")
+            check(urls, "没有可用的局域网地址" if m.company else "没有可用的局域网或 Tailscale 地址")
             secret = secrets.token_urlsafe(32)
             self.invite = (secret, time.monotonic() + 300)
             data = dict(
@@ -375,7 +415,7 @@ class Federation:
         peer = dict(
             pin=data["pin"], urls=data["urls"], credential=secrets.token_urlsafe(32)
         )
-        response = remote(
+        response = self.request(
             peer,
             "/federation/join",
             dict(secret=data["secret"], group=data["group"], name=socket.gethostname()),
@@ -397,7 +437,7 @@ class Federation:
             item = self.joining.get(key)
             check(item and item["until"] > time.monotonic(), "配对已过期")
         peer = item["peer"]
-        status = remote(peer, "/federation/status")
+        status = self.request(peer, "/federation/status")
         check(status["server"] == item["server"] and status["group"] == item["group"])
         with self.lock:
             check(
@@ -483,8 +523,8 @@ class Federation:
         verify()
         try:
             if output is not None:
-                return remote(peer, path, output=stream)
-            result = remote(peer, path, payload)
+                return self.request(peer, path, output=stream)
+            result = self.request(peer, path, payload)
         except PermissionError:
             with self.lock:
                 key = body["source"]

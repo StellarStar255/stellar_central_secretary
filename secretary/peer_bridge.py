@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 
-def start(server_id, port):
+def start(server_id, port, routes=None):
     if sys.platform != 'darwin':
         return None
     root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))
@@ -13,7 +13,12 @@ def start(server_id, port):
         return None
     # No credentials or library paths cross this process boundary.
     try:
-        return subprocess.Popen([str(binary), server_id, str(port)], stdin=subprocess.DEVNULL,
+        args = [str(binary), server_id, str(port)]
+        if routes is not None:
+            if not routes or not routes <= {'wifi', 'bluetooth'}:
+                return None
+            args.append(','.join(sorted(routes)))
+        return subprocess.Popen(args, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         return None

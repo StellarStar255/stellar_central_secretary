@@ -1,4 +1,13 @@
 {
+  "公司模式已停用远程连接和下载中继。": "La modalità aziendale disattiva le connessioni remote e il relay di download.",
+  "仅本次允许，重启或退出公司模式后需重新授权。": "Consenti solo per questa sessione. Autorizza di nuovo dopo il riavvio o dopo aver lasciato la modalità aziendale.",
+  "局域网直连": "LAN diretta",
+  "附近 Wi-Fi": "Wi-Fi nelle vicinanze",
+  "蓝牙": "Bluetooth",
+  "连接授权已变化": "Autorizzazioni di connessione modificate",
+  "没有可用的局域网地址": "Nessun indirizzo LAN disponibile",
+  "附近连接不可用": "Connessione nelle vicinanze non disponibile",
+  "公司模式禁止远程连接": "La modalità aziendale blocca le connessioni remote",
   "联合检索": "Ricerca federata",
   "常用搜索": "Ricerche frequenti",
   "近30天搜索次数": "Ricerche negli ultimi 30 giorni",

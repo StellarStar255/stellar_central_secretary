@@ -16,10 +16,17 @@
   input.value=device.nickname||'';$('#mobile-device-edit-error').textContent='';editor.hidden=false;input.focus();input.select();
  }
  function render(data){
-  endpoint=JSON.stringify([data.server_id,data.port,data.addresses]);if(expiry&&inviteEndpoint!==endpoint)expiry=1;
-  $('#mobile-state').textContent=data.enabled?t('手机连接已开启'):t('手机连接已关闭');$('#mobile-enable').hidden=data.enabled;$('#mobile-disable').hidden=!data.enabled;$('#mobile-invite').hidden=!data.enabled;
-  $('#mobile-address').textContent=data.enabled?(data.addresses.length?data.addresses.map(a=>(data.tailscale_candidates?.includes(a)?'Tailscale · ':'')+'https://'+(a.includes(':')?'['+a+']':a)+':'+data.port).join(' · '):t('未找到可用地址，请连接局域网或开启 Tailscale')):'';
-  $('#mobile-warning').textContent=data.error||'';
+  const company=$('#mobile-company');
+  company.hidden=!data.company_mode;$('#mobile-normal-hint').hidden=data.company_mode;
+  company.dataset.policy=data.policy_id;
+  for(const input of company.querySelectorAll('input')){
+   input.closest('label').hidden=input.value!=='lan'&&!data.nearby_supported;
+   input.checked=data.company_routes?.includes(input.value)??false;
+  }
+  endpoint=JSON.stringify([data.server_id,data.port,data.addresses,data.company_routes]);if(expiry&&inviteEndpoint!==endpoint)expiry=1;
+  $('#mobile-state').textContent=data.enabled?t('手机连接已开启'):t('手机连接已关闭');$('#mobile-enable').hidden=data.enabled||data.company_mode;$('#mobile-disable').hidden=!data.enabled;$('#mobile-invite').hidden=!data.enabled;
+  $('#mobile-address').textContent=data.enabled?(data.addresses.length?data.addresses.map(a=>(data.tailscale_candidates?.includes(a)?'Tailscale · ':'')+'https://'+(a.includes(':')?'['+a+']':a)+':'+data.port).join(' · '):data.company_mode?'':t('未找到可用地址，请连接局域网或开启 Tailscale')):'';
+  $('#mobile-warning').textContent=data.error?t(data.error):data.company_routes?.some(route=>route!=='lan')&&!data.nearby_active?t('附近连接不可用'):'';
   $('#mobile-pending').innerHTML=data.pending.map(p=>`<div class="mobile-device"><strong>${esc(p.name)}</strong><p>${esc(t('请核对手机与电脑显示的数字一致：'))}<b>${esc(p.code)}</b></p><button class="primary" data-approve="${esc(p.id)}">${esc(t('允许配对'))}</button> <button class="secondary" data-reject="${esc(p.id)}">${esc(t('拒绝'))}</button></div>`).join('');
   const markup=data.devices.map(deviceRow).join('')||`<p>${esc(t('尚未配对手机'))}</p>`;
   if(markup!==deviceMarkup){$('#mobile-devices').innerHTML=markup;deviceMarkup=markup}
@@ -28,9 +35,21 @@
   $('#mobile-devices').querySelectorAll('[data-revoke]').forEach(b=>b.onclick=()=>action(async()=>render(await api('/api/mobile/revoke',{id:b.dataset.revoke}))));
   if(!data.enabled||expiry<Date.now()/1000){$('#mobile-qr').hidden=true;$('#mobile-qr-expiry').textContent=expiry&&data.enabled?t('二维码已失效，请刷新'):''}
  }
- async function action(fn){if(working)return;working=true;$('#mobile-warning').textContent='';try{await fn()}catch(e){$('#mobile-warning').textContent=e.message}finally{working=false}}
+ async function action(fn){if(working)return;working=true;$('#mobile-warning').textContent='';try{await fn()}catch(e){$('#mobile-warning').textContent=StellarI18n.message(e.message)}finally{working=false}}
  async function invite(){render(await api('/api/mobile'));const result=await api('/api/mobile/invite',{});inviteEndpoint=endpoint;expiry=result.expires;$('#mobile-qr').src=result.qr;$('#mobile-qr').hidden=false;$('#mobile-qr-expiry').textContent=t('用手机配套 App 扫码，二维码 5 分钟内有效。')}
  function bind(options){({api}=options);$('#mobile-open').onclick=()=>action(async()=>{$('#mobile-dialog').showModal();render(await api('/api/mobile'))});$('#mobile-enable').onclick=()=>action(async()=>{render(await api('/api/mobile/enable',{}));await invite()});$('#mobile-disable').onclick=()=>action(async()=>{render(await api('/api/mobile/disable',{}));expiry=0});$('#mobile-invite').onclick=()=>action(invite);
+  const company=$('#mobile-company');
+  $('#company-mobile-open').onclick=()=>$('#mobile-open').click();
+  company.onchange=event=>{
+   if(working){event.target.checked=!event.target.checked;return}
+   const routes=Array.from(company.querySelectorAll('input:checked'),item=>item.value);
+   company.disabled=true;
+   action(async()=>{
+    try{render(await api('/api/mobile/company-routes',{routes,policy_id:company.dataset.policy}))}
+    catch(error){render(await api('/api/mobile'));throw error}
+    finally{company.disabled=false}
+   });
+  };
   const editor=$('#mobile-device-editor');
   editor.onsubmit=event=>{
    event.preventDefault();if(!editingId)return;

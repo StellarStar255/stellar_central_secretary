@@ -151,6 +151,7 @@ def search_aliases(text):
 
 class Archive:
     def __init__(self, root, recover=True):
+        self.on_company_mode_changed = None
         self.root = Path(root); self.root.mkdir(parents=True, exist_ok=True)
         if recover:
             from .restore_transaction import recover as recover_restore
@@ -277,6 +278,9 @@ class Archive:
             previous=bool(old and old[0]=='true')
             db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',('company_mode','true' if enabled else 'false'))
             if previous!=enabled:db.execute("DELETE FROM settings WHERE key='company_model_approval'")
+
+        if previous!=enabled and self.on_company_mode_changed:
+            self.on_company_mode_changed()
 
     def set_language(self,language):
         from .i18n import LANGUAGES

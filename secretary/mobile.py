@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 
 from .shared_chat import ChatBusy, attachment_batch
-from . import company_ai, mobile_privacy
+from . import company_ai, company_network, mobile_privacy
 
 SERVICE_TYPE='_stellar-sec._tcp.local.'
 MAX_BODY=16*1024*1024
@@ -73,12 +73,20 @@ class Mobile:
         from .shared_chat import SharedChat
         self.chats=SharedChat(service)
         self.peer_bridge=None
+        self.policy_id=uuid.uuid4().hex
+        self.company=service.archive.settings()['company_mode']
+        self.routes=frozenset()
+        self.lan=None
+        self.servers=[]
+        self.connections=set()
+        self.normal_options={}
+        service.archive.on_company_mode_changed=self.refresh_policy
         self.upload_progress={};self.upload_lock=threading.Lock()
         self.lock=threading.RLock();self.server=None;self.discovery=None;self.info=None;self.pending={};self.invite=None;self.error='';self.operations=threading.BoundedSemaphore(2);self.monitor_stop=threading.Event();self.published_ips=[]
         self.state=json.loads(self.path.read_text()) if self.path.exists() else {'server_id':uuid.uuid4().hex,'devices':{},'receipts':{},'enabled':False}
         from .federation import Federation
         self.federation=Federation(self)
-        if self.state.get('enabled'):
+        if self.state.get('enabled') and not self.company:
             try:self.enable()
             except Exception as exc:self.error=str(exc)
     def save(self):
@@ -100,13 +108,69 @@ class Mobile:
         value=x509.load_pem_x509_certificate(cert.read_bytes());self.fingerprint=value.fingerprint(hashes.SHA256()).hex()
         context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2;context.load_cert_chain(cert,key)
         return context
+    def refresh_policy(self):
+        with self.lock:
+            company=self.service.archive.settings()['company_mode']
+            if company==self.company:return
+            self.stop()
+            self.company=company
+            self.routes=frozenset()
+            self.error=''
+            if not company and self.state.get('enabled'):
+                try:self.enable(**self.normal_options)
+                except Exception as exc:self.error=str(exc)
+
+    def set_company_routes(self,routes,policy_id):
+        # Temporary grants never overwrite the ordinary preference or pairings.
+        with self.lock:
+            if not self.company:raise ValueError('请先开启公司模式')
+            if policy_id!=self.policy_id:raise ValueError('连接授权已变化')
+            allowed={'lan','wifi','bluetooth'} if sys.platform=='darwin' else {'lan'}
+            if not isinstance(routes,list) or any(not isinstance(r,str) or r not in allowed for r in routes):
+                raise ValueError('手机连接选项无效')
+            selected=frozenset(routes)
+            if selected==self.routes and bool(selected)==bool(self.server):return self.status()
+            self.stop()
+            self.routes=selected
+            self.error=''
+            if selected:
+                try:self.enable()
+                except Exception:
+                    self.stop()
+                    raise
+            return self.status()
+
+    def advertised_addresses(self):
+        if not self.company:return addresses(include_alternates=True)
+        return [str(self.lan.ip)] if self.lan and company_network.allows(self.lan,str(self.lan.ip)) else []
+
+    def start_bridge(self):
+        from . import peer_bridge
+        if self.company:
+            self.peer_bridge=peer_bridge.start(self.state['server_id'],self.servers[-1].server_port,self.routes-{'lan'})
+            if not self.peer_bridge:raise ValueError('附近连接不可用')
+        else:
+            self.peer_bridge=peer_bridge.start(self.state['server_id'],self.server.server_port)
+
     def enable(self,port=0,advertise=True,bind='0.0.0.0'):
         with self.lock:
             if self.server:return self.status()
+            if self.company:
+                if not self.routes:raise ValueError('请先授权手机连接方式')
+                if 'lan' in self.routes:
+                    self.lan=next(company_network.local_interfaces(),None)
+                    if not self.lan:raise ValueError('没有可用的局域网地址')
+                bind=str(self.lan.ip) if self.lan else '127.0.0.1'
+            else:
+                self.normal_options=dict(port=port,advertise=advertise,bind=bind)
             self.tls=self.certificate()
             dual=bind=='0.0.0.0' and socket.has_dualstack_ipv6()
             class Gateway(ThreadingHTTPServer):
                 address_family=socket.AF_INET6 if dual else socket.AF_INET
+                def verify_request(server,request,address):
+                    if not self.company:return True
+                    if server.server_address[0]=='127.0.0.1':return address[0]=='127.0.0.1'
+                    return company_network.allows(self.lan,address[0])
                 def server_bind(server):
                     if dual:server.socket.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0)
                     super().server_bind()
@@ -128,15 +192,24 @@ class Mobile:
                 occupied=exc.errno==errno.EADDRINUSE or getattr(exc,'winerror',None)==10013
                 if port or not requested or not occupied:raise
                 server=Gateway(('::' if dual else bind,0),self.handler())
-            self.server=server;self.state['port']=server.server_port
-            threading.Thread(target=server.serve_forever,daemon=True,name='mobile-https').start()
+            self.server=server
+            def serve(listener):
+                self.servers.append(listener)
+                threading.Thread(target=listener.serve_forever,args=(.1,),daemon=True,name='mobile-https').start()
+            serve(server)
             try:
-                if advertise:
-                    self.publish(addresses());self.monitor_stop=threading.Event()
-                    from . import peer_bridge
-                    self.peer_bridge=peer_bridge.start(self.state['server_id'],server.server_port)
-                    threading.Thread(target=self.watch_network,args=(self.monitor_stop,),daemon=True,name='mobile-discovery').start()
-                self.state['enabled']=True;self.error='';self.save()
+                if self.company:
+                    if self.routes-{'lan'}:
+                        if self.lan:serve(Gateway(('127.0.0.1',0),self.handler()))
+                        self.start_bridge()
+                else:
+                    self.state['port']=server.server_port
+                    if advertise:
+                        self.publish(addresses());self.monitor_stop=threading.Event()
+                        self.start_bridge()
+                        threading.Thread(target=self.watch_network,args=(self.monitor_stop,),daemon=True,name='mobile-discovery').start()
+                    self.state['enabled']=True;self.save()
+                self.error=''
             except Exception:
                 self.stop();raise
             return self.status()
@@ -146,14 +219,14 @@ class Mobile:
             try:self.discovery.wait(timeout=5)
             except subprocess.TimeoutExpired:self.discovery.kill();self.discovery.wait(timeout=5)
             self.discovery=None;self.info=None
-    def publish(self,ips):
-        self.clear_discovery()
-        if self.discovery:
+        elif self.discovery:
             try:
                 if self.info:self.discovery.unregister_service(self.info)
             finally:self.discovery.close();self.discovery=None;self.info=None
         self.published_ips=[]
-        if not ips or not self.server:return
+    def publish(self,ips):
+        self.clear_discovery()
+        if not ips or not self.server or self.company:return
         if sys.platform=='darwin':
             self.discovery=subprocess.Popen(['/usr/bin/dns-sd','-R','Stellar '+self.state['server_id'][:8],'_stellar-sec._tcp','local',str(self.server.server_port),'id='+self.state['server_id'],'v=1'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             self.published_ips=list(ips);return
@@ -166,42 +239,53 @@ class Mobile:
             with self.lock:
                 if stop.is_set() or not self.server:return
                 try:
-                    from . import peer_bridge
                     if sys.platform=='darwin' and (self.peer_bridge is None or self.peer_bridge.poll() is not None):
-                        self.peer_bridge=peer_bridge.start(self.state['server_id'],self.server.server_port)
+                        self.start_bridge()
                     ips=addresses()
                     if ips!=self.published_ips or (self.discovery and hasattr(self.discovery,'poll') and self.discovery.poll() is not None):self.publish(ips)
                     self.error=''
                 except Exception:self.error='局域网发现暂不可用，请检查 Wi-Fi 与系统的本地网络权限'
     def stop(self,disable=False):
         with self.lock:
+            self.policy_id=uuid.uuid4().hex
             self.federation.reset()
             self.monitor_stop.set()
-            from . import peer_bridge
-            peer_bridge.stop(self.peer_bridge);self.peer_bridge=None
-            server,self.server=self.server,None
+            self.server=None
+            self.routes=frozenset()
+            self.lan=None
+            # Existing keep-alive sessions and long downloads must not survive
+            # a restriction change, even if the same port is immediately reused.
+            for connection in self.connections:
+                try:connection.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
+            self.connections.clear()
+            for listener in self.servers:
+                listener.shutdown();listener.server_close()
+            self.servers.clear()
+            if self.peer_bridge is not None:
+                from . import peer_bridge
+                peer_bridge.stop(self.peer_bridge);self.peer_bridge=None
             self.clear_discovery()
-            if self.discovery:
-                try:
-                    if self.info:self.discovery.unregister_service(self.info)
-                finally:self.discovery.close();self.discovery=None;self.info=None
             self.invite=None;self.pending.clear()
-            if disable:self.state['enabled']=False;self.save()
-        if server:server.shutdown();server.server_close()
+            if disable and not self.company:self.state['enabled']=False;self.save()
     def status(self):
         with self.lock:
             now=time.time();self.pending={key:value for key,value in self.pending.items() if value['expires']>now}
-            ips=addresses(include_alternates=True) if self.server else []
-            return {'nearby_active':self.peer_bridge is not None and self.peer_bridge.poll() is None,'enabled':self.server is not None,'server_id':self.state['server_id'],'name':socket.gethostname(),'port':self.server.server_port if self.server else None,'addresses':ips,'tailscale_candidates':[ip for ip in ips if tailscale_candidate(ipaddress.ip_address(ip))],'error':self.error,
+            ips=self.advertised_addresses() if self.server else []
+            error=self.error
+            if self.company and self.lan and not ips:error='没有可用的局域网地址'
+            return {'policy_id':self.policy_id,'company_mode':self.company,'company_routes':sorted(self.routes),'nearby_supported':sys.platform=='darwin','nearby_active':self.peer_bridge is not None and self.peer_bridge.poll() is None,'enabled':self.server is not None,'server_id':self.state['server_id'],'name':socket.gethostname(),'port':self.server.server_port if self.server else None,'addresses':ips,'tailscale_candidates':[ip for ip in ips if tailscale_candidate(ipaddress.ip_address(ip))],'error':error,
                 'pending':[{'id':key,'name':value['name'],'code':value['code']} for key,value in self.pending.items()],
                 'devices':[{'id':key,'name':value['name'],'created':value['created'],'nickname':value.get('nickname','')} for key,value in self.state['devices'].items()]}
     def invitation(self):
         with self.lock:
             if not self.server:raise ValueError('请先开启手机连接')
-            ips=addresses(include_alternates=True)
-            if not ips:raise ValueError('未找到可用地址，请连接局域网或开启 Tailscale')
+            ips=self.advertised_addresses()
+            if self.company and not ips and self.routes-{'lan'}:ips=['127.0.0.1']
+            if not ips:raise ValueError('没有可用的局域网地址' if self.company else '未找到可用地址，请连接局域网或开启 Tailscale')
             self.invite={'secret':secrets.token_urlsafe(32),'expires':time.time()+300};self.pending.clear()
             payload={'v':1,'server_id':self.state['server_id'],'name':socket.gethostname(),'url':endpoint(ips[0],self.server.server_port),'fingerprint':self.fingerprint,'secret':self.invite['secret'],'urls':[endpoint(ip,self.server.server_port) for ip in ips]}
+            if self.company:payload['company_routes']=sorted(self.routes)
             import qrcode
             image=qrcode.make(json.dumps(payload,separators=(',',':')));buffer=io.BytesIO();image.save(buffer,format='PNG')
             return {'qr':'data:image/png;base64,'+base64.b64encode(buffer.getvalue()).decode(),'expires':self.invite['expires']}
@@ -448,10 +532,17 @@ class Mobile:
             def setup(self):
                 self.request.settimeout(10)
                 self.request=manager.tls.wrap_socket(self.request,server_side=True)
+                with manager.lock:
+                    if self.server not in manager.servers:
+                        self.request.close()
+                        raise ConnectionAbortedError()
+                    manager.connections.add(self.request)
                 super().setup();self.connection.settimeout(20)
             def finish(self):
                 try:super().finish()
-                finally:self.connection.close()
+                finally:
+                    with manager.lock:manager.connections.discard(self.connection)
+                    self.connection.close()
             def send_attachment(self,stream):
                 # A slow relay can block one TLS write beyond the idle request timeout.
                 idle=self.connection.gettimeout()
@@ -492,7 +583,7 @@ class Mobile:
             def route(self,post):
                 upload_key=None
                 try:
-                    if manager.server is None:
+                    if self.server not in manager.servers:
                         self.close_connection=True
                         return self.send(503,{'error':'手机连接已关闭'})
                     # Native clients only. Browser origins (including null) have no LAN API access.
@@ -533,11 +624,14 @@ class Mobile:
                         if len(raw)!=length:raise ValueError('上传中断')
                         body=decode_binary_upload(raw) if binary else json.loads(raw)
                         if not isinstance(body,dict):raise ValueError('请求格式无效')
+                    if self.server not in manager.servers:raise ConnectionAbortedError()
                     from . import federation
                     group=manager.federation
+                    allow_reader=not manager.company or (manager.lan and self.server is manager.server)
                     if post and parsed.path=='/federation/join':
+                        if not allow_reader:return self.send(403,{'error':'公司模式禁止远程连接'})
                         return self.send(200,group.accept(body,credential))
-                    reader=group.authorize(credential)
+                    reader=group.authorize(credential) if allow_reader else None
                     device=manager.device(credential)
                     if reader and not post and parsed.path=='/federation/status':
                         return self.send(200,dict(server=manager.state['server_id'],group=group.status()['group'],name=socket.gethostname()))
@@ -560,7 +654,7 @@ class Mobile:
                         with manager.lock:pending=any(value['expires']>time.time() and secrets.compare_digest(value['hash'],digest(credential)) for value in manager.pending.values())
                         return self.send(202 if pending else 403,{'approved':False,'error':'' if pending else '配对未获批准或已失效'})
                     if not (device or reader):return self.send(401,{'error':'设备未配对或已被移除，请重新扫码'})
-                    if not post and parsed.path=='/status':return self.send(200,{'connected':True,'server_id':manager.state['server_id'],'name':socket.gethostname(),'urls':[endpoint(ip,manager.server.server_port) for ip in addresses(include_alternates=True)],'privacy_version':1,'capture_receipts':True,'reuse_active_chat':True,'chat_attachments':True,'multi_attachments':True,'upload_progress':True,'binary_attachments_v1':True})
+                    if not post and parsed.path=='/status':return self.send(200,{'connected':True,'server_id':manager.state['server_id'],'name':socket.gethostname(),'company_routes':sorted(manager.routes) if manager.company else None,'urls':[endpoint(ip,manager.server.server_port) for ip in manager.advertised_addresses()],'privacy_version':1,'capture_receipts':True,'reuse_active_chat':True,'chat_attachments':True,'multi_attachments':True,'upload_progress':True,'binary_attachments_v1':True})
                     progress_match=re.fullmatch(r'/upload-progress/([a-f0-9]{32})',parsed.path)
                     if not post and progress_match:
                         with manager.upload_lock:progress=manager.upload_progress.get((device,progress_match[1]))

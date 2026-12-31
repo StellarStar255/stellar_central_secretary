@@ -17,6 +17,7 @@ if __name__=='__main__':
    import ipaddress
    fixture_host=next(ip for ip in addresses(include_alternates=True) if ipaddress.ip_address(ip) in TAIL_V4)
   connections={'tls':0,'status':0,'items':0,'files':0};connection_changed=threading.Condition()
+  restricted_status=threading.Event()
   list_gate=threading.Event();list_gate.set()
   file_gate=threading.Event();file_gate.set()
   interrupt_original=threading.Event()
@@ -62,6 +63,8 @@ if __name__=='__main__':
     def send(self,status,value):
      if fixture_host!='127.0.0.1' and self.path=='/status' and status==200:
       value={**value,'urls':[f'https://{fixture_host}:{port}']}
+     if restricted_status.is_set() and self.path=='/status' and status==200:
+      value={**value,'company_routes':['lan'],'urls':[]}
      return super().send(status,value)
     def do_GET(self):
      if self.path=='/status':
@@ -167,6 +170,10 @@ if __name__=='__main__':
     elif self.path=='/approve':
      pending=mobile.status()['pending'];assert len(pending)==1
      mobile.decide({'id':pending[0]['id'],'approve':True});value={'ok':True}
+    elif self.path in ('/restricted-status','/normal-status'):
+     if self.path=='/restricted-status':restricted_status.set()
+     else:restricted_status.clear()
+     value={'ok':True}
     elif self.path=='/offline':mobile.stop();value={'ok':True}
     elif self.path=='/online':mobile.enable(advertise=True,bind='0.0.0.0');value={'ok':True}
     elif self.path in ('/empty-chats','/restore-chats'):

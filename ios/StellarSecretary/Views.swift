@@ -1863,7 +1863,10 @@ struct DeviceView: View {
                 }
                 if !model.canChangeComputer {Section {Text(LocalizedStringKey(model.pairingInFlight ? "正在配对，请先完成或取消配对":"正在提交内容，完成后即可切换电脑")).font(.footnote).foregroundStyle(.secondary)}}
                 if !model.error.isEmpty {Section {Text(PhoneLanguage.text(model.error,in:interfaceLocale)).foregroundStyle(.orange)}}
-                if let pair=model.paired { DownloadRelaySettings(id:pair.id).id(pair.id) }
+                if let pair=model.paired {
+                    if pair.info.company_routes == nil { DownloadRelaySettings(id:pair.id).id(pair.id) }
+                    else { Section { Text("公司模式已停用远程连接和下载中继。").font(.footnote).foregroundStyle(.secondary) } }
+                }
                 Section("语言") { PhoneLanguagePicker() }
                 Section { Button("隐私与 AI") { model.showPrivacy = true } }
                 Section {

@@ -1,4 +1,13 @@
 {
+  "公司模式已停用远程连接和下载中继。": "Der Firmenmodus deaktiviert Fernverbindungen und das Download-Relay.",
+  "仅本次允许，重启或退出公司模式后需重新授权。": "Nur für diese Sitzung erlauben. Nach einem Neustart oder Verlassen des Firmenmodus erneut erlauben.",
+  "局域网直连": "Direktes LAN",
+  "附近 Wi-Fi": "WLAN in der Nähe",
+  "蓝牙": "Bluetooth",
+  "连接授权已变化": "Verbindungsrechte geändert",
+  "没有可用的局域网地址": "Keine LAN-Adresse verfügbar",
+  "附近连接不可用": "Verbindung in der Nähe nicht verfügbar",
+  "公司模式禁止远程连接": "Firmenmodus blockiert Fernverbindungen",
   "联合检索": "Föderierte Suche",
   "常用搜索": "Häufige Suchen",
   "近30天搜索次数": "Suchen in den letzten 30 Tagen",

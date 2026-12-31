@@ -9,6 +9,18 @@ struct PairInfo: Codable {
     var fingerprint: String
     var secret: String?
     var urls: [String]?
+    // nil is a normal desktop (including versions predating route controls).
+    var company_routes: [String]? = nil
+    func permits(_ route: String) -> Bool {
+        guard let grants = company_routes else { return true }
+        return ["lan","wifi","bluetooth"].contains(route) && grants.contains(route)
+    }
+    static func privateLAN(_ endpoint: String) -> Bool {
+        guard let host = URLComponents(string:endpoint)?.host, let ip = IPv4Address(host) else { return false }
+        let bytes = Array(ip.rawValue)
+        return bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1])) ||
+               (bytes[0] == 192 && bytes[1] == 168)
+    }
     static func isTailscale(_ endpoint: String) -> Bool {
         guard let host = URLComponents(string:endpoint)?.host?.trimmingCharacters(in:CharacterSet(charactersIn:"[]")) else { return false }
         if let ip = IPv4Address(host) {
@@ -29,6 +41,7 @@ struct PairInfo: Codable {
 
     func probeURLs(discovered: [String]) -> [String] {
         // Keep the authenticated desktop's remote routes ahead of untrusted Bonjour hints.
+        if company_routes != nil { return connectionURLs }
         let saved = connectionURLs
         let candidates = [url] + saved.filter(Self.isTailscale) + discovered + saved
         var seen = Set<String>()
@@ -36,6 +49,11 @@ struct PairInfo: Codable {
     }
 
     var connectionURLs: [String] {
+        guard company_routes != nil else { return rawURLs }
+        return permits("lan") ? (urls ?? [url]).filter(Self.privateLAN) : []
+    }
+
+    private var rawURLs: [String] {
         let candidates = Array(NSOrderedSet(array: [url] + (urls ?? []))) as? [String] ?? [url]
         return candidates.map { value in
             // Link-local IPv6 scope is local to the phone, not the Mac's interface index.
@@ -63,7 +81,7 @@ struct PairInfo: Codable {
               address.user == nil, address.password == nil, address.query == nil, address.fragment == nil,
               address.path.isEmpty, let secret = info.secret, (32...128).contains(secret.count)
         else { throw PairingCodeError.invalid }
-        guard (info.urls?.count ?? 0) <= 8, info.connectionURLs.allSatisfy({ endpoint in
+        guard (info.urls?.count ?? 0) <= 8, info.rawURLs.allSatisfy({ endpoint in
             guard let candidate = URLComponents(string: endpoint), candidate.scheme == "https", candidate.host != nil,
                   candidate.user == nil, candidate.password == nil, candidate.query == nil, candidate.fragment == nil,
                   candidate.path.isEmpty, (candidate.port ?? 443) == (address.port ?? 443),

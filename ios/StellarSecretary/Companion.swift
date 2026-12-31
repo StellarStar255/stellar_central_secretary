@@ -397,9 +397,10 @@ struct RecordAppend {
         if let pair=paired {configure(pair)}
     }
     private func transport(_ info: PairInfo, urls: [String], preferred: String? = nil) async throws -> String {
-        if relayServerID != info.server_id {
-            wifiRelay?.stop();bluetoothRelay?.stop();wifiRelay = try? WiFiRelay(serverID:info.server_id);relayServerID = info.server_id
-            bluetoothRelay = try? BluetoothRelay(serverID:info.server_id)
+        let relayKey = info.server_id + ":" + (info.company_routes?.sorted().joined(separator:",") ?? "normal")
+        if relayServerID != relayKey {
+            wifiRelay?.stop();bluetoothRelay?.stop();wifiRelay = info.permits("wifi") ? try? WiFiRelay(serverID:info.server_id) : nil;relayServerID = relayKey
+            bluetoothRelay = info.permits("bluetooth") ? try? BluetoothRelay(serverID:info.server_id) : nil
             bluetoothRelay?.diagnostic = {pairingDiagnostic("bluetooth-"+$0)}
             bluetoothRelay?.onAvailable = { [weak self] in Task {await self?.connect()} }
             wifiRelay?.diagnostic = {pairingDiagnostic("wifi-"+$0)}
@@ -455,7 +456,7 @@ struct RecordAppend {
         configuration.connectionProxyDictionary = [:]
         return URLSession(configuration:configuration,delegate:PinnedSession(pair.info.fingerprint),delegateQueue:nil)
     }
-    func discover() { guard paired != nil, !discovering else { return };discovering = true;browser.searchForServices(ofType:"_stellar-sec._tcp.",inDomain:"local.") }
+    func discover() { guard let paired, paired.info.company_routes == nil, !discovering else { return };discovering = true;browser.searchForServices(ofType:"_stellar-sec._tcp.",inDomain:"local.") }
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) { services.append(service);service.delegate = self;service.resolve(withTimeout:5) }
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) { services.removeAll { $0 == service } }
     func netServiceDidResolveAddress(_ sender: NetService) {
@@ -720,6 +721,16 @@ struct RecordAppend {
             if session == nil || sessionEndpoint != endpoint || refreshed {
                 session?.finishTasksAndInvalidate()
                 session=pinnedSession(pair);sessionEndpoint=endpoint
+            }
+            let grants = value["company_routes"] as? [String]
+            if grants != pair.info.company_routes { relayServerID = "" }
+            pair.info.company_routes = grants
+            if pair.info.company_routes != nil {
+                browser.stop();discovering=false;discoveredURLs.removeAll()
+                for service in services {service.delegate=nil;service.stop()}
+                services.removeAll()
+                if !pair.info.permits("wifi") {wifiRelay?.stop();wifiRelay=nil}
+                if !pair.info.permits("bluetooth") {bluetoothRelay?.stop();bluetoothRelay=nil}
             }
             let nearby=endpoint.hasPrefix("https://127.0.0.1:")
             if !nearby {pair.info.url=endpoint}
@@ -1326,15 +1337,17 @@ struct RecordAppend {
         func checkWorkspace() throws {
             try Task.checkCancellation()
             guard generation == deviceGeneration, workspace == workspaceID, candidate == nil,
-                  paired?.credential == pair.credential else { throw CancellationError() }
+                  paired?.credential == pair.credential, paired?.info.company_routes == pair.info.company_routes else { throw CancellationError() }
         }
         do {
-            let relay = PairInfo.downloadRelay(UserDefaults.standard.string(forKey:"downloadRelay."+pair.id) ?? "")
+            let relay = pair.info.company_routes == nil
+                ? PairInfo.downloadRelay(UserDefaults.standard.string(forKey:"downloadRelay."+pair.id) ?? "") : nil
             var alternate: String?
             if pair.transport == "bluetooth", originalSize.map({ $0 >= 65536 }) ?? false {
                 prepareAttachmentTransfer()
                 alternate = await fasterAttachmentEndpoint(pair,timeout:2)
             }
+            try checkWorkspace()
             if let relay, PairInfo.isTailscale(alternate ?? sessionEndpoint), relay != (alternate ?? sessionEndpoint) {
                 // Only prefer an explicitly configured route after a credential-free pinned probe.
                 if let verified = try? await PairingTLSProbe.verified(relay,fingerprint:pair.info.fingerprint,timeout:2) {

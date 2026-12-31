@@ -1,6 +1,26 @@
 import XCTest
 @testable import CompanionPairing
 final class PairingCodeTests: XCTestCase {
+    func testCompanyRoutesExcludeCachedRemoteAndDiscovery() throws {
+        var data = value()
+        let lan = "https://192.168.20.8:8769"
+        let remote = "https://100.64.2.1:8769"
+        data["url"] = remote
+        data["urls"] = [lan,remote]
+        var info = try PairInfo.pairingCode(json(data))
+        XCTAssertTrue(info.connectionURLs.contains(remote))
+        data["company_routes"] = ["lan","bluetooth","relay"]
+        info = try PairInfo.pairingCode(json(data))
+        XCTAssertEqual(info.probeURLs(discovered:["https://10.1.2.3:8769"]),[lan])
+        XCTAssertFalse(info.permits("wifi"))
+        XCTAssertFalse(info.permits("relay"))
+        XCTAssertTrue(info.permits("bluetooth"))
+        info.company_routes = ["wifi"]
+        XCTAssertTrue(info.connectionURLs.isEmpty)
+        info.company_routes = []
+        XCTAssertFalse(info.permits("wifi"))
+    }
+
     func value() -> [String: Any] { ["v":1,"server_id":String(repeating:"a",count:32),"name":"Fixture Mac","url":"https://192.0.2.20:8769","fingerprint":String(repeating:"b",count:64),"secret":String(repeating:"c",count:43)] }
     func json(_ object: [String: Any]) throws -> String { String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)! }
     func testTailscaleCustomTrustIsScopedToBothClients() throws {

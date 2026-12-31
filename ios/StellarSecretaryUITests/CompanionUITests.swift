@@ -480,6 +480,33 @@ final class CompanionUITests: XCTestCase {
         XCTAssertEqual(batch["names"] as? [String], (1...8).map { String(format:"Camera naming fixture-%02d.jpg",$0) })
     }
 
+    @MainActor func testCompanyModeRelayVisibility() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN"]
+        app.launch()
+        clearSavedComputers(app)
+        defer { _ = try? fixture("/normal-status") }
+        let pair = try fixture("/pair.json")
+        app.open(URL(string:try XCTUnwrap(pair["url"] as? String))!)
+        XCTAssertTrue(app.staticTexts["请在 Mac 上核对数字并允许配对"].waitForExistence(timeout:20))
+        _ = try fixture("/approve")
+        let tab = app.tabBars.buttons["连接"]
+        XCTAssertTrue(tab.waitForExistence(timeout:20))
+        tab.tap()
+        let relay = app.buttons["下载中继"]
+        XCTAssertTrue(relay.waitForExistence(timeout:10))
+        _ = try fixture("/restricted-status")
+        app.buttons["重新连接"].tap()
+        let notice = app.staticTexts["公司模式已停用远程连接和下载中继。"]
+        XCTAssertTrue(notice.waitForExistence(timeout:10))
+        XCTAssertFalse(relay.exists)
+        _ = try fixture("/normal-status")
+        app.buttons["重新连接"].tap()
+        XCTAssertTrue(relay.waitForExistence(timeout:10))
+        XCTAssertFalse(notice.exists)
+    }
+
     @MainActor func testInterruptedOriginalDownload() throws {
         continueAfterFailure = false
         let name = try XCTUnwrap(fixture("/prepare-original-export")["name"] as? String)

@@ -1,5 +1,5 @@
 """Validate desktop pairing controls against an isolated HTTPS companion."""
-import json,os,secrets,socket,ssl,sys,tempfile,threading,urllib.request
+import ipaddress,json,os,secrets,socket,ssl,sys,tempfile,threading,urllib.request
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as root:
  service=Service(root);service.archive.configure('codex',False)
  server=FixtureServer(('127.0.0.1',0),handler(service));threading.Thread(target=server.serve_forever,daemon=True).start();enable=service.mobile.enable
  try:
-  with patch('secretary.mobile.addresses',return_value=['127.0.0.1','100.65.0.9','fd7a:115c:a1e0::9']),patch.object(service.mobile,'enable',side_effect=lambda:enable(bind='127.0.0.1',advertise=False)),sync_playwright() as p:
+  with patch('secretary.mobile.addresses',return_value=['127.0.0.1','100.65.0.9','fd7a:115c:a1e0::9']),patch.object(service.mobile,'enable',side_effect=lambda **kwargs:enable(bind='127.0.0.1',advertise=False)),sync_playwright() as p:
    browser=p.chromium.launch(executable_path=os.environ.get('CHROME_PATH') or ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' if sys.platform=='darwin' else None),headless=True)
    page=browser.new_page(viewport={'width':1280,'height':900});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
    page.goto(f'http://127.0.0.1:{server.server_port}');page.locator('#settings-open').click();page.locator('#mobile-open').click();expect(page.locator('#mobile-state')).to_have_text('手机连接已关闭')
@@ -50,6 +50,25 @@ with tempfile.TemporaryDirectory() as root:
     enable(bind='127.0.0.1',advertise=False);assert manager.server.server_port!=old_port
    expect(page.locator('#mobile-qr')).not_to_be_visible(timeout=10000);expect(page.locator('#mobile-qr-expiry')).to_have_text('二维码已失效，请刷新')
    page.locator('#mobile-invite').click();expect(page.locator('#mobile-qr')).to_be_visible()
+   service.archive.set_company_mode(True)
+   expect(page.locator('#mobile-company')).to_be_visible()
+   expect(page.locator('#mobile-qr')).not_to_be_visible()
+   expect(page.locator('#mobile-enable')).not_to_be_visible()
+   expect(page.locator('#mobile-normal-hint')).not_to_be_visible()
+   with patch('secretary.company_network.local_interfaces',side_effect=lambda:iter([ipaddress.ip_interface('127.0.0.1/8')])):
+    lan=page.locator('#mobile-company input[value=lan]')
+    lan.check()
+    expect(page.locator('#mobile-state')).to_have_text('手机连接已开启')
+    expect(page.locator('#mobile-address')).not_to_contain_text('Tailscale')
+    assert manager.routes=={'lan'}
+    page.locator('#mobile-invite').click();expect(page.locator('#mobile-qr')).to_be_visible()
+    lan.uncheck()
+    expect(page.locator('#mobile-state')).to_have_text('手机连接已关闭')
+    expect(page.locator('#mobile-qr')).not_to_be_visible()
+   service.archive.set_company_mode(False)
+   expect(page.locator('#mobile-company')).not_to_be_visible()
+   expect(page.locator('#mobile-state')).to_have_text('手机连接已开启')
+   expect(page.locator('#mobile-address')).to_contain_text('Tailscale')
    page.locator('#mobile-disable').click();expect(page.locator('#mobile-state')).to_have_text('手机连接已关闭');expect(page.locator('#mobile-qr')).not_to_be_visible()
    page.locator('#mobile-dialog .dialog-head button').click();page.locator('#ui-language').select_option('en');page.locator('#mobile-open').click();expect(page.locator('#mobile-state')).to_have_text('Phone connection is off')
    page.set_viewport_size({'width':390,'height':844});assert page.locator('#mobile-dialog').bounding_box()['width']<=390
