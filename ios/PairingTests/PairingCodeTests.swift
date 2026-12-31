@@ -62,6 +62,15 @@ final class PairingCodeTests: XCTestCase {
         }
     }
 
+    func testDownloadRelayRequiresTailnetHostAndExplicitPort() {
+        XCTAssertEqual(PairInfo.downloadRelay("100.64.0.7:43123"),"https://100.64.0.7:43123")
+        XCTAssertEqual(PairInfo.downloadRelay("[fd7a:115c:a1e0::7]:7777"),"https://[fd7a:115c:a1e0::7]:7777")
+        for address in ["192.0.2.1:443","100.64.0.7","100.64.0.7:0","100.64.0.7:65536",
+                        "user@100.64.0.7:443","100.64.0.7:443/path","100.64.0.7:443?x"] {
+            XCTAssertNil(PairInfo.downloadRelay(address))
+        }
+    }
+
     func testRemoteAddressesSurviveBonjourFlood() throws {
         var code = value()
         let v4 = "https://100.64.0.1:8769", v6 = "https://[fd7a:115c:a1e0::9]:8769"

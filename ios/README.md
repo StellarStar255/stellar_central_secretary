@@ -76,6 +76,14 @@ The **聊天** tab opens the desktop's existing conversations. Choose a thread f
 
 Cached transcripts appear immediately, including offline. The phone protects and excludes from backup the latest 100 messages in up to five cached threads, scoped to the paired Mac and certificate. Older messages load on demand. Offline messages for an existing thread are durably queued and retried on reconnect with a stable request ID, so a lost acknowledgement does not run the question twice. New conversations require a connection. Keep the Mac awake and its service running..
 
+## Image previews and download routes
+
+Tap an inline preview to open it full screen. Pinch to zoom, drag to pan and double-tap to zoom or reset. This uses the existing preview pixels. Open the original for full resolution.
+
+For a paired computer, **Connection → Download relay** accepts a Tailscale IP and port (IPv6 in brackets). Configure a separate TCP listener on the relay host that accepts only the phone and forwards to the desktop’s Secretary phone port. A Smart Terminal listener points to the terminal and cannot serve both apps. The relay must forward TLS unchanged. Clear the field and save to disable it. Removing the pairing clears the saved address but does not remove the server listener.
+
+When the selected route is Tailscale, uncached downloads prefer a configured relay after verifying the paired certificate. A failed probe keeps the current route. A transport interruption retries once over the main connection. Local network downloads stay local. On Bluetooth, originals of at least 64 KiB first allow two seconds for nearby Wi-Fi or a verified direct connection.
+
 ## Validation
 
 ```sh
@@ -90,7 +98,7 @@ STELLAR_IOS_TAILSCALE=1 .venv/bin/python scripts/check_mobile_ios.py SIMULATOR_U
 
 The simulator test runs a loopback control fixture on port 18769 and an authenticated TLS listener with a temporary synthetic knowledge base. It never opens the user's library. Keep screenshots, pairing payloads and generated result bundles outside Git.
 
-The Tailscale test checks iOS transport policy, a rejected TLS handshake, an interrupted transfer and byte-for-byte recovery. It does not simulate roaming between two devices. The app and share extension scope their custom trust exceptions to the Tailscale IPv4 and IPv6 ranges. Companion requests require HTTPS, verify the paired certificate fingerprint and reject redirects.
+The Tailscale test uses a simulator-only TCP forwarder on the Mac and checks relay selection, fallback, preview gestures, iOS transport policy, a rejected TLS handshake, an interrupted transfer and byte-for-byte recovery. It does not simulate roaming between two devices. The app and share extension scope their custom trust exceptions to the Tailscale IPv4 and IPv6 ranges. Companion requests require HTTPS, verify the paired certificate fingerprint and reject redirects.
 
 The native transport fixture additionally checks BLE framing across GATT MTUs and repeated authenticated requests over one pinned TLS connection: `.venv/bin/python scripts/check_wifi_tls.py`.
 

@@ -1474,10 +1474,66 @@ private struct TagFlowLayout: Layout {
         for index in subviews.indices {subviews[index].place(at:CGPoint(x:bounds.minX+points[index].x,y:bounds.minY+points[index].y),proposal:ProposedViewSize(sizes[index]))}
     }
 }
+private struct ZoomPreview: UIViewRepresentable {
+    let image: UIImage
+
+    final class Canvas: UIScrollView, UIScrollViewDelegate {
+        let photo = UIImageView()
+        private var fittedSize = CGSize.zero
+
+        override init(frame: CGRect) {
+            super.init(frame:frame)
+            delegate = self
+            maximumZoomScale = 8
+            contentInsetAdjustmentBehavior = .never
+            showsVerticalScrollIndicator = false
+            showsHorizontalScrollIndicator = false
+            addSubview(photo)
+            let tap = UITapGestureRecognizer(target:self,action:#selector(toggleZoom))
+            tap.numberOfTapsRequired = 2
+            addGestureRecognizer(tap)
+            accessibilityIdentifier = "preview-canvas"
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.size != fittedSize, bounds.width > 0, bounds.height > 0,
+                  let size = photo.image?.size, size.width > 0, size.height > 0 else { return }
+            fittedSize = bounds.size
+            zoomScale = 1
+            let scale = min(bounds.width/size.width,bounds.height/size.height)
+            photo.frame = CGRect(x:0,y:0,width:size.width*scale,height:size.height*scale)
+            contentSize = photo.frame.size
+            scrollViewDidZoom(self)
+        }
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            let x = max(0,(bounds.width-photo.frame.width)/2)
+            let y = max(0,(bounds.height-photo.frame.height)/2)
+            contentInset = UIEdgeInsets(top:y,left:x,bottom:y,right:x)
+            accessibilityValue = "\(Int((zoomScale*100).rounded()))%"
+        }
+        @objc private func toggleZoom(_ tap: UITapGestureRecognizer) {
+            if zoomScale > 1 { setZoomScale(1,animated:true);return }
+            let point = tap.location(in:photo)
+            let w = bounds.width/3, h = bounds.height/3
+            zoom(to:CGRect(x:point.x-w/2,y:point.y-h/2,width:w,height:h),animated:true)
+        }
+    }
+    func makeUIView(context: Context) -> Canvas {
+        let canvas = Canvas(frame:.zero)
+        canvas.photo.image = image
+        return canvas
+    }
+    func updateUIView(_ view: Canvas, context: Context) {}
+}
+
 private struct InlineAttachmentImage: View {
     @EnvironmentObject var model:Companion
     let file:PhoneAttachment
     let workspace:String
+    @State private var expanded=false
     @State private var image:UIImage?
     @State private var failed=false
     @State private var retry=0
@@ -1486,6 +1542,17 @@ private struct InlineAttachmentImage: View {
             if let image {
                 Image(uiImage:image).resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:280)
                     .clipShape(RoundedRectangle(cornerRadius:10)).accessibilityLabel("图片预览 · \(file.name)")
+                    .onTapGesture { expanded=true }
+                    .fullScreenCover(isPresented:$expanded) {
+                        ZStack(alignment:.topTrailing) {
+                            Color.black.ignoresSafeArea()
+                            ZoomPreview(image:image)
+                            Button { expanded=false } label: {
+                                Image(systemName:"xmark.circle.fill").font(.title).foregroundStyle(.white,.gray)
+                                    .padding()
+                            }.accessibilityLabel("关闭").accessibilityIdentifier("preview-close")
+                        }
+                    }
             } else if failed {
                 HStack {Text("图片预览暂未加载").font(.footnote).foregroundStyle(.secondary);Button("重试") {retry+=1}}
             } else {
@@ -1709,6 +1776,29 @@ struct DetailView: View {
         }
     }
 }
+private struct DownloadRelaySettings: View {
+    @AppStorage private var saved: String
+    @State private var draft: String
+    @FocusState private var editing: Bool
+    init(id:String) {
+        let key = "downloadRelay."+id
+        _saved = AppStorage(wrappedValue:"",key)
+        _draft = State(initialValue:UserDefaults.standard.string(forKey:key) ?? "")
+    }
+    var body: some View {
+        Section {
+            DisclosureGroup("下载中继") {
+                TextField("100.x.x.x:port",text:$draft).focused($editing)
+                    .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Text("填写已转发到这台电脑手机连接端口的 Tailscale 地址。远程下载优先使用，清空后保存可停用。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("保存") { saved = draft;editing = false }.accessibilityIdentifier("relay-save")
+                    .disabled(draft == saved || (!draft.isEmpty && PairInfo.downloadRelay(draft) == nil))
+            }
+        }
+    }
+}
+
 struct DeviceView: View {
     @Environment(\.locale) private var interfaceLocale
     @EnvironmentObject var model: Companion
@@ -1773,6 +1863,7 @@ struct DeviceView: View {
                 }
                 if !model.canChangeComputer {Section {Text(LocalizedStringKey(model.pairingInFlight ? "正在配对，请先完成或取消配对":"正在提交内容，完成后即可切换电脑")).font(.footnote).foregroundStyle(.secondary)}}
                 if !model.error.isEmpty {Section {Text(PhoneLanguage.text(model.error,in:interfaceLocale)).foregroundStyle(.orange)}}
+                if let pair=model.paired { DownloadRelaySettings(id:pair.id).id(pair.id) }
                 Section("语言") { PhoneLanguagePicker() }
                 Section { Button("隐私与 AI") { model.showPrivacy = true } }
                 Section {

@@ -21,6 +21,7 @@ if __name__=='__main__':
   file_gate=threading.Event();file_gate.set()
   interrupt_original=threading.Event()
   fail_handshake=threading.Event()
+  relay_unavailable=threading.Event()
   ingest_gate=threading.Event();ingest_gate.set()
   ingest_failure=threading.Event()
   append_gate=threading.Event();append_gate.set()
@@ -72,8 +73,13 @@ if __name__=='__main__':
      if '/files/' in self.path:
       with connection_changed:
        connections['files']+=1;connection_changed.notify_all()
-       if not self.path.endswith('/preview') and not interrupt_original.is_set() and self.connection.getsockname()[0].removeprefix('::ffff:')==fixture_host:
+       print('Fixture file', 'preview' if self.path.endswith('/preview') else 'original', 'main' if self.connection.getsockname()[0].removeprefix('::ffff:')==fixture_host else 'alternate', 'interrupt' if interrupt_original.is_set() else 'normal',flush=True)
+       # Without a proxy, retry may select any of the gateway's advertised local interfaces.
+       local=self.connection.getsockname()[0].removeprefix('::ffff:')
+       if not self.path.endswith('/preview') and not interrupt_original.is_set() and (fixture_host=='127.0.0.1' or local==fixture_host):
         connections['direct_originals']=connections.get('direct_originals',0)+1
+       if fixture_host!='127.0.0.1' and local=='127.0.0.1' and not self.path.endswith('/preview'):
+        connections['relayed_originals']=connections.get('relayed_originals',0)+1
       file_gate.wait(timeout=15)
       if not self.path.endswith('/preview') and interrupt_original.is_set():
        interrupt_original.clear()
@@ -86,6 +92,26 @@ if __name__=='__main__':
    return Counting
   mobile.handler=counted_handler
   mobile.enable(advertise=fixture_host=='127.0.0.1',bind='0.0.0.0');port=mobile.server.server_port
+  if fixture_host!='127.0.0.1':
+   # Accept only the local simulator. The gateway sees loopback for forwarded requests.
+   import socketserver,socket,select
+   class Relay(socketserver.BaseRequestHandler):
+    def handle(self):
+     if self.client_address[0]!=fixture_host:return
+     try:
+      with socket.create_connection(('127.0.0.1',port),timeout=5) as upstream:
+       endpoints=[self.request,upstream]
+       while ready:=select.select(endpoints,[],[],10)[0]:
+        for source in ready:
+         data=source.recv(65536)
+         if not data:return
+         if relay_unavailable.is_set() and not fail_handshake.is_set():return
+         endpoints[1-endpoints.index(source)].sendall(data)
+     except OSError:pass
+   proxy=socketserver.ThreadingTCPServer((fixture_host,0),Relay)
+   proxy.daemon_threads=True
+   threading.Thread(target=proxy.serve_forever,daemon=True).start()
+   connections['relay']=f'{fixture_host}:{proxy.server_address[1]}'
   item,_=service.archive.add('Reference fixture','Reference fixture body')
   shared_id='shared-chat-fixture'
   service.chat_history({'activeId':shared_id,'conversations':[{'id':shared_id,'title':'Shared fixture chat','updated':1,'messages':[
@@ -176,9 +202,9 @@ if __name__=='__main__':
      subprocess.run(['xcrun','simctl','addmedia',sys.argv[1],*images],env=env,check=True)
      value={'ok':True}
     elif self.path=='/reject-next-tls':
-     fail_handshake.set();value={'ok':True}
+     relay_unavailable.set();fail_handshake.set();value={'ok':True}
     elif self.path=='/interrupt-original':
-     interrupt_original.set();value={'ok':True}
+     relay_unavailable.clear();interrupt_original.set();value={'ok':True}
     elif self.path in ('/verify-original-cache','/truncate-original-cache'):
      container=Path(subprocess.check_output(['xcrun','simctl','get_app_container',sys.argv[1],'io.github.stellarstar255.secretary.companion','data'],env=env,text=True).strip())
      cache=container/'Library/Caches/phone-attachments'
@@ -268,4 +294,6 @@ if __name__=='__main__':
     else:
      print('PASS: native iOS pairing, Mac approval, pinned HTTPS, short foreground TLS reuse, long-background transport rebuild, suspended offline-attempt recovery, cached list reuse, nonblocking refresh, offline cache across restart, phone metadata editing, tag chips with add and confirmed deletion, automatic inline image previews, top original links and attachment controls, original file cache and download cancellation, note capture, reference details, knowledge answer, offline queue across restart, automatic retry and no duplicate archives, shared desktop chat context, bidirectional messages and offline chat retry')
      print('PASS: multiple approved computers, local names, explicit switching, cache/chat ID isolation, offline queues scoped to original computer, editor restoration, cancelled additions and independent removal')
-  finally:background_release.set();control.shutdown();control.server_close();mobile.stop(disable=True);service.close();second.close();third.close()
+  finally:
+   if fixture_host!='127.0.0.1':proxy.shutdown();proxy.server_close()
+   background_release.set();control.shutdown();control.server_close();mobile.stop(disable=True);service.close();second.close();third.close()

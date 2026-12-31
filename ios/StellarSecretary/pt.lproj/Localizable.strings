@@ -323,3 +323,6 @@
 "隐私与 AI" = "Privacidade e IA";
 "隐私与 AI / Privacy" = "Privacidade e IA";
 "（错误 %@）" = " (erro %@)";
+"下载中继" = "Relay de downloads";
+"填写已转发到这台电脑手机连接端口的 Tailscale 地址。远程下载优先使用，清空后保存可停用。" = "Digite o endereço e a porta do Tailscale que encaminham para a conexão móvel deste computador. Downloads remotos preferem esta rota. Limpe e salve para desativar.";
+"100.x.x.x:port" = "100.x.x.x:port";

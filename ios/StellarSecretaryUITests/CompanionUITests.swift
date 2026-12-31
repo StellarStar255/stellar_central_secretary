@@ -493,6 +493,17 @@ final class CompanionUITests: XCTestCase {
         _ = try fixture("/approve")
         let search = app.tabBars.buttons["检索"]
         XCTAssertTrue(search.waitForExistence(timeout:20))
+        let relay = try fixture("/connections")["relay"] as? String
+        if let relay {
+            app.tabBars.buttons["连接"].tap()
+            let settings = app.buttons["下载中继"]
+            if !settings.isHittable { app.swipeUp() }
+            settings.tap()
+            let address = app.textFields["100.x.x.x:port"]
+            address.tap()
+            address.typeText(relay)
+            app.buttons["relay-save"].tap()
+        }
         search.tap()
         let reference = app.buttons.containing(NSPredicate(format:"label CONTAINS 'Reference fixture'")).firstMatch
         XCTAssertTrue(reference.waitForExistence(timeout:10))
@@ -502,6 +513,16 @@ final class CompanionUITests: XCTestCase {
         XCTAssertTrue(original.waitForExistence(timeout:10))
         XCTAssertTrue(app.images["图片预览 · "+name+".png"].waitForExistence(timeout:10))
         let initial = try fixture("/connections")
+        app.images["图片预览 · "+name+".png"].tap()
+        let canvas = app.scrollViews["preview-canvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout:5))
+        canvas.pinch(withScale:2.5,velocity:2)
+        XCTAssertTrue(try XCTUnwrap(canvas.value as? String) != "100%")
+        canvas.swipeLeft()
+        canvas.doubleTap()
+        XCTAssertEqual(canvas.value as? String,"100%")
+        app.buttons["preview-close"].tap()
+        XCTAssertEqual(try fixture("/connections")["files"] as? Int,initial["files"] as? Int)
         _ = try fixture("/reject-next-tls")
         app.buttons["打开原件 · "+name+".txt"].tap()
         XCTAssertTrue(app.buttons["original-save-files"].waitForExistence(timeout:15),app.debugDescription)
@@ -525,6 +546,9 @@ final class CompanionUITests: XCTestCase {
         XCTAssertEqual(try fixture("/truncate-original-cache")["complete"] as? Bool,false)
         original.tap()
         XCTAssertTrue(save.waitForExistence(timeout:10))
+        if relay != nil {
+            XCTAssertGreaterThanOrEqual(try fixture("/connections")["relayed_originals"] as? Int ?? 0,2)
+        }
         XCTAssertEqual(try fixture("/verify-original-cache")["complete"] as? Bool,true)
     }
 

@@ -382,6 +382,7 @@ struct RecordAppend {
         guard canChangeComputer else {error="正在提交内容，请完成后再移除电脑";return}
         do {
             var next=computers;next.remove(id);try CredentialStore.save(next);computers=next
+            UserDefaults.standard.removeObject(forKey:"downloadRelay."+id)
             recordAppends = recordAppends.filter { $0.key.workspace != id }
             if paired?.id==id {activateComputer(nil)}
         } catch {self.error="无法移除配对，请稍后重试"}
@@ -1117,8 +1118,8 @@ struct RecordAppend {
     }
 
     // Keep the working Bluetooth session for status and small messages. When
-    // sending files, probe faster paths without switching the paired computer.
-    private func fasterAttachmentUploadEndpoint(_ pair: PairedMac,timeout:TimeInterval) async -> String? {
+    // transferring files, probe faster paths without switching the paired computer.
+    private func fasterAttachmentEndpoint(_ pair: PairedMac,timeout:TimeInterval) async -> String? {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--bluetooth-only") { return nil }
         #endif
@@ -1147,7 +1148,7 @@ struct RecordAppend {
         // A megabyte on BLE can take over a minute. Allow a full nearby Wi-Fi
         // discovery cycle for large uploads, even on a cold start.
         let discoveryTimeout:TimeInterval = size >= 1_048_576 ? 12 : 4
-        let endpoint = pair.transport == "bluetooth" ? await fasterAttachmentUploadEndpoint(pair,timeout:discoveryTimeout) : nil
+        let endpoint = pair.transport == "bluetooth" ? await fasterAttachmentEndpoint(pair,timeout:discoveryTimeout) : nil
         try Task.checkCancellation()
         var transport = pair.transport
         if let endpoint {
@@ -1328,10 +1329,22 @@ struct RecordAppend {
                   paired?.credential == pair.credential else { throw CancellationError() }
         }
         do {
+            let relay = PairInfo.downloadRelay(UserDefaults.standard.string(forKey:"downloadRelay."+pair.id) ?? "")
+            var alternate: String?
+            if pair.transport == "bluetooth", originalSize.map({ $0 >= 65536 }) ?? false {
+                prepareAttachmentTransfer()
+                alternate = await fasterAttachmentEndpoint(pair,timeout:2)
+            }
+            if let relay, PairInfo.isTailscale(alternate ?? sessionEndpoint), relay != (alternate ?? sessionEndpoint) {
+                // Only prefer an explicitly configured route after a credential-free pinned probe.
+                if let verified = try? await PairingTLSProbe.verified(relay,fingerprint:pair.info.fingerprint,timeout:2) {
+                    alternate = verified
+                }
+            }
             try await AttachmentRead.retryOnce { retry in
                 try checkWorkspace()
-                var endpoint = sessionEndpoint
-                if retry || endpoint.isEmpty {
+                var endpoint = retry ? sessionEndpoint : (alternate ?? sessionEndpoint)
+                if (retry && alternate == nil) || endpoint.isEmpty {
                     progress(0,0)
                     // The main connection may have roamed while this download was active.
                     // Probe without credentials and leave chat and upload sessions untouched.

@@ -18,6 +18,15 @@ struct PairInfo: Codable {
         return IPv6Address(host)?.rawValue.starts(with:[0xfd,0x7a,0x11,0x5c,0xa1,0xe0]) == true
     }
 
+    static func downloadRelay(_ address: String) -> String? {
+        let raw = address.trimmingCharacters(in:.whitespacesAndNewlines)
+        let endpoint = "https://" + raw
+        guard let url = URLComponents(string:endpoint), let host = url.host,
+              let port = url.port, (1...65535).contains(port),
+              raw == "\(host):\(port)", isTailscale(endpoint) else { return nil }
+        return endpoint
+    }
+
     func probeURLs(discovered: [String]) -> [String] {
         // Keep the authenticated desktop's remote routes ahead of untrusted Bonjour hints.
         let saved = connectionURLs
